@@ -1,0 +1,101 @@
+{
+  "$id": "https://raildeck.dev/schemas/limit_details.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Structured `details.limit` recovery payload emitted on admission refusals.",
+  "properties": {
+    "applies_at": {
+      "default": "next_call",
+      "enum": [
+        "next_call",
+        "restart"
+      ],
+      "title": "Applies At",
+      "type": "string"
+    },
+    "control_kind": {
+      "enum": [
+        "parameter",
+        "runtime_setting",
+        "env",
+        "fixed_ceiling"
+      ],
+      "title": "Control Kind",
+      "type": "string"
+    },
+    "default_value": {
+      "minimum": 0,
+      "title": "Default Value",
+      "type": "integer"
+    },
+    "effective_value": {
+      "minimum": 0,
+      "title": "Effective Value",
+      "type": "integer"
+    },
+    "env_var": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Env Var"
+    },
+    "maximum": {
+      "minimum": 0,
+      "title": "Maximum",
+      "type": "integer"
+    },
+    "minimum": {
+      "minimum": 0,
+      "title": "Minimum",
+      "type": "integer"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "required_value": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Required Value"
+    },
+    "unit": {
+      "enum": [
+        "bytes",
+        "count",
+        "ms",
+        "seconds",
+        "tokens",
+        "usd",
+        "percent"
+      ],
+      "title": "Unit",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "control_kind",
+    "unit",
+    "effective_value",
+    "minimum",
+    "maximum",
+    "default_value"
+  ],
+  "title": "LimitDetails",
+  "type": "object"
+}

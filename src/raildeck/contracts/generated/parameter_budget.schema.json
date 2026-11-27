@@ -1,0 +1,78 @@
+{
+  "$id": "https://raildeck.dev/schemas/parameter_budget.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Single-owner numeric limit driving schema bounds, env resolution, and refusals.",
+  "properties": {
+    "control_kind": {
+      "default": "parameter",
+      "enum": [
+        "parameter",
+        "runtime_setting",
+        "env",
+        "fixed_ceiling"
+      ],
+      "title": "Control Kind",
+      "type": "string"
+    },
+    "default_value": {
+      "minimum": 0,
+      "title": "Default Value",
+      "type": "integer"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "env_var": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Env Var"
+    },
+    "max_value": {
+      "minimum": 0,
+      "title": "Max Value",
+      "type": "integer"
+    },
+    "min_value": {
+      "minimum": 0,
+      "title": "Min Value",
+      "type": "integer"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "unit": {
+      "enum": [
+        "bytes",
+        "count",
+        "ms",
+        "seconds",
+        "tokens",
+        "usd",
+        "percent"
+      ],
+      "title": "Unit",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "min_value",
+    "max_value",
+    "default_value",
+    "unit"
+  ],
+  "title": "ParameterBudget",
+  "type": "object"
+}

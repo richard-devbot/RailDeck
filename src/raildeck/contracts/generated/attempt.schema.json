@@ -1,0 +1,142 @@
+{
+  "$defs": {
+    "ValidationVerdict": {
+      "description": "Independent validation verdict with strict fail-dominant ordering.",
+      "enum": [
+        "pass",
+        "warn",
+        "unavailable",
+        "fail"
+      ],
+      "title": "ValidationVerdict",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/attempt.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Execution attempt separating infra retries, content attempts, wait time, and pricing.",
+  "properties": {
+    "agent_exec_ms": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Agent Exec Ms",
+      "type": "integer"
+    },
+    "attempt_id": {
+      "minLength": 1,
+      "title": "Attempt Id",
+      "type": "string"
+    },
+    "content_attempt_count": {
+      "default": 1,
+      "minimum": 0,
+      "title": "Content Attempt Count",
+      "type": "integer"
+    },
+    "cost_usd": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+    },
+    "failure_signature": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Failure Signature"
+    },
+    "fencing_epoch": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Fencing Epoch",
+      "type": "integer"
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "human_wait_ms": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Human Wait Ms",
+      "type": "integer"
+    },
+    "infra_retry_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Infra Retry Count",
+      "type": "integer"
+    },
+    "input_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Input Tokens",
+      "type": "integer"
+    },
+    "output_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Output Tokens",
+      "type": "integer"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "task_id": {
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "verdict": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ValidationVerdict"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "attempt_id",
+    "task_id",
+    "run_id"
+  ],
+  "title": "Attempt",
+  "type": "object"
+}

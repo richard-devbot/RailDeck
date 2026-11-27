@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "AgentRole": {
+      "description": "Canonical agent roles across governed SDLC tracks.",
+      "enum": [
+        "orchestrator",
+        "builder",
+        "validator",
+        "adjudicator",
+        "redteam"
+      ],
+      "title": "AgentRole",
+      "type": "string"
+    },
+    "AutonomyLevel": {
+      "description": "Live autonomy dial levels governing side-effect authorization.",
+      "enum": [
+        "auto_pilot",
+        "supervised_writes",
+        "read_only_recon"
+      ],
+      "title": "AutonomyLevel",
+      "type": "string"
+    },
+    "BudgetCeiling": {
+      "additionalProperties": false,
+      "description": "Monotonic capability and resource ceiling (Rule R8 never-widen lattice).",
+      "properties": {
+        "allowed_effects": {
+          "items": {
+            "$ref": "#/$defs/ToolEffect"
+          },
+          "title": "Allowed Effects",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "allowed_hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Hosts",
+          "type": "array"
+        },
+        "allowed_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Paths",
+          "type": "array"
+        },
+        "max_agent_exec_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Agent Exec Ms"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Tokens"
+        }
+      },
+      "title": "BudgetCeiling",
+      "type": "object"
+    },
+    "EnforcementTier": {
+      "description": "Honest reporting of how governance enforcement is wired on the host.",
+      "enum": [
+        "tier_1_kernel",
+        "tier_2_host_hook",
+        "tier_3_advisory"
+      ],
+      "title": "EnforcementTier",
+      "type": "string"
+    },
+    "IsolationTier": {
+      "description": "Pluggable execution sandbox isolation tiers recorded in attestations.",
+      "enum": [
+        "tier_0_worktree",
+        "tier_1_local_microvm",
+        "tier_2_container",
+        "tier_3_wasi",
+        "tier_4_virtual_desktop"
+      ],
+      "title": "IsolationTier",
+      "type": "string"
+    },
+    "ToolEffect": {
+      "description": "Effect classes evaluated by the pure capability broker.",
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "network",
+        "gui",
+        "meta"
+      ],
+      "title": "ToolEffect",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/policy_context.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Complete deterministic context supplied to `broker.decide(action, ctx)`.",
+  "properties": {
+    "actor_id": {
+      "minLength": 1,
+      "title": "Actor Id",
+      "type": "string"
+    },
+    "approved_digests": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Approved Digests",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "autonomy_level": {
+      "$ref": "#/$defs/AutonomyLevel",
+      "default": "supervised_writes"
+    },
+    "budget_ceiling": {
+      "$ref": "#/$defs/BudgetCeiling"
+    },
+    "enforcement_tier": {
+      "$ref": "#/$defs/EnforcementTier",
+      "default": "tier_1_kernel"
+    },
+    "isolation_tier": {
+      "$ref": "#/$defs/IsolationTier",
+      "default": "tier_0_worktree"
+    },
+    "parent_ceiling": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BudgetCeiling"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "registered_tools": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Registered Tools",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "role": {
+      "$ref": "#/$defs/AgentRole"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "stage": {
+      "minLength": 1,
+      "title": "Stage",
+      "type": "string"
+    },
+    "task_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Id"
+    },
+    "workspace_root": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Workspace Root"
+    }
+  },
+  "required": [
+    "run_id",
+    "stage",
+    "actor_id",
+    "role"
+  ],
+  "title": "PolicyContext",
+  "type": "object"
+}

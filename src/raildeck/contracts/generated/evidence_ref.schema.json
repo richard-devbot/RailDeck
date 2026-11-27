@@ -1,0 +1,38 @@
+{
+  "$id": "https://raildeck.dev/schemas/evidence_ref.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Compact cross-tool reference avoiding multi-megabyte inline re-emission.",
+  "properties": {
+    "evidence_id": {
+      "title": "Evidence Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "retained-evidence",
+        "evidence-file"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Path"
+    }
+  },
+  "required": [
+    "kind",
+    "evidence_id"
+  ],
+  "title": "EvidenceRef",
+  "type": "object"
+}

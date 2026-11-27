@@ -1,0 +1,250 @@
+{
+  "$defs": {
+    "EvidenceAuthority": {
+      "description": "Provenance authority level of an observed or inferred evidence record.",
+      "enum": [
+        "shipped-artifact",
+        "controlled-replay",
+        "historical-reference",
+        "external-service",
+        "analyst-inference"
+      ],
+      "title": "EvidenceAuthority",
+      "type": "string"
+    },
+    "EvidenceRecord": {
+      "additionalProperties": false,
+      "description": "Content-addressed evidence separating semantic identity from local provenance.",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/EvidenceAuthority",
+          "default": "controlled-replay"
+        },
+        "caller_input_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caller Input Path"
+        },
+        "coverage": {
+          "additionalProperties": true,
+          "title": "Coverage",
+          "type": "object"
+        },
+        "evidence_format": {
+          "default": "raildeck.evidence.v1",
+          "minLength": 1,
+          "title": "Evidence Format",
+          "type": "string"
+        },
+        "evidence_id": {
+          "default": "",
+          "title": "Evidence Id",
+          "type": "string"
+        },
+        "limitations": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Limitations",
+          "type": "array"
+        },
+        "normalized_result": {
+          "additionalProperties": true,
+          "title": "Normalized Result",
+          "type": "object"
+        },
+        "operation": {
+          "minLength": 1,
+          "title": "Operation",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "title": "Parameters",
+          "type": "object"
+        },
+        "predicate_type": {
+          "minLength": 1,
+          "title": "Predicate Type",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "provider_selection": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider Selection"
+        },
+        "recorded_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recorded At"
+        },
+        "subject": {
+          "additionalProperties": true,
+          "title": "Subject",
+          "type": "object"
+        }
+      },
+      "required": [
+        "subject",
+        "provider",
+        "predicate_type",
+        "operation",
+        "normalized_result"
+      ],
+      "title": "EvidenceRecord",
+      "type": "object"
+    },
+    "EvidenceUnknown": {
+      "additionalProperties": false,
+      "description": "Explicit unknown entry tracked in a referentially intact bundle DAG.",
+      "properties": {
+        "depends_on_evidence_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Depends On Evidence Ids",
+          "type": "array"
+        },
+        "depends_on_unknown_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Depends On Unknown Ids",
+          "type": "array"
+        },
+        "question": {
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "resolution_evidence_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Evidence Id"
+        },
+        "resolved": {
+          "default": false,
+          "title": "Resolved",
+          "type": "boolean"
+        },
+        "unknown_id": {
+          "minLength": 1,
+          "title": "Unknown Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unknown_id",
+        "question",
+        "reason"
+      ],
+      "title": "EvidenceUnknown",
+      "type": "object"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/evidence_bundle.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical sorted bundle of evidence records and explicit unknowns DAG.",
+  "properties": {
+    "artifacts": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Artifacts",
+      "type": "array"
+    },
+    "bundle_version": {
+      "default": "1.0",
+      "minLength": 1,
+      "title": "Bundle Version",
+      "type": "string"
+    },
+    "environments": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Environments",
+      "type": "array"
+    },
+    "providers": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Providers",
+      "type": "array"
+    },
+    "records": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EvidenceRecord"
+      },
+      "title": "Records",
+      "type": "array"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "unknowns": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EvidenceUnknown"
+      },
+      "title": "Unknowns",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run_id"
+  ],
+  "title": "EvidenceBundle",
+  "type": "object"
+}

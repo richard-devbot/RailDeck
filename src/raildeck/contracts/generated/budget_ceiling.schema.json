@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "ToolEffect": {
+      "description": "Effect classes evaluated by the pure capability broker.",
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "network",
+        "gui",
+        "meta"
+      ],
+      "title": "ToolEffect",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/budget_ceiling.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Monotonic capability and resource ceiling (Rule R8 never-widen lattice).",
+  "properties": {
+    "allowed_effects": {
+      "items": {
+        "$ref": "#/$defs/ToolEffect"
+      },
+      "title": "Allowed Effects",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "allowed_hosts": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed Hosts",
+      "type": "array"
+    },
+    "allowed_paths": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed Paths",
+      "type": "array"
+    },
+    "max_agent_exec_ms": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Agent Exec Ms"
+    },
+    "max_cost_usd": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Cost Usd"
+    },
+    "max_tokens": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Tokens"
+    }
+  },
+  "title": "BudgetCeiling",
+  "type": "object"
+}

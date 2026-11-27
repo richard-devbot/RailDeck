@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "ToolEffect": {
+      "description": "Effect classes evaluated by the pure capability broker.",
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "network",
+        "gui",
+        "meta"
+      ],
+      "title": "ToolEffect",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/tool_action.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Proposed tool, hook, subagent, or GUI action submitted to `broker.decide()`.",
+  "properties": {
+    "arguments": {
+      "additionalProperties": true,
+      "title": "Arguments",
+      "type": "object"
+    },
+    "call_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Call Id"
+    },
+    "effect": {
+      "$ref": "#/$defs/ToolEffect"
+    },
+    "is_third_party": {
+      "default": false,
+      "title": "Is Third Party",
+      "type": "boolean"
+    },
+    "target_hosts": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Target Hosts",
+      "type": "array"
+    },
+    "target_paths": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Target Paths",
+      "type": "array"
+    },
+    "tool_name": {
+      "minLength": 1,
+      "title": "Tool Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tool_name",
+    "effect"
+  ],
+  "title": "ToolAction",
+  "type": "object"
+}

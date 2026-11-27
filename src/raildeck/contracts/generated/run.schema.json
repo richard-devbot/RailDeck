@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "AutonomyLevel": {
+      "description": "Live autonomy dial levels governing side-effect authorization.",
+      "enum": [
+        "auto_pilot",
+        "supervised_writes",
+        "read_only_recon"
+      ],
+      "title": "AutonomyLevel",
+      "type": "string"
+    },
+    "BudgetCeiling": {
+      "additionalProperties": false,
+      "description": "Monotonic capability and resource ceiling (Rule R8 never-widen lattice).",
+      "properties": {
+        "allowed_effects": {
+          "items": {
+            "$ref": "#/$defs/ToolEffect"
+          },
+          "title": "Allowed Effects",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "allowed_hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Hosts",
+          "type": "array"
+        },
+        "allowed_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Paths",
+          "type": "array"
+        },
+        "max_agent_exec_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Agent Exec Ms"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Tokens"
+        }
+      },
+      "title": "BudgetCeiling",
+      "type": "object"
+    },
+    "IsolationTier": {
+      "description": "Pluggable execution sandbox isolation tiers recorded in attestations.",
+      "enum": [
+        "tier_0_worktree",
+        "tier_1_local_microvm",
+        "tier_2_container",
+        "tier_3_wasi",
+        "tier_4_virtual_desktop"
+      ],
+      "title": "IsolationTier",
+      "type": "string"
+    },
+    "TaskState": {
+      "description": "Canonical DAG task and run lifecycle states.",
+      "enum": [
+        "queued",
+        "leased",
+        "running",
+        "validating",
+        "input_required",
+        "succeeded",
+        "failed",
+        "cancelled"
+      ],
+      "title": "TaskState",
+      "type": "string"
+    },
+    "ToolEffect": {
+      "description": "Effect classes evaluated by the pure capability broker.",
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "network",
+        "gui",
+        "meta"
+      ],
+      "title": "ToolEffect",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/run.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Top-level governed SDLC run state.",
+  "properties": {
+    "autonomy_level": {
+      "$ref": "#/$defs/AutonomyLevel",
+      "default": "supervised_writes"
+    },
+    "budget_ceiling": {
+      "$ref": "#/$defs/BudgetCeiling"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "isolation_tier": {
+      "$ref": "#/$defs/IsolationTier",
+      "default": "tier_0_worktree"
+    },
+    "revision": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "spec_digest": {
+      "minLength": 1,
+      "title": "Spec Digest",
+      "type": "string"
+    },
+    "stage": {
+      "default": "plan",
+      "minLength": 1,
+      "title": "Stage",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/TaskState",
+      "default": "queued"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    },
+    "workspace_root": {
+      "minLength": 1,
+      "title": "Workspace Root",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "workspace_root",
+    "spec_digest"
+  ],
+  "title": "Run",
+  "type": "object"
+}

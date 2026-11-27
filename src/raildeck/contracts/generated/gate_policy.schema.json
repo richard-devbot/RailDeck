@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "ValidationVerdict": {
+      "description": "Independent validation verdict with strict fail-dominant ordering.",
+      "enum": [
+        "pass",
+        "warn",
+        "unavailable",
+        "fail"
+      ],
+      "title": "ValidationVerdict",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/gate_policy.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Cross-gate Separation of Duties (SoD) and digest-binding rules for a stage gate.",
+  "properties": {
+    "distinct_from_gates": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Distinct From Gates",
+      "type": "array"
+    },
+    "forbid_builder_self_approval": {
+      "default": true,
+      "title": "Forbid Builder Self Approval",
+      "type": "boolean"
+    },
+    "gate_id": {
+      "minLength": 1,
+      "title": "Gate Id",
+      "type": "string"
+    },
+    "max_approval_ttl_seconds": {
+      "default": 86400,
+      "minimum": 60,
+      "title": "Max Approval Ttl Seconds",
+      "type": "integer"
+    },
+    "min_verdict": {
+      "$ref": "#/$defs/ValidationVerdict",
+      "default": "pass"
+    },
+    "require_digest_binding": {
+      "default": true,
+      "title": "Require Digest Binding",
+      "type": "boolean"
+    },
+    "required_roles": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Roles",
+      "type": "array"
+    },
+    "stage": {
+      "minLength": 1,
+      "title": "Stage",
+      "type": "string"
+    }
+  },
+  "required": [
+    "gate_id",
+    "stage"
+  ],
+  "title": "GatePolicy",
+  "type": "object"
+}

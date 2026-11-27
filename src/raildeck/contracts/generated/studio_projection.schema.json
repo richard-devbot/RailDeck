@@ -1,0 +1,169 @@
+{
+  "$defs": {
+    "AgentRole": {
+      "description": "Canonical agent roles across governed SDLC tracks.",
+      "enum": [
+        "orchestrator",
+        "builder",
+        "validator",
+        "adjudicator",
+        "redteam"
+      ],
+      "title": "AgentRole",
+      "type": "string"
+    },
+    "AutonomyLevel": {
+      "description": "Live autonomy dial levels governing side-effect authorization.",
+      "enum": [
+        "auto_pilot",
+        "supervised_writes",
+        "read_only_recon"
+      ],
+      "title": "AutonomyLevel",
+      "type": "string"
+    },
+    "BlastRadius": {
+      "description": "Structured impact classification surfaced to the Visual Office UI.",
+      "enum": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "BlastRadius",
+      "type": "string"
+    },
+    "DeskProjection": {
+      "additionalProperties": false,
+      "description": "Minimal truth-bound agent workstation projection from persisted outbox events.",
+      "properties": {
+        "active_attempt": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Active Attempt",
+          "type": "integer"
+        },
+        "blast_radius": {
+          "$ref": "#/$defs/BlastRadius",
+          "default": "none"
+        },
+        "last_event_seq": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Last Event Seq",
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/AgentRole"
+        },
+        "stage": {
+          "minLength": 1,
+          "title": "Stage",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "task_id": {
+          "minLength": 1,
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "role",
+        "stage",
+        "state"
+      ],
+      "title": "DeskProjection",
+      "type": "object"
+    },
+    "EnforcementTier": {
+      "description": "Honest reporting of how governance enforcement is wired on the host.",
+      "enum": [
+        "tier_1_kernel",
+        "tier_2_host_hook",
+        "tier_3_advisory"
+      ],
+      "title": "EnforcementTier",
+      "type": "string"
+    },
+    "TaskState": {
+      "description": "Canonical DAG task and run lifecycle states.",
+      "enum": [
+        "queued",
+        "leased",
+        "running",
+        "validating",
+        "input_required",
+        "succeeded",
+        "failed",
+        "cancelled"
+      ],
+      "title": "TaskState",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/studio_projection.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Truth-bound Visual Office projection enforcing the No-Fake-Activity Law.",
+  "properties": {
+    "autonomy_level": {
+      "$ref": "#/$defs/AutonomyLevel"
+    },
+    "connected": {
+      "default": true,
+      "title": "Connected",
+      "type": "boolean"
+    },
+    "desks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DeskProjection"
+      },
+      "title": "Desks",
+      "type": "array"
+    },
+    "enforcement_tier": {
+      "$ref": "#/$defs/EnforcementTier"
+    },
+    "last_outbox_seq": {
+      "minimum": 0,
+      "title": "Last Outbox Seq",
+      "type": "integer"
+    },
+    "pending_approvals": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Pending Approvals",
+      "type": "array"
+    },
+    "projected_at": {
+      "format": "date-time",
+      "title": "Projected At",
+      "type": "string"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "run_state": {
+      "$ref": "#/$defs/TaskState"
+    }
+  },
+  "required": [
+    "run_id",
+    "last_outbox_seq",
+    "run_state",
+    "autonomy_level",
+    "enforcement_tier"
+  ],
+  "title": "StudioProjection",
+  "type": "object"
+}

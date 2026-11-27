@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "DeliveryCursor": {
+      "additionalProperties": false,
+      "description": "Exact paging continuation cursor for retained over-budget evidence.",
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "tool": {
+          "default": "inspect_evidence_view",
+          "minLength": 1,
+          "title": "Tool",
+          "type": "string"
+        }
+      },
+      "title": "DeliveryCursor",
+      "type": "object"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/delivery_page.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Budgeted agent delivery envelope (never refuses; retains full evidence).",
+  "properties": {
+    "budget_bytes": {
+      "default": 32768,
+      "minimum": 4096,
+      "title": "Budget Bytes",
+      "type": "integer"
+    },
+    "byte_length": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Byte Length",
+      "type": "integer"
+    },
+    "evidence_id": {
+      "title": "Evidence Id",
+      "type": "string"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeliveryCursor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "resource_link": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resource Link"
+    },
+    "structured_content": {
+      "additionalProperties": true,
+      "title": "Structured Content",
+      "type": "object"
+    },
+    "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "structured_content",
+    "evidence_id"
+  ],
+  "title": "DeliveryPage",
+  "type": "object"
+}

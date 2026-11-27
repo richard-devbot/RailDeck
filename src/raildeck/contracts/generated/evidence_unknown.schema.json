@@ -1,0 +1,63 @@
+{
+  "$id": "https://raildeck.dev/schemas/evidence_unknown.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Explicit unknown entry tracked in a referentially intact bundle DAG.",
+  "properties": {
+    "depends_on_evidence_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Depends On Evidence Ids",
+      "type": "array"
+    },
+    "depends_on_unknown_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Depends On Unknown Ids",
+      "type": "array"
+    },
+    "question": {
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "resolution_evidence_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Evidence Id"
+    },
+    "resolved": {
+      "default": false,
+      "title": "Resolved",
+      "type": "boolean"
+    },
+    "unknown_id": {
+      "minLength": 1,
+      "title": "Unknown Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "unknown_id",
+    "question",
+    "reason"
+  ],
+  "title": "EvidenceUnknown",
+  "type": "object"
+}

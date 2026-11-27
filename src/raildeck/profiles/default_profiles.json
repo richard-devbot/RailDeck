@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0",
+  "profile_set": "raildeck-core",
+  "stages": [
+    {
+      "stage": "plan",
+      "role": "orchestrator",
+      "default_autonomy": "read_only_recon",
+      "default_isolation": "tier_0_worktree",
+      "allowed_effects": ["read", "meta"],
+      "gate_policy": {
+        "gate_id": "G0_PLAN",
+        "stage": "plan",
+        "required_roles": ["orchestrator", "adjudicator"],
+        "distinct_from_gates": [],
+        "forbid_builder_self_approval": true,
+        "require_digest_binding": true,
+        "min_verdict": "pass",
+        "max_approval_ttl_seconds": 86400
+      }
+    },
+    {
+      "stage": "build",
+      "role": "builder",
+      "default_autonomy": "supervised_writes",
+      "default_isolation": "tier_1_local_microvm",
+      "allowed_effects": ["read", "write", "exec"],
+      "gate_policy": {
+        "gate_id": "G1_BUILD",
+        "stage": "build",
+        "required_roles": ["validator"],
+        "distinct_from_gates": [],
+        "forbid_builder_self_approval": true,
+        "require_digest_binding": true,
+        "min_verdict": "pass",
+        "max_approval_ttl_seconds": 86400
+      }
+    },
+    {
+      "stage": "validate",
+      "role": "validator",
+      "default_autonomy": "read_only_recon",
+      "default_isolation": "tier_2_container",
+      "allowed_effects": ["read", "exec"],
+      "gate_policy": {
+        "gate_id": "G1_VALIDATE",
+        "stage": "validate",
+        "required_roles": ["validator"],
+        "distinct_from_gates": [],
+        "forbid_builder_self_approval": true,
+        "require_digest_binding": true,
+        "min_verdict": "pass",
+        "max_approval_ttl_seconds": 86400
+      }
+    },
+    {
+      "stage": "review",
+      "role": "adjudicator",
+      "default_autonomy": "read_only_recon",
+      "default_isolation": "tier_0_worktree",
+      "allowed_effects": ["read", "meta"],
+      "gate_policy": {
+        "gate_id": "G2_REVIEW",
+        "stage": "review",
+        "required_roles": ["adjudicator", "reviewer"],
+        "distinct_from_gates": [],
+        "forbid_builder_self_approval": true,
+        "require_digest_binding": true,
+        "min_verdict": "pass",
+        "max_approval_ttl_seconds": 86400
+      }
+    },
+    {
+      "stage": "release",
+      "role": "adjudicator",
+      "default_autonomy": "supervised_writes",
+      "default_isolation": "tier_2_container",
+      "allowed_effects": ["read", "meta"],
+      "gate_policy": {
+        "gate_id": "G3_RELEASE",
+        "stage": "release",
+        "required_roles": ["adjudicator", "releaser"],
+        "distinct_from_gates": ["G2_REVIEW"],
+        "forbid_builder_self_approval": true,
+        "require_digest_binding": true,
+        "min_verdict": "pass",
+        "max_approval_ttl_seconds": 43200
+      }
+    }
+  ]
+}

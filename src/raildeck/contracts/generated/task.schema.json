@@ -1,0 +1,217 @@
+{
+  "$defs": {
+    "AgentRole": {
+      "description": "Canonical agent roles across governed SDLC tracks.",
+      "enum": [
+        "orchestrator",
+        "builder",
+        "validator",
+        "adjudicator",
+        "redteam"
+      ],
+      "title": "AgentRole",
+      "type": "string"
+    },
+    "BudgetCeiling": {
+      "additionalProperties": false,
+      "description": "Monotonic capability and resource ceiling (Rule R8 never-widen lattice).",
+      "properties": {
+        "allowed_effects": {
+          "items": {
+            "$ref": "#/$defs/ToolEffect"
+          },
+          "title": "Allowed Effects",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "allowed_hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Hosts",
+          "type": "array"
+        },
+        "allowed_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Paths",
+          "type": "array"
+        },
+        "max_agent_exec_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Agent Exec Ms"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Tokens"
+        }
+      },
+      "title": "BudgetCeiling",
+      "type": "object"
+    },
+    "TaskState": {
+      "description": "Canonical DAG task and run lifecycle states.",
+      "enum": [
+        "queued",
+        "leased",
+        "running",
+        "validating",
+        "input_required",
+        "succeeded",
+        "failed",
+        "cancelled"
+      ],
+      "title": "TaskState",
+      "type": "string"
+    },
+    "ToolEffect": {
+      "description": "Effect classes evaluated by the pure capability broker.",
+      "enum": [
+        "read",
+        "write",
+        "exec",
+        "network",
+        "gui",
+        "meta"
+      ],
+      "title": "ToolEffect",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/task.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Single parallel-eligible DAG task node.",
+  "properties": {
+    "budget_ceiling": {
+      "$ref": "#/$defs/BudgetCeiling"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "depends_on": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Depends On",
+      "type": "array"
+    },
+    "fencing_epoch": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Fencing Epoch",
+      "type": "integer"
+    },
+    "lease_owner": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lease Owner"
+    },
+    "max_content_attempts": {
+      "default": 3,
+      "minimum": 1,
+      "title": "Max Content Attempts",
+      "type": "integer"
+    },
+    "max_infra_retries": {
+      "default": 3,
+      "minimum": 0,
+      "title": "Max Infra Retries",
+      "type": "integer"
+    },
+    "revision": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "role": {
+      "$ref": "#/$defs/AgentRole"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "stage": {
+      "minLength": 1,
+      "title": "Stage",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/TaskState",
+      "default": "queued"
+    },
+    "task_id": {
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id",
+    "run_id",
+    "stage",
+    "role",
+    "title"
+  ],
+  "title": "Task",
+  "type": "object"
+}

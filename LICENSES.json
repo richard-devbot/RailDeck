@@ -1,0 +1,21 @@
+{
+  "allowlist": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "CC-BY-4.0"
+  ],
+  "dependencies": {
+    "pydantic": {
+      "license": "MIT",
+      "purpose": "Single-source frozen Layer 1 contract models and JSON Schema generation"
+    },
+    "filelock": {
+      "license": "MIT",
+      "purpose": "Cross-platform file locking for SQLite kernel and cache coordination"
+    }
+  },
+  "assets": {}
+}

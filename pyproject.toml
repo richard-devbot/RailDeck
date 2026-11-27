@@ -1,0 +1,83 @@
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "raildeck"
+version = "0.1.0"
+description = "Responsible Harness Agent-OS for Agentic Auto-SDLC."
+readme = "AGENTS.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10,<3",
+    "filelock>=3.16,<4",
+]
+
+[project.scripts]
+# Phase 2 lazy-imported CLI entrypoint (stubbed until surfaces/cli lands)
+rdk = "raildeck.surfaces.cli.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.9",
+    "mypy>=1.14",
+    "build>=1.2",
+    "hatchling>=1.25,<2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/raildeck"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "scripts", "tests"]
+extend-exclude = ["src/raildeck/contracts/generated"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "C901",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "ASYNC251",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.lint.pylint]
+max-args = 4
+max-branches = 12
+max-statements = 50
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["PLR0913"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["raildeck"]
+exclude = ["src/raildeck/contracts/generated"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers"
+markers = [
+    "unit: fast isolated unit tests (<30s, 0 inherited failures)",
+    "integration: real SQLite, lock, sandbox, or subprocess tests",
+    "live: real LLM or live OS binding tests",
+]

@@ -1,0 +1,88 @@
+{
+  "$id": "https://raildeck.dev/schemas/inbox_message.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Bidirectional typed message between AI Manager and governed DAG workers.",
+  "properties": {
+    "acked_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Acked At"
+    },
+    "body": {
+      "minLength": 1,
+      "title": "Body",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "direction": {
+      "enum": [
+        "manager_to_agent",
+        "agent_to_manager",
+        "agent_to_agent"
+      ],
+      "title": "Direction",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "whisper",
+        "pause",
+        "resume",
+        "question",
+        "status",
+        "escalation"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "message_id": {
+      "minLength": 1,
+      "title": "Message Id",
+      "type": "string"
+    },
+    "payload": {
+      "additionalProperties": true,
+      "title": "Payload",
+      "type": "object"
+    },
+    "recipient": {
+      "minLength": 1,
+      "title": "Recipient",
+      "type": "string"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "sender": {
+      "minLength": 1,
+      "title": "Sender",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message_id",
+    "run_id",
+    "sender",
+    "recipient",
+    "direction",
+    "kind",
+    "body"
+  ],
+  "title": "InboxMessage",
+  "type": "object"
+}

@@ -1,0 +1,127 @@
+{
+  "$defs": {
+    "EvidenceAuthority": {
+      "description": "Provenance authority level of an observed or inferred evidence record.",
+      "enum": [
+        "shipped-artifact",
+        "controlled-replay",
+        "historical-reference",
+        "external-service",
+        "analyst-inference"
+      ],
+      "title": "EvidenceAuthority",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/evidence_record.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Content-addressed evidence separating semantic identity from local provenance.",
+  "properties": {
+    "authority": {
+      "$ref": "#/$defs/EvidenceAuthority",
+      "default": "controlled-replay"
+    },
+    "caller_input_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Caller Input Path"
+    },
+    "coverage": {
+      "additionalProperties": true,
+      "title": "Coverage",
+      "type": "object"
+    },
+    "evidence_format": {
+      "default": "raildeck.evidence.v1",
+      "minLength": 1,
+      "title": "Evidence Format",
+      "type": "string"
+    },
+    "evidence_id": {
+      "default": "",
+      "title": "Evidence Id",
+      "type": "string"
+    },
+    "limitations": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "normalized_result": {
+      "additionalProperties": true,
+      "title": "Normalized Result",
+      "type": "object"
+    },
+    "operation": {
+      "minLength": 1,
+      "title": "Operation",
+      "type": "string"
+    },
+    "parameters": {
+      "additionalProperties": true,
+      "title": "Parameters",
+      "type": "object"
+    },
+    "predicate_type": {
+      "minLength": 1,
+      "title": "Predicate Type",
+      "type": "string"
+    },
+    "provider": {
+      "minLength": 1,
+      "title": "Provider",
+      "type": "string"
+    },
+    "provider_selection": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Selection"
+    },
+    "recorded_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Recorded At"
+    },
+    "subject": {
+      "additionalProperties": true,
+      "title": "Subject",
+      "type": "object"
+    }
+  },
+  "required": [
+    "subject",
+    "provider",
+    "predicate_type",
+    "operation",
+    "normalized_result"
+  ],
+  "title": "EvidenceRecord",
+  "type": "object"
+}

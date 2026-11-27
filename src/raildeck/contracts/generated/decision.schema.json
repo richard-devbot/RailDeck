@@ -1,0 +1,78 @@
+{
+  "$defs": {
+    "BlastRadius": {
+      "description": "Structured impact classification surfaced to the Visual Office UI.",
+      "enum": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "BlastRadius",
+      "type": "string"
+    },
+    "DecisionOutcome": {
+      "description": "Tri-state capability broker decision outcome.",
+      "enum": [
+        "allow",
+        "deny",
+        "ask"
+      ],
+      "title": "DecisionOutcome",
+      "type": "string"
+    },
+    "EnforcementTier": {
+      "description": "Honest reporting of how governance enforcement is wired on the host.",
+      "enum": [
+        "tier_1_kernel",
+        "tier_2_host_hook",
+        "tier_3_advisory"
+      ],
+      "title": "EnforcementTier",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/decision.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Deterministic authorization decision produced by the capability broker.",
+  "properties": {
+    "blast_radius": {
+      "$ref": "#/$defs/BlastRadius",
+      "default": "low"
+    },
+    "enforcement_tier": {
+      "$ref": "#/$defs/EnforcementTier",
+      "default": "tier_1_kernel"
+    },
+    "outcome": {
+      "$ref": "#/$defs/DecisionOutcome"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "redacted_fields": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Redacted Fields",
+      "type": "array"
+    },
+    "rule_id": {
+      "minLength": 1,
+      "title": "Rule Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "outcome",
+    "reason",
+    "rule_id"
+  ],
+  "title": "Decision",
+  "type": "object"
+}
