@@ -1,0 +1,205 @@
+"""SVG Blast-Radius Radar and honest budget/breaker meter (unpriced != $0.00)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from raildeck.surfaces.hub.ui.vdom import Node, el
+
+SEVERITY_ORDER: tuple[str, ...] = ("none", "low", "medium", "high", "critical")
+
+SEVERITY_STYLES: dict[str, tuple[str, str, int]] = {
+    "none": ("#34d399", "Contained", 18),
+    "low": ("#38bdf8", "Low Scope", 34),
+    "medium": ("#fbbf24", "Elevated", 52),
+    "high": ("#fb923c", "High Impact", 70),
+    "critical": ("#f87171", "Critical Blast", 86),
+}
+
+
+def normalize_severity(raw: Any) -> str:
+    """Normalize any blast-radius value into one of the 5 canonical severities."""
+    text = str(raw or "none").strip().lower()
+    return text if text in SEVERITY_STYLES else "none"
+
+
+def peak_blast_radius(projection: Mapping[str, Any]) -> str:
+    """Compute highest blast-radius severity across projection and all desks."""
+    rank = {name: idx for idx, name in enumerate(SEVERITY_ORDER)}
+    best = normalize_severity(projection.get("blast_radius"))
+    desks = projection.get("desks")
+    if isinstance(desks, (list, tuple)):
+        for desk in desks:
+            if isinstance(desk, Mapping):
+                sev = normalize_severity(desk.get("blast_radius"))
+                if rank[sev] > rank[best]:
+                    best = sev
+    return best
+
+
+def format_honest_cost(budget: Mapping[str, Any] | None) -> str:
+    """Render cost honestly: None/missing -> `unpriced`, never fabricating `$0.00`."""
+    if not isinstance(budget, Mapping):
+        return "unpriced"
+    explicit = budget.get("cost_display")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    raw_cost = budget.get("cost_usd")
+    if raw_cost is None or raw_cost == "":
+        return "unpriced"
+    try:
+        numeric = float(raw_cost)
+    except (TypeError, ValueError):
+        return "unpriced"
+    suffix = " (+unpriced)" if budget.get("has_unpriced") else ""
+    return f"${numeric:.4f}{suffix}"
+
+
+def _radar_svg(severity: str, compact: bool) -> Node:
+    color, label, active_r = SEVERITY_STYLES[severity]
+    size = 120 if compact else 200
+    rings: list[Node] = [
+        el(
+            "circle",
+            {
+                "cx": "100",
+                "cy": "100",
+                "r": "92",
+                "fill": "#0d1420",
+                "stroke": "#243247",
+                "stroke-width": "1.5",
+            },
+        ),
+        el("line", {"x1": "100", "y1": "8", "x2": "100", "y2": "192", "stroke": "#1e2a3c"}),
+        el("line", {"x1": "8", "y1": "100", "x2": "192", "y2": "100", "stroke": "#1e2a3c"}),
+    ]
+    active_idx = SEVERITY_ORDER.index(severity)
+    for idx, sev in enumerate(SEVERITY_ORDER):
+        ring_color, _, radius = SEVERITY_STYLES[sev]
+        is_active = idx <= active_idx
+        rings.append(
+            el(
+                "circle",
+                {
+                    "cx": "100",
+                    "cy": "100",
+                    "r": str(radius),
+                    "fill": ring_color if sev == severity else "none",
+                    "fill-opacity": "0.18" if sev == severity else "0",
+                    "stroke": ring_color if is_active else "#243247",
+                    "stroke-width": "2.5" if sev == severity else "1.2",
+                    "data-ring-severity": sev,
+                    "data-ring-active": "true" if is_active else "false",
+                },
+            )
+        )
+    rings.append(el("circle", {"cx": "100", "cy": "100", "r": "5", "fill": color}))
+    rings.append(
+        el(
+            "text",
+            {
+                "x": "100",
+                "y": str(max(26, 100 - active_r + 14)),
+                "text-anchor": "middle",
+                "fill": color,
+                "font-size": "11",
+                "font-weight": "700",
+            },
+            f"{severity.upper()}",
+        )
+    )
+    return el(
+        "svg",
+        {
+            "viewBox": "0 0 200 200",
+            "width": str(size),
+            "height": str(size),
+            "role": "img",
+            "aria-label": f"Blast-Radius Radar: {severity} ({label})",
+            "class_": "radar-svg",
+            "data-severity": severity,
+        },
+        *rings,
+    )
+
+
+def _budget_meter(projection: Mapping[str, Any]) -> Node:
+    raw_budget = projection.get("budget")
+    budget = raw_budget if isinstance(raw_budget, Mapping) else {}
+    cost_text = format_honest_cost(budget)
+    tokens = int(budget.get("total_tokens", 0) or 0)
+    max_tokens = budget.get("max_tokens")
+    token_label = f"{tokens:,} / {int(max_tokens):,}" if max_tokens else f"{tokens:,}"
+    breaker_tripped = bool(budget.get("breaker_tripped", False))
+    desks = projection.get("desks")
+    if not breaker_tripped and isinstance(desks, (list, tuple)):
+        breaker_tripped = any(
+            isinstance(d, Mapping)
+            and (bool(d.get("breaker_tripped")) or str(d.get("state", "")).lower() == "failed")
+            for d in desks
+        )
+    breaker_text = "TRIPPED" if breaker_tripped else "ARMED"
+    breaker_cls = "pill pill-critical" if breaker_tripped else "pill pill-ok"
+    return el(
+        "dl",
+        {"class_": "meter-grid", "data-breaker": "tripped" if breaker_tripped else "armed"},
+        el("dt", None, "Spend"),
+        el("dd", {"class_": "mono", "data-cost-display": cost_text}, cost_text),
+        el("dt", None, "Tokens"),
+        el("dd", {"class_": "mono"}, token_label),
+        el("dt", None, "Breaker"),
+        el("dd", None, el("span", {"class_": breaker_cls}, breaker_text)),
+    )
+
+
+def render_blast_radius_radar(
+    projection: Mapping[str, Any],
+    *,
+    severity_override: str | None = None,
+    compact: bool = False,
+) -> Node:
+    """Render the SVG Blast-Radius Radar panel with concentric rings and honest budget meter."""
+    severity = (
+        normalize_severity(severity_override)
+        if severity_override is not None
+        else peak_blast_radius(projection)
+    )
+    color, label, _ = SEVERITY_STYLES[severity]
+    legend = el(
+        "ul",
+        {"class_": "radar-legend"},
+        *(
+            el(
+                "li",
+                {
+                    "class_": "legend-item active" if sev == severity else "legend-item",
+                    "data-severity": sev,
+                },
+                el("span", {"class_": "dot", "style": f"background:{SEVERITY_STYLES[sev][0]}"}),
+                sev,
+            )
+            for sev in SEVERITY_ORDER
+        ),
+    )
+    children: list[Node] = [
+        el(
+            "div",
+            {"class_": "panel-head"},
+            el("h2", None, "Blast-Radius Radar"),
+            el("span", {"class_": "pill", "style": f"border-color:{color};color:{color}"}, label),
+        ),
+        el("div", {"class_": "radar-body"}, _radar_svg(severity, compact), legend),
+    ]
+    if not compact:
+        children.append(_budget_meter(projection))
+    return el(
+        "section",
+        {
+            "id": "blast-radius-radar",
+            "class_": "panel radar-panel",
+            "aria-label": "Blast-Radius Radar",
+            "data-severity": severity,
+        },
+        *children,
+    )

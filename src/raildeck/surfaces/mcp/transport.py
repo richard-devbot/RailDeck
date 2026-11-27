@@ -6,6 +6,12 @@ import json
 from typing import Any
 
 from raildeck.surfaces.mcp._runtime import GATE_REVIEW_UI_URI, LazyMcpRuntime
+from raildeck.surfaces.mcp.apps_ui import (
+    MCP_APP_MIME_TYPE,
+    OFFICE_MINI_UI_URI,
+    list_mcp_app_resources,
+    read_mcp_app_resource,
+)
 from raildeck.surfaces.mcp.catalog import CatalogToolEntry, ProgressiveCatalog
 from raildeck.surfaces.mcp.registry import HUMAN_ONLY_FORBIDDEN_TOOLS
 
@@ -72,9 +78,14 @@ def _resource_templates() -> list[dict[str, Any]]:
             "mimeType": "application/json",
         },
         {
+            "uriTemplate": OFFICE_MINI_UI_URI,
+            "name": "Mini Visual Office UI",
+            "mimeType": MCP_APP_MIME_TYPE,
+        },
+        {
             "uriTemplate": GATE_REVIEW_UI_URI,
             "name": "Gate Review UI",
-            "mimeType": "text/html+mcp",
+            "mimeType": MCP_APP_MIME_TYPE,
         },
     ]
 
@@ -140,25 +151,15 @@ class ErrorRecoveryTransport:
         if method == "tools/call":
             return self._handle_tool_call(req_id, params)
         if method == "resources/list":
-            return _ok(
-                req_id,
-                {
-                    "resources": [
-                        {
-                            "uri": GATE_REVIEW_UI_URI,
-                            "name": "Raildeck Gate Review Card",
-                            "description": "SEP-1865 gate review card placeholder (Phase 3).",
-                            "mimeType": "text/html+mcp",
-                        }
-                    ]
-                },
-            ), []
+            return _ok(req_id, {"resources": list_mcp_app_resources()}), []
         if method == "resources/templates/list":
             return _ok(req_id, {"resourceTemplates": _resource_templates()}), []
         if method == "resources/read":
             uri = params.get("uri")
             if not isinstance(uri, str) or not uri:
                 return _err(req_id, JSONRPC_INVALID_PARAMS, "Missing resource 'uri'."), []
+            if uri.startswith("ui://raildeck/"):
+                return _ok(req_id, read_mcp_app_resource(uri, self.runtime)), []
             return _ok(req_id, self.runtime.read_resource(uri)), []
         if method.startswith("tasks/"):
             return self._handle_task_rpc(req_id, method, params)

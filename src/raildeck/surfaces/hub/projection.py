@@ -1,0 +1,329 @@
+"""Deterministic, truth-bound Visual Office projections from persisted SQLite stores."""
+
+from __future__ import annotations
+
+import base64
+import importlib
+import importlib.util
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from raildeck.contracts import (
+    AutonomyLevel,
+    BlastRadius,
+    DeskProjection,
+    EnforcementTier,
+    OutboxEvent,
+    StudioProjection,
+    Task,
+    TaskState,
+    canonical_sha256,
+)
+from raildeck.kernel.approvals import ApprovalStore
+from raildeck.kernel.budgets import BudgetLedger, BudgetSummary
+from raildeck.kernel.db import KernelDatabase
+from raildeck.kernel.inbox import InboxStore
+from raildeck.kernel.outbox import OutboxStore
+from raildeck.kernel.tasks import TaskStore
+
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=UTC)
+_VALID_BLAST_RADII = frozenset(b.value for b in BlastRadius)
+_VALID_TIERS = frozenset(t.value for t in EnforcementTier)
+
+
+def compute_projection_etag(projection: dict[str, Any]) -> str:
+    """Compute a stable quoted SHA-256 ETag for a canonical Studio projection."""
+    return f'"{canonical_sha256(projection)}"'
+
+
+def resolve_latest_run_id(db: KernelDatabase) -> str | None:
+    """Return the most recently updated persisted run_id, or None if DB is empty."""
+    row = db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC, rowid DESC LIMIT 1")
+    return None if row is None else str(row["run_id"])
+
+
+def _budget_to_dict(summary: BudgetSummary) -> dict[str, Any]:
+    return {
+        "cost_usd": None if summary.total_cost_usd is None else str(summary.total_cost_usd),
+        "cost_display": summary.cost_display,
+        "has_unpriced": summary.has_unpriced,
+        "input_tokens": summary.total_input_tokens,
+        "output_tokens": summary.total_output_tokens,
+        "total_tokens": summary.total_tokens,
+        "agent_exec_ms": summary.agent_exec_ms,
+        "human_wait_ms": summary.human_wait_ms,
+        "infra_retry_count": summary.infra_retry_count,
+        "content_attempt_count": summary.content_attempt_count,
+    }
+
+
+def _infer_blast_radius(task: Task, last_event: OutboxEvent | None) -> BlastRadius:
+    if last_event is not None:
+        raw_br = last_event.payload.get("blast_radius")
+        if isinstance(raw_br, str) and raw_br in _VALID_BLAST_RADII:
+            return BlastRadius(raw_br)
+        if last_event.payload.get("breaker_tripped"):
+            return BlastRadius.CRITICAL
+    if task.state is TaskState.FAILED:
+        return BlastRadius.HIGH
+    if task.state is TaskState.INPUT_REQUIRED:
+        return BlastRadius.MEDIUM
+    if task.state in {TaskState.RUNNING, TaskState.VALIDATING, TaskState.LEASED}:
+        return BlastRadius.LOW
+    return BlastRadius.NONE
+
+
+def _collect_pending_approvals(
+    events: list[OutboxEvent],
+    approvals: ApprovalStore,
+    run_id: str,
+) -> tuple[str, ...]:
+    pending: list[str] = []
+    resolved = {a.gate_id for a in approvals.list_approvals(run_id)}
+    for event in events:
+        gate = event.payload.get("gate_id")
+        if not isinstance(gate, str) or not gate:
+            continue
+        if event.event_type == "approval.input_required":
+            if gate not in resolved and gate not in pending:
+                pending.append(gate)
+        elif event.event_type == "approval.recorded" and gate in pending:
+            pending.remove(gate)
+    return tuple(pending)
+
+
+def _extract_enforcement_tier(events: list[OutboxEvent]) -> EnforcementTier:
+    for event in reversed(events):
+        raw = event.payload.get("enforcement_tier")
+        if isinstance(raw, str) and raw in _VALID_TIERS:
+            return EnforcementTier(raw)
+    return EnforcementTier.TIER_1_KERNEL
+
+
+def _build_desk_entry(
+    task: Task,
+    task_store: TaskStore,
+    last_event: OutboxEvent | None,
+) -> tuple[DeskProjection, dict[str, Any]]:
+    attempts = task_store.list_attempts(task.task_id)
+    blast = _infer_blast_radius(task, last_event)
+    desk = DeskProjection(
+        task_id=task.task_id,
+        role=task.role,
+        stage=task.stage,
+        state=task.state,
+        active_attempt=len(attempts),
+        blast_radius=blast,
+        last_event_seq=0 if last_event is None else last_event.seq,
+    )
+    enriched = desk.model_dump(mode="json")
+    enriched["title"] = task.title
+    enriched["revision"] = task.revision
+    enriched["lease_owner"] = task.lease_owner
+    return desk, enriched
+
+
+def _empty_projection(connected: bool) -> tuple[dict[str, Any], str]:
+    model = StudioProjection(
+        run_id="none",
+        last_outbox_seq=0,
+        run_state=TaskState.QUEUED,
+        autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
+        enforcement_tier=EnforcementTier.TIER_1_KERNEL,
+        connected=connected,
+        desks=(),
+        pending_approvals=(),
+        projected_at=_EPOCH_UTC,
+    )
+    payload = model.model_dump(mode="json")
+    payload["revision"] = 0
+    payload["run_revision"] = 0
+    payload["stage"] = "plan"
+    payload["empty"] = True
+    payload["unread_whispers"] = 0
+    payload["budget"] = _budget_to_dict(
+        BudgetSummary(None, False, 0, 0, 0, 0, 0, 0),
+    )
+    return payload, compute_projection_etag(payload)
+
+
+def build_projection(
+    db: KernelDatabase,
+    run_id: str | None = None,
+    *,
+    connected: bool = True,
+) -> tuple[dict[str, Any], str]:
+    """Build deterministic `StudioProjection` dict and stable SHA-256 ETag from SQLite."""
+    target_run = run_id if run_id else resolve_latest_run_id(db)
+    if target_run is None:
+        return _empty_projection(connected)
+
+    outbox = OutboxStore(db)
+    tasks_store = TaskStore(db, outbox=outbox)
+    approvals = ApprovalStore(db, outbox=outbox)
+    budgets = BudgetLedger(db)
+    inbox = InboxStore(db, outbox=outbox)
+
+    run = tasks_store.get_run(target_run)
+    tasks = tasks_store.list_tasks(target_run)
+    all_events = outbox.list_events(target_run, after_seq=0, limit=10_000)
+    latest_seq = outbox.latest_seq(target_run)
+
+    last_by_task: dict[str, OutboxEvent] = {}
+    for evt in all_events:
+        if evt.task_id is not None:
+            last_by_task[evt.task_id] = evt
+
+    desk_models: list[DeskProjection] = []
+    desk_dicts: list[dict[str, Any]] = []
+    for task in tasks:
+        model, enriched = _build_desk_entry(task, tasks_store, last_by_task.get(task.task_id))
+        desk_models.append(model)
+        desk_dicts.append(enriched)
+
+    pending = _collect_pending_approvals(all_events, approvals, target_run)
+    projected_at = all_events[-1].occurred_at if all_events else run.updated_at
+    studio = StudioProjection(
+        run_id=run.run_id,
+        last_outbox_seq=latest_seq,
+        run_state=run.state,
+        autonomy_level=run.autonomy_level,
+        enforcement_tier=_extract_enforcement_tier(all_events),
+        connected=connected,
+        desks=tuple(desk_models),
+        pending_approvals=pending,
+        projected_at=projected_at,
+    )
+    payload = studio.model_dump(mode="json")
+    payload["desks"] = desk_dicts
+    payload["revision"] = run.revision
+    payload["run_revision"] = run.revision
+    payload["stage"] = run.stage
+    payload["isolation_tier"] = run.isolation_tier.value
+    payload["empty"] = False
+    payload["budget"] = _budget_to_dict(budgets.summarize(target_run))
+    unread_msgs = [
+        m
+        for m in inbox.list_messages(target_run, direction="manager_to_agent")
+        if m.acked_at is None
+    ]
+    payload["unread_whispers"] = len(unread_msgs)
+    return payload, compute_projection_etag(payload)
+
+
+def list_events_slice(
+    db: KernelDatabase,
+    run_id: str | None = None,
+    *,
+    after_seq: int = 0,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Return a resumable persisted outbox event slice strictly after `after_seq`."""
+    target = run_id if run_id else resolve_latest_run_id(db)
+    if target is None:
+        return {"run_id": None, "after_seq": after_seq, "latest_seq": 0, "events": []}
+    outbox = OutboxStore(db)
+    safe_after = max(0, after_seq)
+    safe_limit = max(1, min(limit, 500))
+    events = outbox.list_events(target, after_seq=safe_after, limit=safe_limit)
+    return {
+        "run_id": target,
+        "after_seq": safe_after,
+        "latest_seq": outbox.latest_seq(target),
+        "events": [e.model_dump(mode="json") for e in events],
+    }
+
+
+def list_runs_summary(db: KernelDatabase) -> list[dict[str, Any]]:
+    """Return persisted runs ordered by latest update for Hub navigation."""
+    rows = db.query_all(
+        "SELECT run_id, stage, state, autonomy_level, isolation_tier, revision, updated_at "
+        "FROM runs ORDER BY updated_at DESC, rowid DESC LIMIT 50"
+    )
+    return [
+        {
+            "run_id": str(r["run_id"]),
+            "stage": str(r["stage"]),
+            "state": str(r["state"]),
+            "autonomy_level": str(r["autonomy_level"]),
+            "isolation_tier": str(r["isolation_tier"]),
+            "revision": int(r["revision"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in rows
+    ]
+
+
+def list_approvals_summary(
+    db: KernelDatabase,
+    run_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return recorded approvals for `run_id` (or latest run) as JSON-safe dicts."""
+    target = run_id if run_id else resolve_latest_run_id(db)
+    if target is None:
+        return []
+    approvals = ApprovalStore(db)
+    return [a.model_dump(mode="json") for a in approvals.list_approvals(target)]
+
+
+def _extract_bundle_tiers(bundle: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw_payload = bundle.get("payload")
+    if not isinstance(raw_payload, str) or not raw_payload:
+        return None, None
+    try:
+        stmt = json.loads(base64.b64decode(raw_payload.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, None
+    if not isinstance(stmt, dict):
+        return None, None
+    pred = stmt.get("predicate")
+    if not isinstance(pred, dict):
+        return None, None
+    raw_gov = pred.get("governance")
+    gov: dict[str, Any] = raw_gov if isinstance(raw_gov, dict) else {}
+    iso = gov.get("isolation_tier") or pred.get("isolation_tier")
+    enf = gov.get("enforcement_tier") or pred.get("enforcement_tier")
+    return (str(iso) if iso else None, str(enf) if enf else None)
+
+
+def load_attestations(workspace_root: Path) -> list[dict[str, Any]]:
+    """Load and verify persisted `.attest.json` bundles exposing UI receipt fields."""
+    att_dir = workspace_root / ".raildeck" / "attestations"
+    if not att_dir.is_dir():
+        return []
+    verify_fn: Any = None
+    if importlib.util.find_spec("raildeck.kernel.attestation") is not None:
+        verify_fn = getattr(
+            importlib.import_module("raildeck.kernel.attestation"),
+            "verify_flight_recorder_bundle",
+            None,
+        )
+    items: list[dict[str, Any]] = []
+    for path in sorted(att_dir.glob("*.attest.json"))[:20]:
+        try:
+            bundle = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(bundle, dict):
+            continue
+        iso, enf = _extract_bundle_tiers(bundle)
+        entry: dict[str, Any] = {"filename": path.name, "bundle": bundle, "verified": False}
+        if iso is not None:
+            entry["isolation_tier"] = iso
+        if enf is not None:
+            entry["enforcement_tier"] = enf
+        if callable(verify_fn):
+            res = verify_fn(bundle)
+            is_ok = bool(res.ok)
+            entry.update(
+                ok=is_ok,
+                verified=is_ok,
+                run_id=str(res.run_id),
+                statement_digest=str(res.statement_digest),
+                key_id=str(res.key_id),
+                errors=list(res.errors),
+            )
+        items.append(entry)
+    return items

@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "raildeck-studio3d"
+version = "0.1.0"
+description = "Optional cutaway isometric glass-office 3D/2D renderer for Raildeck."
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/raildeck_studio3d"]
