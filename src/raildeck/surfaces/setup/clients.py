@@ -1,0 +1,182 @@
+"""Declarative registry of supported coding-agent MCP clients."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Literal
+
+ConfigFormat = Literal["json", "jsonc", "toml", "yaml"]
+CatalogProfile = Literal["hot-cold", "full"]
+EnforcementTierValue = Literal["tier_1_kernel", "tier_2_host_hook", "tier_3_advisory"]
+
+DEFAULT_STATIC_FAMILIES: tuple[str, ...] = (
+    "core",
+    "workflow",
+    "evidence",
+    "verification",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ClientSpec:
+    """Single declarative configuration contract for a supported host client."""
+
+    name: str
+    display_name: str
+    config_path_template: str
+    config_format: ConfigFormat
+    server_key: str
+    default_catalog_profile: CatalogProfile
+    default_families: tuple[str, ...]
+    enforcement_tier: EnforcementTierValue
+    skill_dir_template: str
+    detect_marker_template: str
+
+
+_CLIENT_SPECS: tuple[ClientSpec, ...] = (
+    ClientSpec(
+        name="antigravity",
+        display_name="Antigravity",
+        config_path_template="~/.gemini/antigravity/mcp_config.json",
+        config_format="json",
+        server_key="mcpServers",
+        default_catalog_profile="hot-cold",
+        default_families=(),
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.gemini/config/skills/raildeck",
+        detect_marker_template="~/.gemini/antigravity",
+    ),
+    ClientSpec(
+        name="claude-code",
+        display_name="Claude Code",
+        config_path_template="~/.claude.json",
+        config_format="json",
+        server_key="mcpServers",
+        default_catalog_profile="hot-cold",
+        default_families=(),
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.claude/skills/raildeck",
+        detect_marker_template="~/.claude",
+    ),
+    ClientSpec(
+        name="codex",
+        display_name="Codex",
+        config_path_template="~/.codex/config.toml",
+        config_format="toml",
+        server_key="mcp_servers",
+        default_catalog_profile="hot-cold",
+        default_families=(),
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.codex/skills/raildeck",
+        detect_marker_template="~/.codex",
+    ),
+    ClientSpec(
+        name="cursor",
+        display_name="Cursor",
+        config_path_template="~/.cursor/mcp.json",
+        config_format="json",
+        server_key="mcpServers",
+        default_catalog_profile="full",
+        default_families=DEFAULT_STATIC_FAMILIES,
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.cursor/skills/raildeck",
+        detect_marker_template="~/.cursor",
+    ),
+    ClientSpec(
+        name="gemini-cli",
+        display_name="Gemini CLI",
+        config_path_template="~/.gemini/settings.json",
+        config_format="json",
+        server_key="mcpServers",
+        default_catalog_profile="full",
+        default_families=DEFAULT_STATIC_FAMILIES,
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.gemini/skills/raildeck",
+        detect_marker_template="~/.gemini",
+    ),
+    ClientSpec(
+        name="vscode",
+        display_name="VS Code",
+        config_path_template="~/.vscode/mcp.json",
+        config_format="jsonc",
+        server_key="servers",
+        default_catalog_profile="hot-cold",
+        default_families=(),
+        enforcement_tier="tier_3_advisory",
+        skill_dir_template="~/.vscode/skills/raildeck",
+        detect_marker_template="~/.vscode",
+    ),
+    ClientSpec(
+        name="windsurf",
+        display_name="Windsurf",
+        config_path_template="~/.codeium/windsurf/mcp_config.yaml",
+        config_format="yaml",
+        server_key="mcpServers",
+        default_catalog_profile="full",
+        default_families=DEFAULT_STATIC_FAMILIES,
+        enforcement_tier="tier_3_advisory",
+        skill_dir_template="~/.codeium/windsurf/skills/raildeck",
+        detect_marker_template="~/.codeium/windsurf",
+    ),
+    ClientSpec(
+        name="opencode",
+        display_name="OpenCode",
+        config_path_template="~/.config/opencode/opencode.jsonc",
+        config_format="jsonc",
+        server_key="mcp",
+        default_catalog_profile="full",
+        default_families=DEFAULT_STATIC_FAMILIES,
+        enforcement_tier="tier_2_host_hook",
+        skill_dir_template="~/.config/opencode/skills/raildeck",
+        detect_marker_template="~/.config/opencode",
+    ),
+)
+
+SUPPORTED_CLIENTS: Mapping[str, ClientSpec] = MappingProxyType(
+    {spec.name: spec for spec in _CLIENT_SPECS}
+)
+
+
+def _expand_template(template: str, home: Path | None = None) -> Path:
+    if template.startswith("~/"):
+        base = Path.home() if home is None else home
+        return base / template[2:]
+    return Path(template).expanduser()
+
+
+def get_client(name: str) -> ClientSpec:
+    """Return a ClientSpec by canonical client name or raise KeyError."""
+    normalized = name.strip().lower()
+    if normalized not in SUPPORTED_CLIENTS:
+        known = ", ".join(SUPPORTED_CLIENTS)
+        raise KeyError(f"Unknown client {name!r}. Supported clients: {known}")
+    return SUPPORTED_CLIENTS[normalized]
+
+
+def list_clients() -> tuple[ClientSpec, ...]:
+    """Return all supported clients in deterministic declaration order."""
+    return _CLIENT_SPECS
+
+
+def resolve_config_path(client: ClientSpec, home: Path | None = None) -> Path:
+    """Expand a client's config path template against home (default: user home)."""
+    return _expand_template(client.config_path_template, home=home)
+
+
+def resolve_skill_dir(client: ClientSpec, home: Path | None = None) -> Path:
+    """Expand a client's skill directory template against home."""
+    return _expand_template(client.skill_dir_template, home=home)
+
+
+def detect_installed_clients(home: Path | None = None) -> list[ClientSpec]:
+    """Detect clients whose config file or host marker directory exists."""
+    detected: list[ClientSpec] = []
+    for client in _CLIENT_SPECS:
+        cfg_path = resolve_config_path(client, home=home)
+        marker_path = _expand_template(client.detect_marker_template, home=home)
+        if cfg_path.exists() or marker_path.exists():
+            detected.append(client)
+    return detected

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "raildeck",
+  "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+  "owner": {
+    "name": "Raildeck",
+    "url": "https://github.com/richard-devbot/raildeck"
+  },
+  "plugins": [
+    {
+      "name": "raildeck",
+      "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+      "source": {
+        "source": "pypi",
+        "package": "raildeck",
+        "version": "0.1.0"
+      },
+      "category": "development"
+    }
+  ]
+}

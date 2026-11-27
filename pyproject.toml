@@ -15,8 +15,10 @@ dependencies = [
 ]
 
 [project.scripts]
-# Phase 2 lazy-imported CLI entrypoint (stubbed until surfaces/cli lands)
+# Phase 2 lazy-imported CLI & universal hook entrypoints
 rdk = "raildeck.surfaces.cli.app:main"
+raildeck = "raildeck.surfaces.cli.app:main"
+rdk-hook = "raildeck.surfaces.hooks.cli:main"
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,13 @@
+{
+  "name": "raildeck",
+  "version": "0.1.0",
+  "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Raildeck",
+    "url": "https://github.com/richard-devbot/raildeck"
+  },
+  "homepage": "https://github.com/richard-devbot/raildeck",
+  "repository": "https://github.com/richard-devbot/raildeck",
+  "mcp": "./mcp.json"
+}

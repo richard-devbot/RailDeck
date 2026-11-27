@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ]
+  }
+}

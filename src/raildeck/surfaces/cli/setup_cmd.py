@@ -1,0 +1,135 @@
+"""`rdk setup` subcommand (stdlib-only top-level; lazy setup imports)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _parse_overrides(raw_overrides: list[str] | None) -> dict[str, Path]:
+    overrides: dict[str, Path] = {}
+    for raw in raw_overrides or []:
+        if "=" not in raw:
+            raise ValueError(f"Expected CLIENT=PATH for --config-override, got {raw!r}")
+        client_name, path_str = raw.split("=", 1)
+        overrides[client_name.strip().lower()] = Path(path_str.strip())
+    return overrides
+
+
+def _print_text_report(report_dict: dict[str, Any]) -> None:
+    mode = "DRY-RUN" if report_dict["dry_run"] else "APPLY"
+    for item in report_dict["results"]:
+        status = "OK" if item["ok"] else "FAIL"
+        print(
+            f"[{mode}][{status}] {item['client']} ({item['config_format']}:{item['server_key']}) "
+            f"action={item['action']} reason={item['reason']} "
+            f"profile={item['catalog_profile']} tier={item['enforcement_tier']} "
+            f"path={item['config_path']}"
+        )
+
+
+def _handle_setup(args: argparse.Namespace) -> int:
+    from raildeck.surfaces.setup.clients import detect_installed_clients
+    from raildeck.surfaces.setup.installer import SetupOptions, apply_setup, plan_setup
+
+    try:
+        overrides = _parse_overrides(args.config_override)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.client:
+        target_clients: list[Any] = list(args.client)
+    elif args.all_detected:
+        target_clients = list(detect_installed_clients())
+    elif overrides:
+        target_clients = list(overrides)
+    else:
+        target_clients = list(detect_installed_clients())
+
+    if not target_clients:
+        payload = {
+            "ok": False,
+            "dry_run": bool(args.dry_run),
+            "results": [],
+            "reason": "no_clients",
+        }
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print("No clients specified or detected. Pass --client <name> or --all-detected.")
+        return 1
+
+    options = SetupOptions(
+        profile=args.profile,
+        families=args.families,
+        force=bool(args.force),
+    )
+    try:
+        report = (
+            plan_setup(target_clients, options=options, config_overrides=overrides or None)
+            if args.dry_run
+            else apply_setup(target_clients, options=options, config_overrides=overrides or None)
+        )
+    except (KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    data = report.to_dict()
+    if args.as_json:
+        print(json.dumps(data, indent=2))
+    else:
+        _print_text_report(data)
+    return 0 if report.ok else 1
+
+
+def register(subparsers: Any) -> None:
+    """Register the `setup` subcommand on the `rdk` CLI parser."""
+    parser: argparse.ArgumentParser = subparsers.add_parser(
+        "setup",
+        help="Configure Raildeck MCP registration across supported coding-agent clients.",
+    )
+    parser.add_argument(
+        "--client",
+        action="append",
+        help="Target client name (repeatable, e.g. --client antigravity --client codex).",
+    )
+    parser.add_argument(
+        "--all-detected",
+        action="store_true",
+        help="Target all supported clients detected on this host.",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("hot-cold", "full"),
+        help="Override MCP tool catalog profile.",
+    )
+    parser.add_argument(
+        "--families",
+        help="Comma-separated static MCP tool families (e.g. core,workflow,evidence).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview planned changes without writing to disk.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit machine-readable JSON output.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing non-Raildeck 'raildeck' MCP entry.",
+    )
+    parser.add_argument(
+        "--config-override",
+        action="append",
+        help="Override config path for a client (CLIENT=PATH, repeatable).",
+    )
+    parser.set_defaults(handler=_handle_setup)

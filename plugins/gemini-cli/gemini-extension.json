@@ -1,0 +1,20 @@
+{
+  "name": "raildeck",
+  "version": "0.1.0",
+  "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+  "mcpServers": {
+    "raildeck": {
+      "command": "rdk",
+      "args": [
+        "mcp",
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "RDK_MCP_TOOL_CATALOG_PROFILE": "full",
+        "RDK_MCP_TOOL_FAMILIES": "core,workflow,evidence,verification",
+        "RDK_MCP_OUTPUT_SCHEMA_PROFILE": "off"
+      }
+    }
+  }
+}

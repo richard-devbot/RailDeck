@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "raildeck": {
+      "command": "rdk",
+      "args": [
+        "mcp",
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "RDK_MCP_TOOL_CATALOG_PROFILE": "hot-cold",
+        "RDK_MCP_OUTPUT_SCHEMA_PROFILE": "off"
+      }
+    }
+  }
+}

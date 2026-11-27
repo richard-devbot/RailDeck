@@ -1,0 +1,71 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.richard-devbot/raildeck",
+  "title": "Raildeck",
+  "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+  "websiteUrl": "https://github.com/richard-devbot/raildeck",
+  "repository": {
+    "url": "https://github.com/richard-devbot/raildeck",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "raildeck",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "RDK_MCP_TOOL_CATALOG_PROFILE",
+          "description": "MCP catalog profile: 'hot-cold' for dynamic list_changed clients or 'full' for static-cache clients.",
+          "isRequired": false,
+          "default": "hot-cold"
+        },
+        {
+          "name": "RDK_MCP_TOOL_FAMILIES",
+          "description": "Optional comma-separated static allowlist of SDLC tool families.",
+          "isRequired": false
+        },
+        {
+          "name": "RDK_MCP_OUTPUT_SCHEMA_PROFILE",
+          "description": "Output schema verbosity profile ('off' or 'compact').",
+          "isRequired": false,
+          "default": "off"
+        }
+      ]
+    },
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "raildeck",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8765/mcp"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "--transport",
+          "value": "http"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "raildeck",
+  "displayName": "Raildeck",
+  "version": "0.1.0",
+  "description": "Responsible Harness Agent-OS for Agentic Auto-SDLC with Hot/Cold progressive MCP discovery and default-deny governance.",
+  "author": {
+    "name": "Raildeck",
+    "url": "https://github.com/richard-devbot/raildeck"
+  },
+  "homepage": "https://github.com/richard-devbot/raildeck",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/richard-devbot/raildeck"
+  },
+  "suggestedPrompts": [
+    "Check current Raildeck run status and pending gates",
+    "Run rdk doctor --deep to verify policy broker enforcement",
+    "Discover Raildeck verification tools for this repository"
+  ]
+}
