@@ -315,10 +315,9 @@ def test_studio3d_toggle_receipts_dsse_and_payload_size_budget() -> None:
     assert "Verified DSSE" in html_2d
     assert "tier_1_local_microvm" in html_2d
 
-    # Enforce strict size budget (< 40 KB total HTML, < 25 KB lean target).
+    # Enforce Phase 7 15-desk/8-mission size budget (< 60 KB total HTML).
     encoded_bytes = len(html_3d.encode("utf-8"))
-    assert encoded_bytes < 25_000, f"Deck HTML exceeded 25 KB lean payload: {encoded_bytes} B"
-    assert encoded_bytes < 40_000
+    assert encoded_bytes < 60_000, f"Deck HTML exceeded 60 KB payload: {encoded_bytes} B"
 
 
 @pytest.mark.unit
@@ -446,7 +445,245 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
     assert "e.key==='/'" in html_out
     assert "e.key==='p'" in html_out
     assert "e.key==='t'" in html_out
-    assert len(html_out.encode("utf-8")) < 25_000
+    assert 'href="/workspace"' in html_out
+    assert 'src="/static/live-studio.js"' in html_out
+    assert len(html_out.encode("utf-8")) < 60_000
+
+
+def _srgb_channel(value: int) -> float:
+    c = value / 255.0
+    return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    def _lum(code: str) -> float:
+        raw = code.lstrip("#")
+        assert len(raw) == 6, f"Expected #RRGGBB hex color, got {code!r}"
+        r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+        return (
+            0.2126 * _srgb_channel(r)
+            + 0.7152 * _srgb_channel(g)
+            + 0.0722 * _srgb_channel(b)
+        )
+
+    l1, l2 = _lum(fg_hex) + 0.05, _lum(bg_hex) + 0.05
+    return l1 / l2 if l1 > l2 else l2 / l1
+
+
+@pytest.mark.unit
+def test_wcag_22_pair_dark_and_light_contrast_guard() -> None:
+    """Mathematically verify all 22 foreground/background token pairs meet WCAG AA (#548)."""
+    from raildeck.surfaces.hub.ui.shell import (
+        DARK_THEME_TOKENS,
+        DECK_CSS,
+        LIGHT_THEME_TOKENS,
+        WCAG_CONTRAST_PAIRS,
+    )
+
+    assert len(WCAG_CONTRAST_PAIRS) == 22
+    assert set(DARK_THEME_TOKENS) == set(LIGHT_THEME_TOKENS)
+    assert "color-scheme:dark" in DECK_CSS
+    assert "color-scheme:light" in DECK_CSS
+
+    for theme_name, palette in (("dark", DARK_THEME_TOKENS), ("light", LIGHT_THEME_TOKENS)):
+        failures: list[str] = []
+        for fg_tok, bg_tok, floor, reason in WCAG_CONTRAST_PAIRS:
+            assert fg_tok in palette, f"{fg_tok} missing in {theme_name}"
+            assert bg_tok in palette, f"{bg_tok} missing in {theme_name}"
+            ratio = _contrast_ratio(palette[fg_tok], palette[bg_tok])
+            if ratio < floor:
+                failures.append(
+                    f"{theme_name} {reason}: {fg_tok}({palette[fg_tok]}) on "
+                    f"{bg_tok}({palette[bg_tok]}) = {ratio:.2f}:1 < {floor}:1"
+                )
+        assert not failures, "\n".join(failures)
+
+
+@pytest.mark.unit
+def test_15_desks_8_missions_4_state_locks_density_strip_and_ops_drawer() -> None:
+    """Verify 15 canonical stages, 8 missions, #544 4-state locks, #546 density strip, DoR/Drift."""
+    from raildeck.profiles.loader import load_sdlc15_dag
+    from raildeck.surfaces.hub.ui.shell import DECK_CSS
+    from raildeck.surfaces.hub.ui.studio2d import (
+        CANONICAL_GATES,
+        CANONICAL_MISSIONS_8,
+        CANONICAL_STAGES_15,
+        GATE_LOCK_STATES,
+        render_gate_lock_glyph,
+    )
+
+    dag = load_sdlc15_dag()
+    dag_stage_ids = [s["stage_id"] for s in dag["stages"]]
+    dag_mission_ids = [m["mission_id"] for m in dag["missions"]]
+    assert [s[0] for s in CANONICAL_STAGES_15] == dag_stage_ids
+    assert set(m[0] for m in CANONICAL_MISSIONS_8) == set(dag_mission_ids)
+
+    proj = _sample_projection(connected=True)
+    proj["desks"] = [
+        {
+            "task_id": f"task-{sid}",
+            "title": f"Run {sid}",
+            "role": role,
+            "stage": sid,
+            "state": "succeeded" if idx < 5 else ("running" if idx == 5 else "queued"),
+            "active_attempt": 1 if idx <= 5 else 0,
+            "blast_radius": "low",
+            "last_event_seq": idx + 1,
+        }
+        for idx, (sid, _lbl, _p, role, _m, _r, _a) in enumerate(CANONICAL_STAGES_15)
+    ]
+    proj["pending_approvals"] = ["G2"]
+    proj["open_decisions"] = 2
+    proj["drift_count"] = 1
+    proj["recent_events"] = [
+        {"seq": 1, "event_type": "task.started", "occurred_at": "2026-11-28T10:00:00Z"},
+        {"seq": 2, "event_type": "task.updated", "occurred_at": "2026-11-28T10:01:00Z"},
+        {"seq": 3, "event_type": "task.finished", "occurred_at": "2026-11-28T10:10:00Z"},
+    ]
+    approvals = [
+        {"gate_id": "G0", "decision": "approved", "principal_id": "alice"},
+        {"gate_id": "G1", "decision": "rejected", "principal_id": "bob"},
+    ]
+    html_out = render_deck_html(
+        projection=proj,
+        runs=[{"run_id": "run-demo-001", "state": "running", "stage": "05-jira"}],
+        approvals=approvals,
+        attestations=[],
+    )
+
+    assert html_out.index('id="semantic-studio"') < html_out.index('id="studio-2d-svg"')
+    assert len(html_out.encode("utf-8")) < 60_000
+
+    for sid, _lbl, persona, *_rest in CANONICAL_STAGES_15:
+        assert f'data-stage="{sid}"' in html_out
+        assert persona[:20] in html_out
+    for mid, *_rest in CANONICAL_MISSIONS_8:
+        assert f'data-mission="{mid}"' in html_out
+
+    assert 'id="humans-at-gates"' in html_out
+    for gate in CANONICAL_GATES:
+        assert f'data-gate-id="{gate}"' in html_out
+    for state in GATE_LOCK_STATES:
+        assert f'data-gate-lock="{state}"' in html_out
+        glyph_html = render(render_gate_lock_glyph(state, "G2"))
+        assert f'data-gate-lock="{state}"' in glyph_html
+        assert "gate-shackle" in glyph_html and "gate-check" in glyph_html
+
+    # #546 Live Feed event-density strip + >=24px WCAG touch targets.
+    assert 'id="live-feed-density"' in html_out
+    assert 'class="density-bucket"' in html_out
+    assert 'class="density-gap"' in html_out
+    assert "min-width:24px;min-height:24px" in DECK_CSS
+
+    # Workspace nav + Ops DoR/Drift drawer + live-studio.js ESM island.
+    assert 'href="/workspace"' in html_out
+    assert 'data-endpoint="/api/decisions"' in html_out
+    assert 'action="/api/decisions/answer"' in html_out
+    assert 'data-endpoint="/api/drift"' in html_out
+    assert 'id="drift-badge"' in html_out
+    assert 'id="semantic-dor-badge"' in html_out
+    assert 'id="semantic-drift-badge"' in html_out
+    assert 'src="/static/live-studio.js"' in html_out
+
+
+@pytest.mark.unit
+def test_mcp_app_card_sandbox_iframe_csp_hardening() -> None:
+    """Verify SEP-1865 MCP App card embeds opaque-origin sandbox iframe + connect-src 'none'."""
+    proj = _sample_projection()
+    card = render_mcp_app_card(
+        "gate-review",
+        projection=proj,
+        gate={
+            "gate_id": "G2",
+            "artifact_digest": "sha256:abc",
+            "artifact_preview": "<script>alert('xss')</script>diff --git a/x b/x",
+        },
+        hub_url="http://127.0.0.1:8770/",
+    )
+    assert "connect-src &#x27;none&#x27;" in card
+    assert 'data-sandbox-policy="allow-scripts"' in card
+    assert 'data-sandbox-controller="/static/sandbox.js"' in card
+    assert 'data-opaque-origin="true"' in card
+    assert 'sandbox="allow-scripts"' in card
+    assert "allow-same-origin" not in card
+    assert 'referrerpolicy="no-referrer"' in card
+    assert "<script>alert(" not in card
+
+
+@pytest.mark.unit
+async def test_static_assets_route_serving_security_headers_and_traversal_rejection(
+    tmp_path: Any,
+) -> None:
+    """Verify GET /static/{live-studio.js,sandbox.js}, nosniff header, and 404 on traversal."""
+    from raildeck.surfaces.hub import HttpRequest, HubServer
+    from raildeck.surfaces.hub.static import ALLOWED_STATIC_ASSETS, load_static_asset
+
+    assert {"live-studio.js", "workspace-panel.js", "sandbox.js"} == set(ALLOWED_STATIC_ASSETS)
+
+    for bad in ("../server.py", "a/b.js", "..\\server.py", "__init__.py", "unknown.js", ""):
+        with pytest.raises(FileNotFoundError):
+            load_static_asset(bad)
+
+    hub = HubServer(tmp_path)
+    try:
+        # Unauthenticated request must fail closed with 401.
+        unauth = await hub.handle_http_request(
+            HttpRequest("GET", "/static/live-studio.js", {"host": "127.0.0.1:8770"})
+        )
+        assert unauth.status_code == 401
+
+        code = hub.issue_launch_code()
+        login = await hub.handle_http_request(
+            HttpRequest("GET", "/auth/launch", {"host": "127.0.0.1:8770"}, query={"code": [code]})
+        )
+        cookie = login.headers["Set-Cookie"].split(";", maxsplit=1)[0]
+        hdrs = {"host": "127.0.0.1:8770", "cookie": cookie}
+
+        deck_resp = await hub.handle_http_request(HttpRequest("GET", "/", hdrs))
+        assert deck_resp.status_code == 200
+        csp = deck_resp.headers.get("Content-Security-Policy", "")
+        assert "script-src 'self' 'unsafe-inline'" in csp
+
+        live_resp = await hub.handle_http_request(
+            HttpRequest("GET", "/static/live-studio.js", hdrs)
+        )
+        assert live_resp.status_code == 200
+        assert live_resp.content_type == "application/javascript; charset=utf-8"
+        assert live_resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert live_resp.headers.get("Cache-Control") == "no-store"
+        live_src = live_resp.body.decode("utf-8")
+        assert len(live_src.splitlines()) <= 350
+        assert "disconnected" in live_src
+        assert "setGateLockState" in live_src
+        assert "computeDensityModel" in live_src
+        assert "/api/decisions" in live_src and "/api/drift" in live_src
+        assert 'f.category || f.kind || "drift"' in live_src
+        assert "res.status === 401 || res.status === 403" in live_src
+
+        sb_resp = await hub.handle_http_request(HttpRequest("GET", "/static/sandbox.js", hdrs))
+        assert sb_resp.status_code == 200
+        assert sb_resp.content_type == "application/javascript; charset=utf-8"
+        assert sb_resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert sb_resp.headers.get("Cache-Control") == "no-store"
+        sb_src = sb_resp.body.decode("utf-8")
+        assert len(sb_src.splitlines()) <= 250
+        assert "allow-scripts" in sb_src
+        assert "allow-same-origin" not in sb_src
+        assert "connect-src 'none'" in sb_src
+        assert "document.currentScript.remove()" in sb_src
+        assert "isTrusted" in sb_src
+
+        for bad_path in (
+            "/static/unknown.js",
+            "/static/__init__.py",
+            "/static/..%2Fserver.py",
+            "/static/../server.py",
+            "/static/%2e%2e%2fserver.py",
+        ):
+            bad_resp = await hub.handle_http_request(HttpRequest("GET", bad_path, hdrs))
+            assert bad_resp.status_code == 404, f"{bad_path} returned {bad_resp.status_code}"
+    finally:
+        hub.close()
 
 
 

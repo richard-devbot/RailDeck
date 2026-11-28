@@ -1,4 +1,4 @@
-"""Unit tests for the standalone optional raildeck-studio3d package."""
+"""Unit tests for the standalone optional raildeck-studio3d package (v3 8-room office)."""
 
 from __future__ import annotations
 
@@ -18,20 +18,44 @@ from raildeck_studio3d import (
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
+EXPECTED_ROOM_IDS = [
+    "skills_library",
+    "orchestrator_hq",
+    "governance",
+    "evidence_vault",
+    "pipeline_spine",
+    "builder_bullpen",
+    "validator_lab",
+    "reception_inbox",
+]
+
 
 def _sample_projection(*, connected: bool = True) -> dict[str, Any]:
     return {
-        "run_id": "run-phase3-001",
+        "run_id": "run-phase7-001",
         "last_outbox_seq": 42,
         "run_state": "running",
         "autonomy_level": "supervised_writes",
         "enforcement_tier": "tier_1_kernel",
         "connected": connected,
+        "evidence_count": 7,
+        "drift_status": "clean",
+        "drift_findings": 0,
+        "decision_queue": [
+            {
+                "question_id": "dor-01",
+                "stage": "04-planning",
+                "question": "Confirm target SLA?",
+                "blocking": True,
+                "answer": None,
+            }
+        ],
         "desks": [
             {
                 "task_id": "task-build-1",
                 "role": "builder",
-                "stage": "build",
+                "stage": "07-code",
+                "previous_stage": "06-architecture",
                 "state": "running",
                 "active_attempt": 1,
                 "blast_radius": "medium",
@@ -49,18 +73,21 @@ def _sample_projection(*, connected: bool = True) -> dict[str, Any]:
             {
                 "task_id": "task-val-1",
                 "role": "validator",
-                "stage": "validate",
+                "stage": "08-testing",
                 "state": "validating",
                 "active_attempt": 1,
                 "blast_radius": "none",
                 "last_event_seq": 42,
             },
         ],
-        "pending_approvals": ["G2-security-review", {"gate_id": "G3-release", "stage": "release"}],
+        "pending_approvals": [
+            "G2-security-review",
+            {"gate_id": "G3-release", "stage": "09-deployment"},
+        ],
     }
 
 
-def test_build_scene_graph_is_deterministic_and_bounded() -> None:
+def test_build_scene_graph_8_rooms_15_stages_8_missions_and_corridors() -> None:
     proj_a = _sample_projection()
     proj_b = _sample_projection()
     proj_b["desks"] = list(reversed(proj_b["desks"]))
@@ -72,28 +99,91 @@ def test_build_scene_graph_is_deterministic_and_bounded() -> None:
     assert scene_a == scene_b
     assert scene_a["schema_version"] == 2
     assert scene_a["floor"] == {"width": 36.0, "depth": 26.0, "wall_height": 4.2}
-    room_ids = [room["id"] for room in scene_a["rooms"]]
-    assert room_ids == ["plan", "build", "validate", "govern", "evidence", "release"]
-    assert len(scene_a["corridors"]) == 7
 
-    build_positions = [
-        (d["position"]["x"], d["position"]["z"])
-        for d in scene_a["desks"]
-        if d["room_id"] == "build"
-    ]
-    assert len(build_positions) == 2
-    assert build_positions[0] != build_positions[1]
-    for desk in scene_a["desks"]:
-        assert 0.0 <= desk["position"]["x"] <= 36.0
-        assert 0.0 <= desk["position"]["z"] <= 26.0
+    # Canonical 8 rooms inside 36x26 footprint with non-overlapping bounds.
+    rooms = scene_a["rooms"]
+    assert [room["id"] for room in rooms] == EXPECTED_ROOM_IDS
+    room_by_id = {room["id"]: room for room in rooms}
+    assert room_by_id["validator_lab"]["glass_partition"] is True
+    assert room_by_id["validator_lab"]["read_only"] is True
+    for room in rooms:
+        b = room["bounds"]
+        assert 0.0 <= b["x"] < b["x"] + b["w"] <= 36.0
+        assert 0.0 <= b["z"] < b["z"] + b["d"] <= 26.0
 
-    # Priority ordering: input_required > validating > running
+    # Canonical 15 stages with personas.
+    stages = scene_a["stages"]
+    assert len(stages) == 15
+    assert stages[0]["id"] == "00-environment"
+    assert stages[0]["persona"] == "DevOps Engineer"
+    assert stages[7]["id"] == "07-code"
+    assert stages[7]["persona"] == "Senior Developer"
+    assert stages[7]["state"] == "running"
+    assert stages[-1]["id"] == "14-cost-estimation"
+    assert stages[-1]["persona"] == "FinOps Analyst"
+
+    # Canonical 8 delivery mission boards.
+    missions = scene_a["missions"]
+    assert len(missions) == 8
+    assert [m["code"] for m in missions] == [f"{i:03d}" for i in range(1, 9)]
+    mission_by_code = {m["code"]: m for m in missions}
+    assert mission_by_code["004"]["status"] == "active"
+    assert mission_by_code["005"]["status"] == "active"
+
+    # Deterministic corridor waypoint graph + room-to-room transition routes.
+    cp = scene_a["corridor_paths"]
+    assert len(cp["room_doors"]) == 8
+    assert len(cp["edges"]) >= 16
+    assert len(cp["routes"]["builder_bullpen->validator_lab"]) >= 3
     by_id = {d["task_id"]: d for d in scene_a["desks"]}
+    assert len(by_id["task-build-1"]["corridor_route"]) >= 2
+    assert by_id["task-build-2"]["corridor_route"] == []
+
+
+def test_governance_vault_humans_at_gates_and_glb_manifest() -> None:
+    scene = build_scene_graph(_sample_projection())
+    by_id = {d["task_id"]: d for d in scene["desks"]}
+
+    # Desk positions bounded, distinct in Builder Bullpen, priority ordering intact.
+    bullpen_pos = [
+        (d["position"]["x"], d["position"]["z"])
+        for d in scene["desks"]
+        if d["room_id"] == "builder_bullpen"
+    ]
+    assert len(bullpen_pos) == 2
+    assert bullpen_pos[0] != bullpen_pos[1]
     assert by_id["task-build-2"]["label"]["priority"] > by_id["task-val-1"]["label"]["priority"]
     assert by_id["task-val-1"]["label"]["priority"] > by_id["task-build-1"]["label"]["priority"]
     assert by_id["task-build-1"]["blast_halo"]["visible"] is True
     assert by_id["task-val-1"]["blast_halo"]["visible"] is False
-    assert [s["gate_id"] for s in scene_a["shackles"]] == ["G2-security-review", "G3-release"]
+
+    # Governance room (G0-G4, G-action, DoR), Evidence Vault, Humans at the Gates, GLB hook.
+    assert [s["gate_id"] for s in scene["shackles"]] == ["G2-security-review", "G3-release"]
+    gate_ids = [g["gate_id"] for g in scene["governance"]["gates"]]
+    assert gate_ids == ["G0", "G1", "G2", "G3", "G4", "G-action"]
+    assert scene["governance"]["blocking_dor_count"] == 1
+    assert scene["evidence_vault"]["permissions"] == "0400"
+    assert scene["evidence_vault"]["hash_algorithm"] == "SHA-256"
+    assert scene["evidence_vault"]["blob_count"] == 7
+    assert scene["evidence_vault"]["drift_status"] == "clean"
+
+    humans = scene["human_approvers"]
+    assert len(humans) == 3  # 2 pending gates + 1 blocking DoR question
+    assert all(h["room_id"] == "orchestrator_hq" for h in humans)
+    assert all(h["animated"] is False for h in humans)
+
+    manifest = scene["glb_manifest"]
+    assert manifest["bundle_status"] == "deferred_phase_8"
+    assert len(manifest["slots"]) == 6
+    assert all(slot["bundled"] is False for slot in manifest["slots"])
+    assert {slot["slot"] for slot in manifest["slots"]} == {
+        "manager",
+        "worker",
+        "librarian",
+        "manager-desk",
+        "manager-chair",
+        "human-approver",
+    }
 
 
 def test_no_fake_activity_freezes_on_disconnect() -> None:
@@ -102,10 +192,13 @@ def test_no_fake_activity_freezes_on_disconnect() -> None:
 
     assert live_scene["frozen"] is False
     assert any(d["avatar"]["animated"] for d in live_scene["desks"])
+    assert any(d["corridor_route"] for d in live_scene["desks"])
 
     assert frozen_scene["frozen"] is True
     assert all(d["avatar"]["animated"] is False for d in frozen_scene["desks"])
     assert all(d["avatar"]["pose"] == "frozen" for d in frozen_scene["desks"])
+    assert all(d["corridor_route"] == [] for d in frozen_scene["desks"])
+    assert all(h["frozen"] is True for h in frozen_scene["human_approvers"])
 
     frozen_html = render_studio3d_html(projection=_sample_projection(connected=False))
     assert 'data-connection="disconnected"' in frozen_html
@@ -125,16 +218,20 @@ def test_semantic_mirror_before_canvas_and_core_renderer_features() -> None:
     canvas_pos = rendered.index("<canvas")
     assert mirror_pos < canvas_pos
 
-    # Offline-only: zero external CDN links.
+    # Offline-only: zero external CDN links, zero localStorage, zero CSS @keyframes.
     assert "http://" not in rendered
     assert "https://" not in rendered
+    assert "localStorage" not in rendered
+    assert "@keyframes" not in rendered
 
-    # WebGL2 cutaway + 2D isometric fallback + screen-space label culling + camera modes.
+    # WebGL2 cutaway + 2D isometric fallback + label culling + camera modes + corridor walk.
     assert 'getContext("webgl2"' in rendered
     assert "#version 300 es" in rendered
     assert "render2DIsometric" in rendered
     assert "function cullLabels(" in rendered
-    for mode in ("overview", "follow", "cinema"):
+    assert "function findCorridorRoute(" in rendered
+    assert "function startWalk(" in rendered
+    for mode in ("overview", "follow", "cinema", "top-down"):
         assert f'data-camera-mode="{mode}"' in rendered
 
 
@@ -142,6 +239,7 @@ def test_xss_and_script_breakout_escaping() -> None:
     payload = '</script><img src=x onerror="alert(1)">'
     proj = _sample_projection()
     proj["run_id"] = payload
+    proj["drift_status"] = payload
     proj["desks"][0]["task_id"] = payload
     proj["pending_approvals"] = [payload]
 
@@ -169,8 +267,10 @@ def test_xss_and_script_breakout_escaping() -> None:
 def test_run_scoped_ws_path_and_string_pending_guard() -> None:
     proj = _sample_projection()
     proj["pending_approvals"] = "G2"
+    proj["decision_queue"] = []
     scene = build_scene_graph(proj)
     assert scene["shackles"] == []
+    assert scene["human_approvers"] == []
 
     ws_url = "/ws/events?run_id=run-1&after_seq=5"
     rendered = render_studio3d_html(projection=proj, hub_ws_path=ws_url)
@@ -218,12 +318,15 @@ def test_standalone_wheel_builds_under_100_kib(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel_path) as archive:
         names = set(archive.namelist())
     assert "raildeck_studio3d/__init__.py" in names
+    assert "raildeck_studio3d/catalog.py" in names
+    assert "raildeck_studio3d/client_assets.py" in names
+    assert "raildeck_studio3d/client_events.py" in names
     assert "raildeck_studio3d/scene.py" in names
     assert "raildeck_studio3d/renderer.py" in names
     assert not any(name.startswith("raildeck/") for name in names)
 
 
-def test_phase4_interactive_orbit_pan_zoom_inspector_theme_and_live_ws() -> None:
+def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     proj = _sample_projection(connected=True)
     proj["desks"][0]["title"] = "Build Widget Engine"
     scene = build_scene_graph(proj)
@@ -233,27 +336,36 @@ def test_phase4_interactive_orbit_pan_zoom_inspector_theme_and_live_ws() -> None
 
     rendered = render_studio3d_html(projection=proj)
     assert len(rendered.encode("utf-8")) < 60_000
-    assert "http://" not in rendered and "https://" not in rendered
-    assert "localStorage" not in rendered
-    assert "@keyframes" not in rendered
 
-    # Unified workspace navigation + light/dark theme toggle.
-    nav_paths = ('href="/"', 'href="/studio3d"', 'href="/timeline"', 'href="/arena"', 'href="/pip"')
+    # Unified workspace navigation including /workspace + light/dark theme toggle.
+    nav_paths = (
+        'href="/"',
+        'href="/studio3d"',
+        'href="/workspace"',
+        'href="/timeline"',
+        'href="/arena"',
+        'href="/pip"',
+    )
     for path in nav_paths:
         assert path in rendered
     assert 'id="studio3d-theme-toggle"' in rendered
     assert 'html[data-theme="light"]' in rendered
     assert "sessionStorage" in rendered
 
-    # Camera presets (incl. top-down), Reset View, orbit/pan/zoom, click-a-desk drawer, live WS.
-    for mode in ("overview", "follow", "cinema", "top-down"):
-        assert f'data-camera-mode="{mode}"' in rendered
+    # Mission boards, Humans at the Gates, camera presets, orbit/pan/zoom, drawer, live WS sync.
+    assert 'id="studio3d-missions"' in rendered
+    assert 'data-mission-id="001-product-clarification"' in rendered
+    assert 'data-mission-id="008-release-readiness"' in rendered
+    assert 'id="studio3d-humans"' in rendered
+    assert "Human Approver · G2-security-review" in rendered
     assert 'id="studio3d-reset-view"' in rendered
     assert 'id="desk-inspector"' in rendered
     assert "function openDeskInspector(" in rendered
     assert "function openRoomInspector(" in rendered
+    assert "function openMissionInspector(" in rendered
     assert "function applyLiveEvent(" in rendered
     assert "function renderMirrorRows(" in rendered
+    assert "approval.input_required" in rendered
+    assert "approval.recorded" in rendered
     assert 'addEventListener("wheel"' in rendered
     assert 'addEventListener("pointerdown"' in rendered
-

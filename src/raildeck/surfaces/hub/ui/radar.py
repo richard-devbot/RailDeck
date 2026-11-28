@@ -10,11 +10,11 @@ from raildeck.surfaces.hub.ui.vdom import Node, el
 SEVERITY_ORDER: tuple[str, ...] = ("none", "low", "medium", "high", "critical")
 
 SEVERITY_STYLES: dict[str, tuple[str, str, int]] = {
-    "none": ("#34d399", "Contained", 18),
-    "low": ("#38bdf8", "Low Scope", 34),
-    "medium": ("#fbbf24", "Elevated", 52),
-    "high": ("#fb923c", "High Impact", 70),
-    "critical": ("#f87171", "Critical Blast", 86),
+    "none": ("var(--ok,#34d399)", "Contained", 18),
+    "low": ("var(--cy,#38bdf8)", "Low Scope", 34),
+    "medium": ("var(--wn,#fbbf24)", "Elevated", 52),
+    "high": ("var(--hi,#fb923c)", "High Impact", 70),
+    "critical": ("var(--cr,#f87171)", "Critical Blast", 86),
 }
 
 

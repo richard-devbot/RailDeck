@@ -1,4 +1,4 @@
-"""Always-live accessible Semantic DOM Mirror (#semantic-studio) rendered before 2D canvas."""
+"""Always-live accessible Semantic DOM Mirror (#semantic-studio) & Ops/DoR/Drift drawer."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from raildeck.surfaces.hub.ui.radar import normalize_severity
-from raildeck.surfaces.hub.ui.studio2d import CANONICAL_ROOMS, beacon_for_desk, map_stage_to_room
+from raildeck.surfaces.hub.ui.studio2d import (
+    CANONICAL_ROOMS,
+    beacon_for_desk,
+    map_stage_to_room,
+    render_gate_lock_glyph,
+)
 from raildeck.surfaces.hub.ui.vdom import Node, el
 
 AUTONOMY_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -35,6 +40,7 @@ def _desk_row(desk: Mapping[str, Any]) -> Node:
     whisper = str(desk.get("whisper", ""))
     blast = normalize_severity(desk.get("blast_radius"))
     seq = int(desk.get("last_event_seq", 0) or 0)
+    attempt = int(desk.get("active_attempt", 0) or 0)
     task_cell: list[Node | str | None] = [el("span", {"class_": "mono"}, task_id)]
     if title and title != task_id:
         task_cell.extend([" ", el("span", {"class_": "muted"}, title)])
@@ -42,18 +48,21 @@ def _desk_row(desk: Mapping[str, Any]) -> Node:
         task_cell.extend([" ", el("span", {"class_": "muted mono"}, f"({actor})")])
     if whisper:
         task_cell.append(el("div", {"class_": "muted"}, f"Whisper: {whisper}"))
-    beacon_pill = el(
-        "span",
-        {"class_": "pill", "style": f"border-color:{accent};color:{accent}"},
-        beacon_label,
-    )
+    pill_attrs = {"class_": "pill live-badge", "style": f"border-color:{accent};color:{accent}"}
+    row_attrs = {
+        "data-task-id": task_id,
+        "data-stage": stage,
+        "data-state": state,
+        "data-attempt": str(attempt),
+        "data-blast-radius": blast,
+    }
     return el(
         "tr",
-        {"data-task-id": task_id, "data-state": state, "data-blast-radius": blast},
+        row_attrs,
         el("td", None, _room_name_for(stage, role)),
         el("td", None, *task_cell),
         el("td", None, role),
-        el("td", None, beacon_pill),
+        el("td", None, el("span", pill_attrs, beacon_label)),
         el("td", None, el("span", {"class_": f"pill sev-{blast}"}, blast)),
         el("td", {"class_": "mono"}, str(seq)),
     )
@@ -89,12 +98,11 @@ def _pending_gate_item(item: Any) -> Node:
         digest = str(item.get("artifact_digest", ""))
         reason = str(item.get("reason", ""))
     else:
-        gate_id = str(item)
-        digest = ""
-        reason = ""
+        gate_id, digest, reason = str(item), "", ""
     return el(
         "li",
         {"class_": "gate-item", "data-gate-id": gate_id},
+        render_gate_lock_glyph("pending", gate_id),
         el("strong", {"class_": "mono"}, gate_id),
         el("span", {"class_": "pill pill-warn"}, "Needs Manager"),
         el("span", {"class_": "mono muted truncate"}, digest) if digest else None,
@@ -107,14 +115,16 @@ def _approval_item(app: Mapping[str, Any]) -> Node:
     decision = str(app.get("decision", "pending"))
     actor = str(app.get("principal_id", ""))
     reason = str(app.get("reason", ""))
-    cls = (
-        "pill pill-ok"
-        if decision == "approved"
-        else ("pill pill-critical" if decision == "rejected" else "pill pill-warn")
-    )
+    if decision == "approved":
+        lock_state, cls = "unlocked", "pill pill-ok"
+    elif decision == "rejected":
+        lock_state, cls = "rejected", "pill pill-critical"
+    else:
+        lock_state, cls = "pending", "pill pill-warn"
     return el(
         "li",
         {"class_": "gate-item", "data-gate-id": gate_id, "data-decision": decision},
+        render_gate_lock_glyph(lock_state, gate_id),
         el("strong", {"class_": "mono"}, gate_id),
         el("span", {"class_": cls}, decision),
         el("span", {"class_": "mono muted"}, actor) if actor else None,
@@ -123,8 +133,7 @@ def _approval_item(app: Mapping[str, Any]) -> Node:
 
 
 def _pending_gates_rail(
-    projection: Mapping[str, Any],
-    approvals: Sequence[Mapping[str, Any]],
+    projection: Mapping[str, Any], approvals: Sequence[Mapping[str, Any]]
 ) -> Node:
     pending_raw = projection.get("pending_approvals")
     pending = list(pending_raw) if isinstance(pending_raw, (list, tuple)) else []
@@ -153,15 +162,10 @@ def _whispers_rail(projection: Mapping[str, Any]) -> Node | None:
             sender = str(entry.get("sender") or entry.get("actor") or "manager")
             body = str(entry.get("body") or entry.get("message") or "")
         else:
-            sender = "manager"
-            body = str(entry)
+            sender, body = "manager", str(entry)
         items.append(
-            el(
-                "li",
-                {"class_": "gate-item"},
-                el("strong", {"class_": "mono"}, sender),
-                el("span", None, body),
-            )
+            el("li", {"class_": "gate-item"}, el("strong", {"class_": "mono"}, sender),
+               el("span", None, body))
         )
     return el(
         "div",
@@ -172,8 +176,8 @@ def _whispers_rail(projection: Mapping[str, Any]) -> Node | None:
 
 
 def _text_input(input_id: str, name: str, label: str, attrs: Mapping[str, Any]) -> list[Node]:
-    merged = {"id": input_id, "name": name, "type": "text", **attrs}
-    return [el("label", {"for": input_id}, label), el("input", merged)]
+    return [el("label", {"for": input_id}, label), el("input", {"id": input_id, "name": name,
+                                                                "type": "text", **attrs})]
 
 
 def _pause_form(first_task: str) -> Node:
@@ -181,9 +185,8 @@ def _pause_form(first_task: str) -> Node:
         "form",
         {"id": "steer-pause-form", "action": "/api/steer/pause", "method": "post"},
         el("h4", None, "Pause Desk"),
-        *_text_input(
-            "pause-task-id", "task_id", "Task ID", {"value": first_task, "required": True}
-        ),
+        *_text_input("pause-task-id", "task_id", "Task ID",
+                     {"value": first_task, "required": True}),
         *_text_input("pause-reason", "reason", "Reason", {"placeholder": "Reason"}),
         el("button", {"type": "submit", "class_": "btn btn-warn"}, "Pause Task"),
     )
@@ -194,12 +197,10 @@ def _whisper_form(first_task: str) -> Node:
         "form",
         {"id": "steer-whisper-form", "action": "/api/steer/whisper", "method": "post"},
         el("h4", None, "Whisper"),
-        *_text_input(
-            "whisper-task-id", "task_id", "Task ID", {"value": first_task, "required": True}
-        ),
-        *_text_input(
-            "whisper-body", "message", "Message", {"placeholder": "Note", "required": True}
-        ),
+        *_text_input("whisper-task-id", "task_id", "Task ID",
+                     {"value": first_task, "required": True}),
+        *_text_input("whisper-body", "message", "Message",
+                     {"placeholder": "Note", "required": True}),
         el("button", {"type": "submit", "class_": "btn"}, "Send Whisper"),
     )
 
@@ -221,41 +222,25 @@ def _autonomy_form(run_id: str, autonomy: str) -> Node:
 
 
 def _approve_form(first_gate: str) -> Node:
-    approve_btn = el(
-        "button",
-        {"type": "submit", "name": "decision", "value": "approved", "class_": "btn btn-ok"},
-        "Approve",
-    )
-    reject_btn = el(
-        "button",
-        {"type": "submit", "name": "decision", "value": "rejected", "class_": "btn btn-danger"},
-        "Reject",
-    )
-    secret_attrs: dict[str, Any] = {
-        "id": "approve-secret",
-        "name": "secret",
-        "type": "password",
-        "autocomplete": "off",
-        "required": True,
-    }
+    ok_b = el("button", {"type": "submit", "name": "decision", "value": "approved",
+                         "class_": "btn btn-ok"}, "Approve")
+    no_b = el("button", {"type": "submit", "name": "decision", "value": "rejected",
+                         "class_": "btn btn-danger"}, "Reject")
+    pw_a = {"id": "approve-secret", "name": "secret", "type": "password",
+            "autocomplete": "off", "required": True}
     return el(
         "form",
         {"id": "steer-approve-form", "action": "/api/approvals/decide", "method": "post"},
         el("h4", None, "Gate Decision"),
-        *_text_input(
-            "approve-gate-id", "gate_id", "Gate ID", {"value": first_gate or "G2", "required": True}
-        ),
+        *_text_input("approve-gate-id", "gate_id", "Gate ID",
+                     {"value": first_gate or "G2", "required": True}),
         *_text_input("approve-role", "role", "Role", {"value": "reviewer", "required": True}),
-        *_text_input(
-            "approve-digest",
-            "artifact_digest",
-            "Artifact Digest",
-            {"placeholder": "sha256", "required": True},
-        ),
+        *_text_input("approve-digest", "artifact_digest", "Artifact Digest",
+                     {"placeholder": "sha256", "required": True}),
         el("label", {"for": "approve-secret"}, "Passphrase"),
-        el("input", secret_attrs),
+        el("input", pw_a),
         *_text_input("approve-reason", "reason", "Note", {"placeholder": "Note"}),
-        el("div", {"class_": "action-row"}, approve_btn, reject_btn),
+        el("div", {"class_": "action-row"}, ok_b, no_b),
     )
 
 
@@ -284,6 +269,51 @@ def render_steering_controls(projection: Mapping[str, Any]) -> Node:
     )
 
 
+def render_ops_drawer(projection: Mapping[str, Any]) -> Node:
+    """Render compact Decision Queue (DoR) Drawer & Traceability Drift Badge for inspector."""
+    open_dor = int(projection.get("open_decisions", 0) or 0)
+    drift_cnt = int(projection.get("drift_count", 0) or 0)
+    drift_cls = "pill pill-critical live-badge" if drift_cnt > 0 else "pill pill-ok live-badge"
+    drift_lbl = f"{drift_cnt} drift" if drift_cnt > 0 else "Clean"
+    dor_form = el(
+        "form",
+        {"id": "dor-answer-form", "action": "/api/decisions/answer", "method": "post"},
+        el("h4", None, "Answer DoR Question"),
+        *_text_input("dor-question-id", "question_id", "Question ID", {"required": True}),
+        *_text_input("dor-answer", "answer", "Answer",
+                     {"placeholder": "Decision", "required": True}),
+        el("button", {"type": "submit", "class_": "btn btn-ok"}, "Submit Answer"),
+    )
+    dor_head = el(
+        "div",
+        {"class_": "panel-head"},
+        el("h3", None, "Decision Queue (DoR)"),
+        el("span", {"id": "dor-count", "class_": "pill pill-warn live-badge"}, f"{open_dor} open"),
+    )
+    dor_empty = el("li", {"class_": "muted"}, "No open DoR questions.")
+    dor_sec = el(
+        "section",
+        {"id": "dor-drawer", "class_": "panel", "data-endpoint": "/api/decisions"},
+        dor_head,
+        el("ul", {"id": "dor-list", "class_": "gate-list"}, dor_empty),
+        dor_form,
+    )
+    drift_head = el(
+        "div",
+        {"class_": "panel-head"},
+        el("h3", None, "Traceability Drift"),
+        el("span", {"id": "drift-badge", "class_": drift_cls}, drift_lbl),
+    )
+    drift_empty = el("li", {"class_": "muted"}, "Traceability clean.")
+    drift_sec = el(
+        "section",
+        {"id": "drift-panel", "class_": "panel", "data-endpoint": "/api/drift"},
+        drift_head,
+        el("ul", {"id": "drift-findings", "class_": "gate-list"}, drift_empty),
+    )
+    return el("div", {"class_": "ops-stack", "aria-label": "Ops Drawers"}, dor_sec, drift_sec)
+
+
 def render_semantic_mirror(
     projection: Mapping[str, Any],
     approvals: Sequence[Mapping[str, Any]] = (),
@@ -296,55 +326,53 @@ def render_semantic_mirror(
     run_state = str(projection.get("run_state", "queued"))
     autonomy = str(projection.get("autonomy_level", "supervised_writes"))
     enforcement = str(projection.get("enforcement_tier", "tier_1_kernel"))
+    open_dor = int(projection.get("open_decisions", 0) or 0)
+    drift_cnt = int(projection.get("drift_count", 0) or 0)
+    hdr_row = el(
+        "tr",
+        None,
+        el("th", None, "Station"),
+        el("th", None, "Task"),
+        el("th", None, "Role"),
+        el("th", None, "Status"),
+        el("th", None, "Blast"),
+        el("th", None, "Seq"),
+    )
     table = el(
         "table",
         {"class_": "desk-table", "aria-label": "Workstations"},
-        el(
-            "thead",
-            None,
-            el(
-                "tr",
-                None,
-                el("th", None, "Station"),
-                el("th", None, "Task"),
-                el("th", None, "Role"),
-                el("th", None, "Status"),
-                el("th", None, "Blast"),
-                el("th", None, "Seq"),
-            ),
-        ),
+        el("thead", None, hdr_row),
         el("tbody", {"id": "semantic-desk-rows"}, *_desk_rows(projection)),
     )
+    dor_b = el("span", {"id": "semantic-dor-badge", "class_": "pill live-badge"},
+               f"DoR: {open_dor}")
+    drift_b = el("span", {"id": "semantic-drift-badge", "class_": "pill live-badge"},
+                 f"Drift: {drift_cnt}")
+    pills = el(
+        "div",
+        {"class_": "pill-row"},
+        el("span", {"class_": "pill mono"}, f"run: {run_id}"),
+        el("span", {"class_": "pill"}, f"state: {run_state}"),
+        el("span", {"class_": "pill"}, f"dial: {autonomy}"),
+        el("span", {"class_": "pill pill-tier"}, enforcement),
+        dor_b,
+        drift_b,
+    )
     children: list[Node | None] = [
-        el(
-            "div",
-            {"class_": "panel-head"},
-            el("h2", None, "Semantic Office Mirror"),
-            el(
-                "div",
-                {"class_": "pill-row"},
-                el("span", {"class_": "pill mono"}, f"run: {run_id}"),
-                el("span", {"class_": "pill"}, f"state: {run_state}"),
-                el("span", {"class_": "pill"}, f"dial: {autonomy}"),
-                el("span", {"class_": "pill pill-tier"}, enforcement),
-            ),
-        ),
+        el("div", {"class_": "panel-head"}, el("h2", None, "Semantic Office Mirror"), pills),
         table,
         _pending_gates_rail(projection, approvals),
         _whispers_rail(projection),
     ]
     if include_controls:
         children.append(render_steering_controls(projection))
-    return el(
-        "section",
-        {
-            "id": "semantic-studio",
-            "role": "region",
-            "aria-label": "Raildeck Semantic Office Mirror",
-            "aria-live": "polite",
-            "class_": "panel semantic-panel frozen" if not connected else "panel semantic-panel",
-            "data-connection": "connected" if connected else "disconnected",
-            "data-frozen": "false" if connected else "true",
-        },
-        *children,
-    )
+    attrs = {
+        "id": "semantic-studio",
+        "role": "region",
+        "aria-label": "Raildeck Semantic Office Mirror",
+        "aria-live": "polite",
+        "class_": "panel semantic-panel frozen" if not connected else "panel semantic-panel",
+        "data-connection": "connected" if connected else "disconnected",
+        "data-frozen": "false" if connected else "true",
+    }
+    return el("section", attrs, *children)

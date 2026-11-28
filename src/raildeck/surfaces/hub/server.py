@@ -68,7 +68,7 @@ from raildeck.surfaces.hub.ws import (
 _HTTP_BODY_GUARD = 4_194_304
 _HTML_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
         "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; "
         "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
     ),
