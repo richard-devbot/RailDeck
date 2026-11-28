@@ -1,0 +1,51 @@
+{
+  "$id": "https://raildeck.dev/schemas/governance_pack_spec.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Declarative governance or compliance pack descriptor layered onto a profile.",
+  "properties": {
+    "extra_checks": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Extra Checks",
+      "type": "array"
+    },
+    "pack_id": {
+      "minLength": 1,
+      "title": "Pack Id",
+      "type": "string"
+    },
+    "policy_rules": {
+      "additionalProperties": true,
+      "title": "Policy Rules",
+      "type": "object"
+    },
+    "required_gates": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Gates",
+      "type": "array"
+    },
+    "standard": {
+      "minLength": 1,
+      "title": "Standard",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pack_id",
+    "title",
+    "standard"
+  ],
+  "title": "GovernancePackSpec",
+  "type": "object"
+}

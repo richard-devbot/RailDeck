@@ -1,0 +1,51 @@
+{
+  "$defs": {
+    "AgentRole": {
+      "description": "Canonical agent roles across governed SDLC tracks.",
+      "enum": [
+        "orchestrator",
+        "builder",
+        "validator",
+        "adjudicator",
+        "redteam"
+      ],
+      "title": "AgentRole",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/mission_spec.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Bounded delivery mission grouping one or more canonical SDLC stages.",
+  "properties": {
+    "mission_id": {
+      "minLength": 1,
+      "title": "Mission Id",
+      "type": "string"
+    },
+    "owner_role": {
+      "$ref": "#/$defs/AgentRole"
+    },
+    "stages": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Stages",
+      "type": "array"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "mission_id",
+    "title",
+    "stages",
+    "owner_role"
+  ],
+  "title": "MissionSpec",
+  "type": "object"
+}

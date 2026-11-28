@@ -20,7 +20,14 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.kernel.os_compat import atomic_write_bytes, set_private_dir
-from raildeck.runtime.computer_use.cdp import HeadlessChromiumSession
+from raildeck.runtime.computer_use.cdp import CdpWebSocketClient, HeadlessChromiumSession
+from raildeck.runtime.computer_use.cdp_dom import (
+    BrowserDesktopConfig,
+    dispatch_cdp_proposal,
+    observe_ax_elements,
+)
+from raildeck.runtime.computer_use.outline import mask_url_secrets
+from raildeck.runtime.computer_use.refs import SemanticRefTable
 
 
 @dataclass(frozen=True)
@@ -288,9 +295,28 @@ class HeadlessBrowserDesktop:
 
     backend_name = "cdp-headless-chromium"
 
-    def __init__(self, session: HeadlessChromiumSession) -> None:
+    def __init__(
+        self,
+        session: HeadlessChromiumSession | CdpWebSocketClient,
+        *,
+        config: BrowserDesktopConfig | None = None,
+        ref_table: SemanticRefTable | None = None,
+    ) -> None:
         self._session = session
+        self._config = BrowserDesktopConfig() if config is None else config
+        self._refs = SemanticRefTable() if ref_table is None else ref_table
         self._obs_seq = 0
+
+    @property
+    def _client(self) -> CdpWebSocketClient:
+        if isinstance(self._session, CdpWebSocketClient):
+            return self._session
+        return self._session.client
+
+    @property
+    def ref_table(self) -> SemanticRefTable:
+        """Return the semantic `aN`/`wN`/`rN` reference table for this browser desktop."""
+        return self._refs
 
     @classmethod
     async def start(
@@ -298,17 +324,18 @@ class HeadlessBrowserDesktop:
         *,
         binary_path: Path | None = None,
         timeout: float = 10.0,
+        config: BrowserDesktopConfig | None = None,
     ) -> HeadlessBrowserDesktop:
         """Launch headless Chromium and return a connected Tier 4 desktop backend."""
         session = await HeadlessChromiumSession.launch(binary_path=binary_path, timeout=timeout)
-        await session.client.send_command("Page.enable")
-        await session.client.send_command("Runtime.enable")
-        return cls(session)
+        for domain in ("Page.enable", "Runtime.enable", "DOM.enable", "Accessibility.enable"):
+            await session.client.send_command(domain)
+        return cls(session, config=config)
 
     async def aobserve(self) -> VirtualDesktopSnapshot:
-        """Capture real PNG screenshot + page title/URL via Chrome DevTools Protocol."""
+        """Capture PNG frame, masked page title/URL, and real AX-tree `rN` elements via CDP."""
         self._obs_seq += 1
-        meta_res = await self._session.client.send_command(
+        meta_res = await self._client.send_command(
             "Runtime.evaluate",
             {
                 "expression": "JSON.stringify({title: document.title, url: location.href})",
@@ -317,9 +344,14 @@ class HeadlessBrowserDesktop:
         )
         raw_val = str(meta_res.get("result", {}).get("value", "{}"))
         meta = json.loads(raw_val) if raw_val.startswith("{") else {}
-        title = str(meta.get("title") or "Headless Chromium")
-        url = str(meta.get("url") or "about:blank")
-        shot = await self._session.client.send_command("Page.captureScreenshot", {"format": "png"})
+        title = mask_url_secrets(str(meta.get("title") or "Headless Chromium"))
+        url = mask_url_secrets(str(meta.get("url") or "about:blank"))
+        elements = await observe_ax_elements(
+            self._client.send_command,
+            self._refs,
+            max_elements=self._config.max_elements,
+        )
+        shot = await self._client.send_command("Page.captureScreenshot", {"format": "png"})
         frame = base64.b64decode(str(shot.get("data", "")))
         obs = DesktopObservation(
             observation_id=f"cdp-{self._obs_seq}-{uuid.uuid4().hex[:8]}",
@@ -328,7 +360,7 @@ class HeadlessBrowserDesktop:
             window_title=title,
             signed_identity="tier4:cdp-headless-chromium",
             occluded=False,
-            elements=(),
+            elements=elements,
             frame_sha256=sha256_hex(frame),
             observed_at=utc_now(),
         )
@@ -340,35 +372,8 @@ class HeadlessBrowserDesktop:
         )
 
     async def aexecute(self, proposal: ComputerProposal) -> None:
-        """Dispatch one authorized proposal via CDP commands."""
-        client = self._session.client
-        if proposal.kind is ComputerActionKind.NAVIGATE and proposal.url:
-            await client.send_command("Page.navigate", {"url": proposal.url})
-        elif proposal.kind is ComputerActionKind.TYPE_TEXT and proposal.text:
-            await client.send_command("Input.insertText", {"text": proposal.text})
-        elif proposal.kind is ComputerActionKind.SCROLL:
-            await client.send_command(
-                "Input.dispatchMouseEvent",
-                {"type": "mouseWheel", "x": 100, "y": 100, "deltaX": 0, "deltaY": 240},
-            )
-        elif proposal.kind is ComputerActionKind.CLICK:
-            await client.send_command(
-                "Input.dispatchMouseEvent",
-                {"type": "mousePressed", "x": 100, "y": 100, "button": "left", "clickCount": 1},
-            )
-            await client.send_command(
-                "Input.dispatchMouseEvent",
-                {"type": "mouseReleased", "x": 100, "y": 100, "button": "left", "clickCount": 1},
-            )
-        elif proposal.kind is ComputerActionKind.HOTKEY and proposal.shortcut:
-            await client.send_command(
-                "Input.dispatchKeyEvent",
-                {"type": "keyDown", "key": proposal.shortcut},
-            )
-            await client.send_command(
-                "Input.dispatchKeyEvent",
-                {"type": "keyUp", "key": proposal.shortcut},
-            )
+        """Dispatch one authorized proposal via SSRF-guarded, semantic-ref CDP commands."""
+        await dispatch_cdp_proposal(self._client.send_command, proposal, self._refs, self._config)
 
     async def close(self) -> None:
         """Terminate headless Chromium and close CDP socket."""

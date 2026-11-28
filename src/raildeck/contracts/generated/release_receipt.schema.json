@@ -1,0 +1,63 @@
+{
+  "$id": "https://raildeck.dev/schemas/release_receipt.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Immutable receipt recorded after a SoD-approved release execution (`09-deployment`).",
+  "properties": {
+    "approval_id": {
+      "minLength": 1,
+      "title": "Approval Id",
+      "type": "string"
+    },
+    "attestation_digest": {
+      "minLength": 1,
+      "title": "Attestation Digest",
+      "type": "string"
+    },
+    "commit_sha": {
+      "minLength": 1,
+      "title": "Commit Sha",
+      "type": "string"
+    },
+    "executed_at": {
+      "format": "date-time",
+      "title": "Executed At",
+      "type": "string"
+    },
+    "ref_name": {
+      "minLength": 1,
+      "title": "Ref Name",
+      "type": "string"
+    },
+    "release_id": {
+      "minLength": 1,
+      "title": "Release Id",
+      "type": "string"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "target": {
+      "enum": [
+        "simulated",
+        "local-tag",
+        "push-branch"
+      ],
+      "title": "Target",
+      "type": "string"
+    }
+  },
+  "required": [
+    "release_id",
+    "run_id",
+    "target",
+    "ref_name",
+    "commit_sha",
+    "approval_id",
+    "attestation_digest"
+  ],
+  "title": "ReleaseReceipt",
+  "type": "object"
+}

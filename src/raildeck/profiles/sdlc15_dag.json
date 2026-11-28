@@ -1,0 +1,487 @@
+{
+  "schema_version": "1.0",
+  "graph_id": "sdlc-15",
+  "revision": 4,
+  "stages": [
+    {
+      "stage_id": "00-environment",
+      "title": "Environment",
+      "artifact": "environment_report.json",
+      "persona": "DevOps Engineer",
+      "tagline": "Prepare the Workshop",
+      "default_role": "orchestrator"
+    },
+    {
+      "stage_id": "01-transcript",
+      "title": "Transcript",
+      "artifact": "transcript.json",
+      "persona": "Business Analyst",
+      "tagline": "Listen to the Customer",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "02-requirements",
+      "title": "Requirements",
+      "artifact": "requirements.json",
+      "persona": "Product Manager",
+      "tagline": "Define What to Build",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "03-documentation",
+      "title": "Documentation",
+      "artifact": "documentation.json",
+      "persona": "Technical Writer",
+      "tagline": "Write It Down",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "04-planning",
+      "title": "Planning",
+      "artifact": "plan.json",
+      "persona": "Delivery Manager",
+      "tagline": "Plan the Work",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "05-jira",
+      "title": "Jira",
+      "artifact": "jira_tickets.json",
+      "persona": "Scrum Master",
+      "tagline": "Create the Tickets",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "06-architecture",
+      "title": "Architecture",
+      "artifact": "system_design.json",
+      "persona": "Solution Architect",
+      "tagline": "Design the System",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "07-code",
+      "title": "Code",
+      "artifact": "code_report.json",
+      "persona": "Senior Developer",
+      "tagline": "Build the Software",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "08-testing",
+      "title": "Testing",
+      "artifact": "test_report.json",
+      "persona": "QA Engineer",
+      "tagline": "Prove It Works",
+      "default_role": "validator"
+    },
+    {
+      "stage_id": "09-deployment",
+      "title": "Deployment",
+      "artifact": "deployment_report.json",
+      "persona": "Release Engineer",
+      "tagline": "Ship It",
+      "default_role": "adjudicator"
+    },
+    {
+      "stage_id": "10-summary",
+      "title": "Summary",
+      "artifact": "summary.json",
+      "persona": "Program Manager",
+      "tagline": "Report the Outcome",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "11-feedback-loop",
+      "title": "Feedback loop",
+      "artifact": "feedback.json",
+      "persona": "Quality Coach",
+      "tagline": "Close the Loop",
+      "default_role": "builder"
+    },
+    {
+      "stage_id": "12-security-threat-model",
+      "title": "Security threat model",
+      "artifact": "threat_model.json",
+      "persona": "Security Engineer",
+      "tagline": "Find the Threats",
+      "default_role": "validator"
+    },
+    {
+      "stage_id": "13-compliance-checker",
+      "title": "Compliance checker",
+      "artifact": "compliance_report.json",
+      "persona": "Compliance Officer",
+      "tagline": "Check the Rules",
+      "default_role": "validator"
+    },
+    {
+      "stage_id": "14-cost-estimation",
+      "title": "Cost estimation",
+      "artifact": "cost_estimate.json",
+      "persona": "FinOps Analyst",
+      "tagline": "Count the Cost",
+      "default_role": "builder"
+    }
+  ],
+  "personas": {
+    "00-environment": "DevOps Engineer",
+    "01-transcript": "Business Analyst",
+    "02-requirements": "Product Manager",
+    "03-documentation": "Technical Writer",
+    "04-planning": "Delivery Manager",
+    "05-jira": "Scrum Master",
+    "06-architecture": "Solution Architect",
+    "07-code": "Senior Developer",
+    "08-testing": "QA Engineer",
+    "09-deployment": "Release Engineer",
+    "10-summary": "Program Manager",
+    "11-feedback-loop": "Quality Coach",
+    "12-security-threat-model": "Security Engineer",
+    "13-compliance-checker": "Compliance Officer",
+    "14-cost-estimation": "FinOps Analyst"
+  },
+  "missions": [
+    {
+      "mission_id": "001-product-clarification",
+      "title": "Product clarification",
+      "stages": ["00-environment", "01-transcript"],
+      "owner_role": "orchestrator"
+    },
+    {
+      "mission_id": "002-requirements",
+      "title": "Requirements and acceptance criteria",
+      "stages": ["02-requirements", "04-planning", "05-jira"],
+      "owner_role": "orchestrator"
+    },
+    {
+      "mission_id": "003-architecture",
+      "title": "Architecture and technical design",
+      "stages": ["06-architecture", "12-security-threat-model", "14-cost-estimation"],
+      "owner_role": "builder"
+    },
+    {
+      "mission_id": "004-implementation",
+      "title": "Implementation",
+      "stages": ["07-code"],
+      "owner_role": "builder"
+    },
+    {
+      "mission_id": "005-testing",
+      "title": "Testing and QA",
+      "stages": ["08-testing"],
+      "owner_role": "validator"
+    },
+    {
+      "mission_id": "006-security-review",
+      "title": "Security review",
+      "stages": ["12-security-threat-model", "13-compliance-checker"],
+      "owner_role": "validator"
+    },
+    {
+      "mission_id": "007-documentation",
+      "title": "Documentation",
+      "stages": ["03-documentation", "10-summary"],
+      "owner_role": "builder"
+    },
+    {
+      "mission_id": "008-release-readiness",
+      "title": "Release readiness",
+      "stages": ["09-deployment", "10-summary", "11-feedback-loop"],
+      "owner_role": "adjudicator"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "00-environment",
+      "stage_id": "00-environment",
+      "title": "Environment Readiness Probe",
+      "role": "orchestrator",
+      "depends_on": [],
+      "objective": "Verify host tools, git state, runtimes, and capability grant before work starts.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "exec", "meta"],
+      "gate": "G0"
+    },
+    {
+      "task_id": "01-transcript",
+      "stage_id": "01-transcript",
+      "title": "Session Transcript",
+      "role": "builder",
+      "depends_on": ["00-environment"],
+      "objective": "Capture goals, stakeholders, constraints, decisions, and open questions with source refs.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    },
+    {
+      "task_id": "02-requirements",
+      "stage_id": "02-requirements",
+      "title": "Requirements Specification",
+      "role": "builder",
+      "depends_on": ["01-transcript"],
+      "objective": "Produce requirement IDs, acceptance criteria, and exclusions for owner review.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "gate": "G1"
+    },
+    {
+      "task_id": "03-documentation",
+      "stage_id": "03-documentation",
+      "title": "Candidate Documentation",
+      "role": "builder",
+      "depends_on": ["02-requirements"],
+      "objective": "Produce documentation report and candidate docs within planned documentation paths.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "write", "exec"]
+    },
+    {
+      "task_id": "04-planning",
+      "stage_id": "04-planning",
+      "title": "Delivery Plan Proposal",
+      "role": "builder",
+      "depends_on": ["02-requirements", "03-documentation"],
+      "objective": "Propose tasks, dependencies, risks, and budget forecast for compilation.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    },
+    {
+      "task_id": "06-architecture",
+      "stage_id": "06-architecture",
+      "title": "System Architecture Design",
+      "role": "builder",
+      "depends_on": ["04-planning"],
+      "objective": "Produce system design: stack, schema, API contracts, ADRs, and rollback plan.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    },
+    {
+      "task_id": "12-security-threat-model.initial",
+      "stage_id": "12-security-threat-model",
+      "title": "Initial Threat Model",
+      "role": "validator",
+      "depends_on": ["06-architecture"],
+      "objective": "Produce initial threat model over the design: assets, threats, mitigations.",
+      "required_checks": ["artifact", "threat-verdict"],
+      "allowed_effects": ["read", "exec"],
+      "evidence_pass": "initial"
+    },
+    {
+      "task_id": "13-compliance-checker.initial",
+      "stage_id": "13-compliance-checker",
+      "title": "Initial Compliance Check",
+      "role": "validator",
+      "depends_on": ["06-architecture"],
+      "objective": "Produce initial compliance report over applicable controls and evidence map.",
+      "required_checks": ["artifact", "compliance-verdict"],
+      "allowed_effects": ["read", "exec"],
+      "evidence_pass": "initial"
+    },
+    {
+      "task_id": "14-cost-estimation.initial",
+      "stage_id": "14-cost-estimation",
+      "title": "Initial Cost Estimate",
+      "role": "builder",
+      "depends_on": ["06-architecture"],
+      "objective": "Produce initial cost range, uncertainty, caps, and host-measured utilization.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "evidence_pass": "initial"
+    },
+    {
+      "task_id": "04-planning.approve",
+      "stage_id": "04-planning",
+      "title": "Plan & Design G2 Approval Bundle",
+      "role": "orchestrator",
+      "depends_on": [
+        "03-documentation",
+        "04-planning",
+        "06-architecture",
+        "12-security-threat-model.initial",
+        "13-compliance-checker.initial",
+        "14-cost-estimation.initial"
+      ],
+      "objective": "Seal docs, plan, architecture, and initial assurance receipts into one G2 bundle.",
+      "required_checks": ["bundle"],
+      "allowed_effects": ["read", "meta"],
+      "gate": "G2"
+    },
+    {
+      "task_id": "05-jira",
+      "stage_id": "05-jira",
+      "title": "Work Item Ticket Mapping",
+      "role": "builder",
+      "depends_on": ["04-planning.approve"],
+      "objective": "Map approved plan items to trackable tickets and acceptance criteria.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    },
+    {
+      "task_id": "07-code",
+      "stage_id": "07-code",
+      "title": "Implementation & Code Report",
+      "role": "builder",
+      "depends_on": ["04-planning.approve", "05-jira"],
+      "objective": "Implement approved plan within writable paths as a validated candidate snapshot.",
+      "required_checks": ["artifact", "validation"],
+      "allowed_effects": ["read", "write", "exec"],
+      "gate": "G-action"
+    },
+    {
+      "task_id": "08-testing",
+      "stage_id": "08-testing",
+      "title": "Independent Host Test Verification",
+      "role": "validator",
+      "depends_on": ["07-code"],
+      "objective": "Execute host test suite over candidate snapshot and capture verifiable logs.",
+      "required_checks": ["artifact", "test-verdict"],
+      "allowed_effects": ["read", "exec"]
+    },
+    {
+      "task_id": "12-security-threat-model.final",
+      "stage_id": "12-security-threat-model",
+      "title": "Final Threat Model",
+      "role": "validator",
+      "depends_on": ["08-testing"],
+      "objective": "Refresh threat model over tested snapshot; any critical finding fails.",
+      "required_checks": ["artifact", "threat-verdict"],
+      "allowed_effects": ["read", "exec"],
+      "evidence_pass": "final"
+    },
+    {
+      "task_id": "13-compliance-checker.final",
+      "stage_id": "13-compliance-checker",
+      "title": "Final Compliance Check",
+      "role": "validator",
+      "depends_on": ["08-testing"],
+      "objective": "Refresh compliance report over tested snapshot and final evidence bundle.",
+      "required_checks": ["artifact", "compliance-verdict"],
+      "allowed_effects": ["read", "exec"],
+      "evidence_pass": "final"
+    },
+    {
+      "task_id": "14-cost-estimation.final",
+      "stage_id": "14-cost-estimation",
+      "title": "Final Cost Estimate",
+      "role": "builder",
+      "depends_on": ["08-testing"],
+      "objective": "Refresh cost estimate over tested snapshot and measured host utilization.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "evidence_pass": "final"
+    },
+    {
+      "task_id": "09-deployment",
+      "stage_id": "09-deployment",
+      "title": "Governed Release Execution",
+      "role": "adjudicator",
+      "depends_on": [
+        "08-testing",
+        "12-security-threat-model.final",
+        "13-compliance-checker.final",
+        "14-cost-estimation.final"
+      ],
+      "objective": "Execute SoD-approved release with rollout, health, and rollback receipts.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "exec", "meta"],
+      "gate": "G3"
+    },
+    {
+      "task_id": "10-summary",
+      "stage_id": "10-summary",
+      "title": "Handoff Summary",
+      "role": "builder",
+      "depends_on": ["09-deployment"],
+      "objective": "Write requirement-to-release traceability, rationale, risks, and defect summary.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    },
+    {
+      "task_id": "11-feedback-loop",
+      "stage_id": "11-feedback-loop",
+      "title": "Post-Release Feedback Loop",
+      "role": "builder",
+      "depends_on": ["10-summary"],
+      "objective": "Record incidents, outcomes, and follow-up scope or policy changes for owners.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "gate": "G4"
+    }
+  ],
+  "express_tasks": [
+    {
+      "task_id": "00-environment",
+      "stage_id": "00-environment",
+      "title": "Environment Readiness Probe",
+      "role": "orchestrator",
+      "depends_on": [],
+      "objective": "Verify host tools, git state, runtimes, and capability grant before work starts.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "exec", "meta"],
+      "gate": "G0"
+    },
+    {
+      "task_id": "02-requirements",
+      "stage_id": "02-requirements",
+      "title": "Requirements Specification",
+      "role": "builder",
+      "depends_on": ["00-environment"],
+      "objective": "Produce concise requirements and acceptance criteria from operator objective.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "gate": "G1"
+    },
+    {
+      "task_id": "04-planning",
+      "stage_id": "04-planning",
+      "title": "Express Delivery Plan",
+      "role": "builder",
+      "depends_on": ["02-requirements"],
+      "objective": "Produce bounded implementation plan and budget forecast for G2 approval.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"],
+      "gate": "G2"
+    },
+    {
+      "task_id": "07-code",
+      "stage_id": "07-code",
+      "title": "Implementation & Code Report",
+      "role": "builder",
+      "depends_on": ["04-planning"],
+      "objective": "Implement approved express plan within writable paths as a validated snapshot.",
+      "required_checks": ["artifact", "validation"],
+      "allowed_effects": ["read", "write", "exec"],
+      "gate": "G-action"
+    },
+    {
+      "task_id": "08-testing",
+      "stage_id": "08-testing",
+      "title": "Independent Host Test Verification",
+      "role": "validator",
+      "depends_on": ["07-code"],
+      "objective": "Execute host test suite over candidate snapshot and capture verifiable logs.",
+      "required_checks": ["artifact", "test-verdict"],
+      "allowed_effects": ["read", "exec"]
+    },
+    {
+      "task_id": "09-deployment",
+      "stage_id": "09-deployment",
+      "title": "Governed Release Execution",
+      "role": "adjudicator",
+      "depends_on": ["08-testing"],
+      "objective": "Execute SoD-approved release with rollout, health, and rollback receipts.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "exec", "meta"],
+      "gate": "G3"
+    },
+    {
+      "task_id": "10-summary",
+      "stage_id": "10-summary",
+      "title": "Handoff Summary",
+      "role": "builder",
+      "depends_on": ["09-deployment"],
+      "objective": "Write requirement-to-release traceability and handoff summary.",
+      "required_checks": ["artifact"],
+      "allowed_effects": ["read", "meta"]
+    }
+  ]
+}

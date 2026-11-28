@@ -1,0 +1,144 @@
+{
+  "schema_version": "1.0",
+  "profiles": {
+    "lean-mvp": {
+      "profile_id": "lean-mvp",
+      "name": "Lean MVP",
+      "description": "Smallest useful SDLC path for prototypes and MVPs while preserving evidence and cost visibility.",
+      "workflow": "lean-mvp-sdlc",
+      "default_express": true,
+      "default_autonomy": "supervised_writes",
+      "default_isolation": "tier_0_worktree",
+      "default_packs": ["dor-basic"],
+      "required_gates": ["G0", "G1", "G2", "G3"],
+      "business_stage_order": [
+        "02-requirements",
+        "00-environment",
+        "06-architecture",
+        "04-planning",
+        "07-code",
+        "08-testing",
+        "10-summary",
+        "14-cost-estimation"
+      ],
+      "budget": {
+        "currency": "USD",
+        "run_budget_usd": 5,
+        "daily_budget_usd": 20,
+        "monthly_budget_usd": 150,
+        "warn_at_percent": 70,
+        "block_at_percent": 100,
+        "require_approval_above_usd": 10,
+        "default_task_tokens": 80000,
+        "default_task_exec_ms": 180000,
+        "stage_budgets": {
+          "02-requirements": 0.5,
+          "04-planning": 0.5,
+          "06-architecture": 1.0,
+          "07-code": 2.0,
+          "08-testing": 1.0,
+          "14-cost-estimation": 0.5
+        }
+      }
+    },
+    "business-flex": {
+      "profile_id": "business-flex",
+      "name": "Business Flex Delivery",
+      "description": "Client-facing governed SDLC for business teams: requirements, budget, routing, evidence, dashboard visibility.",
+      "workflow": "production-business-sdlc",
+      "default_express": false,
+      "default_autonomy": "supervised_writes",
+      "default_isolation": "tier_1_local_microvm",
+      "default_packs": ["dor-basic", "cross-harness-review", "drift-detection"],
+      "required_gates": ["G0", "G1", "G2", "G-action", "G3", "G4"],
+      "business_stage_order": [
+        "02-requirements",
+        "00-environment",
+        "06-architecture",
+        "03-documentation",
+        "04-planning",
+        "05-jira",
+        "07-code",
+        "08-testing",
+        "09-deployment",
+        "10-summary",
+        "11-feedback-loop",
+        "12-security-threat-model",
+        "13-compliance-checker",
+        "14-cost-estimation"
+      ],
+      "budget": {
+        "currency": "USD",
+        "run_budget_usd": 10,
+        "daily_budget_usd": 50,
+        "monthly_budget_usd": 500,
+        "warn_at_percent": 70,
+        "block_at_percent": 100,
+        "require_approval_above_usd": 25,
+        "default_task_tokens": 120000,
+        "default_task_exec_ms": 300000,
+        "stage_budgets": {
+          "02-requirements": 1.0,
+          "06-architecture": 2.0,
+          "07-code": 4.0,
+          "08-testing": 2.0,
+          "12-security-threat-model": 1.0,
+          "13-compliance-checker": 1.0,
+          "14-cost-estimation": 1.0
+        }
+      }
+    },
+    "enterprise-webapp": {
+      "profile_id": "enterprise-webapp",
+      "name": "Enterprise Web App",
+      "description": "Governed web application delivery with backend, frontend, security, compliance, CI/CD, and docs.",
+      "workflow": "enterprise-webapp-sdlc",
+      "default_express": false,
+      "default_autonomy": "read_only_recon",
+      "default_isolation": "tier_2_container",
+      "default_packs": [
+        "dor-enterprise",
+        "cross-harness-review",
+        "attestations",
+        "drift-detection",
+        "untrusted-pr-gate",
+        "compliance-nist-ai-rmf",
+        "compliance-iso-42001"
+      ],
+      "required_gates": ["G0", "G1", "G2", "G-action", "G3", "G4"],
+      "business_stage_order": [
+        "02-requirements",
+        "00-environment",
+        "06-architecture",
+        "04-planning",
+        "05-jira",
+        "07-code",
+        "08-testing",
+        "09-deployment",
+        "12-security-threat-model",
+        "13-compliance-checker",
+        "14-cost-estimation"
+      ],
+      "budget": {
+        "currency": "USD",
+        "run_budget_usd": 25,
+        "daily_budget_usd": 100,
+        "monthly_budget_usd": 1500,
+        "warn_at_percent": 70,
+        "block_at_percent": 100,
+        "require_approval_above_usd": 50,
+        "default_task_tokens": 200000,
+        "default_task_exec_ms": 600000,
+        "stage_budgets": {
+          "02-requirements": 2.0,
+          "06-architecture": 4.0,
+          "07-code": 8.0,
+          "08-testing": 4.0,
+          "12-security-threat-model": 2.5,
+          "13-compliance-checker": 2.5,
+          "14-cost-estimation": 2.0
+        }
+      }
+    }
+  }
+}

@@ -49,6 +49,12 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     contracts.ComputerProposal,
     contracts.ComputerAuthorization,
     contracts.EffectJournalEntry,
+    contracts.EnvironmentReport,
+    contracts.DecisionQuestion,
+    contracts.StageArtifact,
+    contracts.GovernancePackSpec,
+    contracts.MissionSpec,
+    contracts.ReleaseReceipt,
 )
 
 

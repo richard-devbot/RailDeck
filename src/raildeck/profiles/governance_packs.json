@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "packs": {
+    "attestations": {
+      "pack_id": "attestations",
+      "title": "Attestation Envelopes",
+      "standard": "SLSA-1.0 / DSSE",
+      "required_gates": ["G2", "G3"],
+      "extra_checks": ["dsse-envelope", "subject-sha256", "ed25519-signature"],
+      "policy_rules": {
+        "enforcement": "warning",
+        "require_signed_attestation": true
+      }
+    },
+    "compliance-iso-42001": {
+      "pack_id": "compliance-iso-42001",
+      "title": "Compliance Mapping: ISO/IEC 42001",
+      "standard": "ISO/IEC 42001:2023",
+      "required_gates": ["G1", "G2", "G3", "G4"],
+      "extra_checks": ["aims-clause-mapping", "compliance-evidence-citation"],
+      "policy_rules": {
+        "enforcement": "advisory",
+        "clauses": ["A.6", "A.7", "A.8", "A.9"],
+        "forbid_effects": ["network"]
+      }
+    },
+    "compliance-nist-ai-rmf": {
+      "pack_id": "compliance-nist-ai-rmf",
+      "title": "Compliance Mapping: NIST AI RMF",
+      "standard": "NIST AI RMF 1.0",
+      "required_gates": ["G0", "G2", "G3"],
+      "extra_checks": ["nist-govern-map-measure-manage", "risk-register-citation"],
+      "policy_rules": {
+        "enforcement": "advisory",
+        "functions": ["GOVERN", "MAP", "MEASURE", "MANAGE"]
+      }
+    },
+    "cross-harness-review": {
+      "pack_id": "cross-harness-review",
+      "title": "Cross-Harness Review Independence",
+      "standard": "OWASP-LLM / Raildeck-SoD",
+      "required_gates": ["G2", "G3"],
+      "extra_checks": ["distinct-validator-harness", "producer-identity-recorded"],
+      "policy_rules": {
+        "enforcement": "warning",
+        "forbid_builder_self_approval": true,
+        "require_distinct_validator": true
+      }
+    },
+    "dor-basic": {
+      "pack_id": "dor-basic",
+      "title": "Definition-of-Ready (Advisory)",
+      "standard": "NIST AI RMF 1.0",
+      "required_gates": ["G2"],
+      "extra_checks": ["decision-queue-summary", "readiness-report"],
+      "policy_rules": {
+        "enforcement": "advisory",
+        "block_on_open_questions": false
+      }
+    },
+    "dor-enterprise": {
+      "pack_id": "dor-enterprise",
+      "title": "Definition-of-Ready (Blocking)",
+      "standard": "NIST AI RMF 1.0",
+      "required_gates": ["G1", "G2"],
+      "extra_checks": ["decision-queue-blocking", "readiness-gate"],
+      "policy_rules": {
+        "enforcement": "blocking",
+        "block_on_open_questions": true,
+        "cost_cap_factor": 0.9
+      }
+    },
+    "drift-detection": {
+      "pack_id": "drift-detection",
+      "title": "Traceability Drift Detection",
+      "standard": "NIST SP 800-218 / SSDF",
+      "required_gates": ["G2", "G3"],
+      "extra_checks": ["stale-reference-scan", "missing-evidence-scan", "readiness-consistency"],
+      "policy_rules": {
+        "enforcement": "warning",
+        "scan_stages": ["04-planning", "08-testing", "09-deployment"]
+      }
+    },
+    "untrusted-pr-gate": {
+      "pack_id": "untrusted-pr-gate",
+      "title": "Untrusted Contributor PR Gate",
+      "standard": "NIST SP 800-218 / SLSA-1.0",
+      "required_gates": ["G-action", "G3"],
+      "extra_checks": ["protected-path-guard", "lifecycle-script-heuristic", "credential-diff-scan"],
+      "policy_rules": {
+        "enforcement": "blocking",
+        "forbid_effects": ["network", "gui"],
+        "cost_cap_factor": 0.8,
+        "max_tokens_cap": 100000,
+        "max_exec_ms_cap": 240000
+      }
+    }
+  }
+}

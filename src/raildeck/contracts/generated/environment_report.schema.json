@@ -1,0 +1,63 @@
+{
+  "$id": "https://raildeck.dev/schemas/environment_report.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Host readiness and brownfield repository scan report (`00-environment`).",
+  "properties": {
+    "capabilities": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "checked_at": {
+      "format": "date-time",
+      "title": "Checked At",
+      "type": "string"
+    },
+    "detected_languages": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Detected Languages",
+      "type": "array"
+    },
+    "git_clean": {
+      "title": "Git Clean",
+      "type": "boolean"
+    },
+    "python_version": {
+      "minLength": 1,
+      "title": "Python Version",
+      "type": "string"
+    },
+    "recommended_profile": {
+      "default": "business-flex",
+      "minLength": 1,
+      "title": "Recommended Profile",
+      "type": "string"
+    },
+    "test_commands": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Test Commands",
+      "type": "array"
+    },
+    "workspace_root": {
+      "minLength": 1,
+      "title": "Workspace Root",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_root",
+    "git_clean",
+    "python_version"
+  ],
+  "title": "EnvironmentReport",
+  "type": "object"
+}
