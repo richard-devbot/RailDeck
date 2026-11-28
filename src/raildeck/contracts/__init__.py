@@ -8,6 +8,14 @@ from raildeck.contracts._base import (
     sha256_hex,
     utc_now,
 )
+from raildeck.contracts.computer import (
+    ComputerActionKind,
+    ComputerAuthorization,
+    ComputerProposal,
+    DesktopObservation,
+    EffectJournalEntry,
+    EffectJournalStatus,
+)
 from raildeck.contracts.evidence import (
     DeliveryCursor,
     DeliveryPage,
@@ -91,6 +99,9 @@ __all__ = [
     "BlastRadius",
     "BudgetCeiling",
     "CommandEnvelope",
+    "ComputerActionKind",
+    "ComputerAuthorization",
+    "ComputerProposal",
     "ContractModel",
     "ControlKind",
     "Decision",
@@ -98,6 +109,9 @@ __all__ = [
     "DeliveryCursor",
     "DeliveryPage",
     "DeskProjection",
+    "DesktopObservation",
+    "EffectJournalEntry",
+    "EffectJournalStatus",
     "EnforcementTier",
     "EvidenceAuthority",
     "EvidenceBundle",

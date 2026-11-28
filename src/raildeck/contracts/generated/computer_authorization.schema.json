@@ -1,0 +1,63 @@
+{
+  "$defs": {
+    "DecisionOutcome": {
+      "description": "Tri-state capability broker decision outcome.",
+      "enum": [
+        "allow",
+        "deny",
+        "ask"
+      ],
+      "title": "DecisionOutcome",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/computer_authorization.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Step 3 (Authorize): explicit policy/human authorization bound to a proposal.",
+  "properties": {
+    "approver_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approver Id"
+    },
+    "authorized_at": {
+      "format": "date-time",
+      "title": "Authorized At",
+      "type": "string"
+    },
+    "decision": {
+      "$ref": "#/$defs/DecisionOutcome"
+    },
+    "proposal_id": {
+      "minLength": 1,
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "rule_id": {
+      "minLength": 1,
+      "title": "Rule Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "proposal_id",
+    "decision",
+    "reason",
+    "rule_id"
+  ],
+  "title": "ComputerAuthorization",
+  "type": "object"
+}

@@ -221,3 +221,39 @@ def test_standalone_wheel_builds_under_100_kib(tmp_path: Path) -> None:
     assert "raildeck_studio3d/scene.py" in names
     assert "raildeck_studio3d/renderer.py" in names
     assert not any(name.startswith("raildeck/") for name in names)
+
+
+def test_phase4_interactive_orbit_pan_zoom_inspector_theme_and_live_ws() -> None:
+    proj = _sample_projection(connected=True)
+    proj["desks"][0]["title"] = "Build Widget Engine"
+    scene = build_scene_graph(proj)
+    assert "top-down" in scene["camera_modes"]
+    by_id = {d["task_id"]: d for d in scene["desks"]}
+    assert by_id["task-build-1"]["title"] == "Build Widget Engine"
+
+    rendered = render_studio3d_html(projection=proj)
+    assert len(rendered.encode("utf-8")) < 60_000
+    assert "http://" not in rendered and "https://" not in rendered
+    assert "localStorage" not in rendered
+    assert "@keyframes" not in rendered
+
+    # Unified workspace navigation + light/dark theme toggle.
+    nav_paths = ('href="/"', 'href="/studio3d"', 'href="/timeline"', 'href="/arena"', 'href="/pip"')
+    for path in nav_paths:
+        assert path in rendered
+    assert 'id="studio3d-theme-toggle"' in rendered
+    assert 'html[data-theme="light"]' in rendered
+    assert "sessionStorage" in rendered
+
+    # Camera presets (incl. top-down), Reset View, orbit/pan/zoom, click-a-desk drawer, live WS.
+    for mode in ("overview", "follow", "cinema", "top-down"):
+        assert f'data-camera-mode="{mode}"' in rendered
+    assert 'id="studio3d-reset-view"' in rendered
+    assert 'id="desk-inspector"' in rendered
+    assert "function openDeskInspector(" in rendered
+    assert "function openRoomInspector(" in rendered
+    assert "function applyLiveEvent(" in rendered
+    assert "function renderMirrorRows(" in rendered
+    assert 'addEventListener("wheel"' in rendered
+    assert 'addEventListener("pointerdown"' in rendered
+

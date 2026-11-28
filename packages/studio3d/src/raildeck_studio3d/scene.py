@@ -9,7 +9,7 @@ STUDIO3D_SCHEMA_VERSION: Final[int] = 2
 FLOOR_WIDTH: Final[float] = 36.0
 FLOOR_DEPTH: Final[float] = 26.0
 WALL_HEIGHT: Final[float] = 4.2
-CAMERA_MODES: Final[tuple[str, ...]] = ("overview", "follow", "cinema")
+CAMERA_MODES: Final[tuple[str, ...]] = ("overview", "follow", "cinema", "top-down")
 
 _ACTIVE_STATES: Final[frozenset[str]] = frozenset({"running", "validating", "leased"})
 
@@ -210,6 +210,7 @@ def _build_corridors() -> list[dict[str, Any]]:
 
 def _normalize_desk(raw: Mapping[str, Any]) -> dict[str, Any]:
     task_id = str(raw.get("task_id", "unknown-task"))
+    title = str(raw.get("title") or task_id)
     role = str(raw.get("role", "builder"))
     stage = str(raw.get("stage", "build"))
     state = str(raw.get("state", "queued")).lower()
@@ -218,6 +219,7 @@ def _normalize_desk(raw: Mapping[str, Any]) -> dict[str, Any]:
         blast = "none"
     return {
         "task_id": task_id,
+        "title": title,
         "role": role,
         "stage": stage,
         "room_id": _resolve_room_id(stage, role),
@@ -244,6 +246,7 @@ def _build_desk_node(
     status_label = _STATUS_LABELS.get(state, state.title())
     return {
         "task_id": item["task_id"],
+        "title": item["title"],
         "role": item["role"],
         "stage": item["stage"],
         "room_id": item["room_id"],

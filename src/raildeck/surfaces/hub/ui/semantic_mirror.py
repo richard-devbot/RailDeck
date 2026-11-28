@@ -179,18 +179,12 @@ def _text_input(input_id: str, name: str, label: str, attrs: Mapping[str, Any]) 
 def _pause_form(first_task: str) -> Node:
     return el(
         "form",
-        {
-            "id": "steer-pause-form",
-            "class_": "steer-card",
-            "data-steer": "pause",
-            "action": "/api/steer/pause",
-            "method": "post",
-        },
+        {"id": "steer-pause-form", "action": "/api/steer/pause", "method": "post"},
         el("h4", None, "Pause Desk"),
         *_text_input(
             "pause-task-id", "task_id", "Task ID", {"value": first_task, "required": True}
         ),
-        *_text_input("pause-reason", "reason", "Reason", {"placeholder": "Boundary pause"}),
+        *_text_input("pause-reason", "reason", "Reason", {"placeholder": "Reason"}),
         el("button", {"type": "submit", "class_": "btn btn-warn"}, "Pause Task"),
     )
 
@@ -198,22 +192,13 @@ def _pause_form(first_task: str) -> Node:
 def _whisper_form(first_task: str) -> Node:
     return el(
         "form",
-        {
-            "id": "steer-whisper-form",
-            "class_": "steer-card",
-            "data-steer": "whisper",
-            "action": "/api/steer/whisper",
-            "method": "post",
-        },
-        el("h4", None, "Whisper Course Correction"),
+        {"id": "steer-whisper-form", "action": "/api/steer/whisper", "method": "post"},
+        el("h4", None, "Whisper"),
         *_text_input(
             "whisper-task-id", "task_id", "Task ID", {"value": first_task, "required": True}
         ),
         *_text_input(
-            "whisper-body",
-            "message",
-            "Message",
-            {"placeholder": "Inject into next turn inbox", "required": True},
+            "whisper-body", "message", "Message", {"placeholder": "Note", "required": True}
         ),
         el("button", {"type": "submit", "class_": "btn"}, "Send Whisper"),
     )
@@ -226,15 +211,9 @@ def _autonomy_form(run_id: str, autonomy: str) -> Node:
     ]
     return el(
         "form",
-        {
-            "id": "steer-autonomy-form",
-            "class_": "steer-card",
-            "data-steer": "autonomy",
-            "action": "/api/steer/autonomy",
-            "method": "post",
-        },
+        {"id": "steer-autonomy-form", "action": "/api/steer/autonomy", "method": "post"},
         el("h4", None, "Autonomy Dial"),
-        el("label", {"for": "autonomy-select"}, "Autonomy Level"),
+        el("label", {"for": "autonomy-select"}, "Level"),
         el("select", {"id": "autonomy-select", "name": "autonomy_level"}, *options),
         el("input", {"type": "hidden", "name": "run_id", "value": run_id}),
         el("button", {"type": "submit", "class_": "btn"}, "Apply Autonomy"),
@@ -261,13 +240,7 @@ def _approve_form(first_gate: str) -> Node:
     }
     return el(
         "form",
-        {
-            "id": "steer-approve-form",
-            "class_": "steer-card",
-            "data-steer": "approve",
-            "action": "/api/approvals/decide",
-            "method": "post",
-        },
+        {"id": "steer-approve-form", "action": "/api/approvals/decide", "method": "post"},
         el("h4", None, "Gate Decision"),
         *_text_input(
             "approve-gate-id", "gate_id", "Gate ID", {"value": first_gate or "G2", "required": True}
@@ -277,16 +250,17 @@ def _approve_form(first_gate: str) -> Node:
             "approve-digest",
             "artifact_digest",
             "Artifact Digest",
-            {"placeholder": "sha256 digest", "required": True},
+            {"placeholder": "sha256", "required": True},
         ),
-        el("label", {"for": "approve-secret"}, "Approver Passphrase"),
+        el("label", {"for": "approve-secret"}, "Passphrase"),
         el("input", secret_attrs),
-        *_text_input("approve-reason", "reason", "Decision Note", {"placeholder": "Verified diff"}),
+        *_text_input("approve-reason", "reason", "Note", {"placeholder": "Note"}),
         el("div", {"class_": "action-row"}, approve_btn, reject_btn),
     )
 
 
-def _steering_forms(projection: Mapping[str, Any]) -> Node:
+def render_steering_controls(projection: Mapping[str, Any]) -> Node:
+    """Render Manager Steering Controls (Pause, Whisper, Autonomy, Approve) for inspector."""
     run_id = str(projection.get("run_id", ""))
     autonomy = str(projection.get("autonomy_level", "supervised_writes"))
     desks = projection.get("desks")
@@ -324,19 +298,19 @@ def render_semantic_mirror(
     enforcement = str(projection.get("enforcement_tier", "tier_1_kernel"))
     table = el(
         "table",
-        {"class_": "desk-table", "aria-label": "Raildeck 5-Stage Workstation Table"},
+        {"class_": "desk-table", "aria-label": "Workstations"},
         el(
             "thead",
             None,
             el(
                 "tr",
                 None,
-                el("th", {"scope": "col"}, "Station"),
-                el("th", {"scope": "col"}, "Task"),
-                el("th", {"scope": "col"}, "Role"),
-                el("th", {"scope": "col"}, "Status Beacon"),
-                el("th", {"scope": "col"}, "Blast Radius"),
-                el("th", {"scope": "col"}, "Seq"),
+                el("th", None, "Station"),
+                el("th", None, "Task"),
+                el("th", None, "Role"),
+                el("th", None, "Status"),
+                el("th", None, "Blast"),
+                el("th", None, "Seq"),
             ),
         ),
         el("tbody", {"id": "semantic-desk-rows"}, *_desk_rows(projection)),
@@ -360,7 +334,7 @@ def render_semantic_mirror(
         _whispers_rail(projection),
     ]
     if include_controls:
-        children.append(_steering_forms(projection))
+        children.append(render_steering_controls(projection))
     return el(
         "section",
         {

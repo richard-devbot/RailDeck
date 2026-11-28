@@ -1,0 +1,114 @@
+{
+  "$defs": {
+    "ComputerActionKind": {
+      "description": "Canonical governed computer-use action kinds.",
+      "enum": [
+        "click",
+        "type_text",
+        "hotkey",
+        "scroll",
+        "navigate",
+        "screenshot"
+      ],
+      "title": "ComputerActionKind",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/computer_proposal.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Step 2 (Propose): structured action proposal anchored to a specific observation.",
+  "properties": {
+    "kind": {
+      "$ref": "#/$defs/ComputerActionKind"
+    },
+    "observation_id": {
+      "minLength": 1,
+      "title": "Observation Id",
+      "type": "string"
+    },
+    "proposal_id": {
+      "minLength": 1,
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "proposed_at": {
+      "format": "date-time",
+      "title": "Proposed At",
+      "type": "string"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "shortcut": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Shortcut"
+    },
+    "target_app": {
+      "minLength": 1,
+      "title": "Target App",
+      "type": "string"
+    },
+    "target_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Ref"
+    },
+    "task_id": {
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Text"
+    },
+    "url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Url"
+    }
+  },
+  "required": [
+    "proposal_id",
+    "run_id",
+    "task_id",
+    "observation_id",
+    "kind",
+    "target_app"
+  ],
+  "title": "ComputerProposal",
+  "type": "object"
+}

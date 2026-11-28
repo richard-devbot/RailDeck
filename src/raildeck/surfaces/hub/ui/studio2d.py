@@ -88,11 +88,12 @@ def _gate_lock_glyph(locked: bool, count: int) -> Node:
     return el(
         "g",
         {
-            "transform": "translate(260, 178)",
+            "transform": "translate(258, 176)",
             "class_": "gate-lock-glyph",
             "data-gate-lock": "locked" if locked else "unlocked",
             "aria-label": f"Governance Gate Lock: {status_label}",
         },
+        el("title", None, f"Governance Gate Lock: {status_label}"),
         el(
             "path",
             {
@@ -111,7 +112,7 @@ def _gate_lock_glyph(locked: bool, count: int) -> Node:
                 "width": "14",
                 "height": "11",
                 "rx": "2.5",
-                "fill": "#131c2b",
+                "fill": "var(--c,#131c2b)",
                 "stroke": color,
                 "stroke-width": "2",
             },
@@ -130,59 +131,52 @@ def _room_group(
     beacon_label, accent = beacon_for_desk(primary) if primary else ("Idle", "#64748b")
     if not connected:
         accent = "#64748b"
-    subtitle = (
-        f"{primary.get('task_id', '')} · {beacon_label}"
-        if primary
-        else f"{default_role} · Idle"
-    )
+    task_id = str(primary.get("task_id", "")) if primary else ""
+    subtitle = f"{task_id} · {beacon_label}" if primary else f"{default_role} · Idle"
     extra = f"+{len(desks) - 1} more" if len(desks) > 1 else f"desks: {len(desks)}"
-    bar_width = "144" if beacon_label == "Complete" else ("92" if primary else "16")
+    bar_end = "158" if beacon_label == "Complete" else ("110" if primary else "32")
+    tip = (
+        f"{title} — {task_id} · {beacon_label} · blast: {primary.get('blast_radius', 'none')}"
+        if primary
+        else f"{title} — {default_role} · Idle"
+    )
+    g_attrs = {
+        "transform": f"translate({x},{y})",
+        "class_": "studio-room",
+        "tabindex": "0",
+        "data-room": room_id,
+        "data-task-id": task_id,
+        "data-beacon": beacon_label,
+        "data-desk-count": str(len(desks)),
+    }
+    card_a = {"width": "172", "height": "112", "rx": "10", "class_": "r-bg", "stroke": accent}
+    tr_a = {"x1": "14", "y1": "94", "x2": "158", "y2": "94", "class_": "r-tr"}
+    bar_a = {"x1": "14", "y1": "94", "x2": bar_end, "y2": "94", "class_": "r-br", "stroke": accent}
     return el(
         "g",
+        g_attrs,
+        el("title", None, tip),
+        el("rect", card_a),
+        el("circle", {"cx": "16", "cy": "19", "r": "4.8", "fill": accent}),
+        el("text", {"x": "28", "y": "23"}, title),
+        el("text", {"x": "14", "y": "54"}, subtitle[:28]),
+        el("text", {"x": "14", "y": "75"}, extra),
+        el("line", tr_a),
+        el("line", bar_a),
+    )
+
+
+def _floor_grid_path() -> Node:
+    segs = [f"M{gx} 4V296" for gx in range(96, 580, 96)]
+    segs.extend(f"M4 {gy}H588" for gy in range(74, 290, 74))
+    return el(
+        "path",
         {
-            "transform": f"translate({x}, {y})",
-            "class_": "studio-room",
-            "data-room": room_id,
-            "data-beacon": beacon_label,
-            "data-desk-count": str(len(desks)),
+            "d": "".join(segs),
+            "fill": "none",
+            "stroke": "var(--b,#223045)",
+            "stroke-opacity": "0.35",
         },
-        el(
-            "rect",
-            {
-                "x": "0",
-                "y": "0",
-                "width": "172",
-                "height": "112",
-                "rx": "10",
-                "fill": "#111927",
-                "stroke": accent,
-                "stroke-width": "2",
-            },
-        ),
-        el("circle", {"cx": "18", "cy": "22", "r": "5.5", "fill": accent}),
-        el(
-            "text",
-            {"x": "30", "y": "26", "fill": "#e6edf7", "font-size": "12", "font-weight": "700"},
-            title,
-        ),
-        el("text", {"x": "14", "y": "54", "fill": "#cbd5e1", "font-size": "11"}, subtitle[:28]),
-        el("text", {"x": "14", "y": "76", "fill": "#94a3b8", "font-size": "10"}, extra),
-        el(
-            "rect",
-            {"x": "14", "y": "88", "width": "144", "height": "12", "rx": "4", "fill": "#1b2638"},
-        ),
-        el(
-            "rect",
-            {
-                "x": "14",
-                "y": "88",
-                "width": bar_width,
-                "height": "12",
-                "rx": "4",
-                "fill": accent,
-                "fill-opacity": "0.85",
-            },
-        ),
     )
 
 
@@ -192,13 +186,17 @@ def render_studio2d(projection: Mapping[str, Any], *, compact: bool = False) -> 
     grouped = _group_desks_by_room(projection)
     pending_raw = projection.get("pending_approvals")
     pending_count = len(pending_raw) if isinstance(pending_raw, (list, tuple)) else 0
-    tracks = [
-        el(
-            "line",
-            {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "stroke": "#334155", "stroke-width": "2"},
-        )
-        for x1, y1, x2, y2 in _TRACK_LINES
-    ]
+    track_d = "".join(f"M{x1} {y1}L{x2} {y2}" for x1, y1, x2, y2 in _TRACK_LINES)
+    tracks = el(
+        "path",
+        {
+            "d": track_d,
+            "fill": "none",
+            "stroke": "var(--bh,#334155)",
+            "stroke-width": "2",
+            "stroke-dasharray": "4 3",
+        },
+    )
     rooms = [_room_group(room, grouped[room[0]], connected) for room in CANONICAL_ROOMS]
     frame = el(
         "rect",
@@ -208,8 +206,8 @@ def render_studio2d(projection: Mapping[str, Any], *, compact: bool = False) -> 
             "width": "588",
             "height": "296",
             "rx": "12",
-            "fill": "#0a101a",
-            "stroke": "#223045",
+            "fill": "var(--c2,#0a101a)",
+            "stroke": "var(--b,#223045)",
         },
     )
     svg_node = el(
@@ -224,7 +222,8 @@ def render_studio2d(projection: Mapping[str, Any], *, compact: bool = False) -> 
             "data-frozen": "false" if connected else "true",
         },
         frame,
-        *tracks,
+        _floor_grid_path(),
+        tracks,
         *rooms,
         _gate_lock_glyph(pending_count > 0, pending_count),
     )

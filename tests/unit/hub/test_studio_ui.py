@@ -407,3 +407,46 @@ def test_approve_form_fields_revision_sync_and_wrapped_hub_attestation() -> None
     assert "tier_2_host_hook" in html_out
 
 
+@pytest.mark.unit
+def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
+    proj = _sample_projection(connected=True)
+    html_out = render_deck_html(
+        projection=proj,
+        runs=[
+            {"run_id": "run-demo-001", "state": "running", "stage": "build"},
+            {"run_id": "run-demo-002", "state": "queued", "stage": "plan"},
+        ],
+        approvals=[],
+        attestations=[],
+        has_studio3d=True,
+    )
+    # Unified workspace navigation bar + run selector + autonomy pill.
+    nav_paths = ('href="/"', 'href="/studio3d"', 'href="/timeline"', 'href="/arena"', 'href="/pip"')
+    for path in nav_paths:
+        assert path in html_out
+    assert 'id="run-selector"' in html_out
+    assert "run-demo-002" in html_out
+    assert 'id="header-autonomy"' in html_out
+
+    # Light/Dark theme toggle persisted in sessionStorage only.
+    assert 'id="theme-toggle"' in html_out
+    assert 'data-theme-toggle="true"' in html_out
+    assert "html[data-theme='light']" in html_out
+    assert "rdk_theme" in html_out
+    assert "localStorage" not in html_out
+    assert "@keyframes" not in html_out
+
+    # Tabbed right inspector (Steering, Blast Radar, Receipts) + 2D room hover tooltips.
+    for elem_id in ("tab-steering", "tab-radar", "tab-receipts", "pane-steering", "pane-radar"):
+        assert f'id="{elem_id}"' in html_out
+    assert "<title>Plan Desk — t-plan" in html_out
+
+    # Keyboard shortcuts guarded against typing in form controls.
+    assert "['INPUT','TEXTAREA','SELECT']" in html_out
+    assert "e.key==='/'" in html_out
+    assert "e.key==='p'" in html_out
+    assert "e.key==='t'" in html_out
+    assert len(html_out.encode("utf-8")) < 25_000
+
+
+

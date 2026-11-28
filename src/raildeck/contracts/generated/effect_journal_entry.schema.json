@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "EffectJournalStatus": {
+      "description": "Crash-safe lifecycle states for fsynced computer-use effect receipts.",
+      "enum": [
+        "proposed",
+        "dispatched",
+        "verified",
+        "ambiguous",
+        "reconciled"
+      ],
+      "title": "EffectJournalStatus",
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/effect_journal_entry.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Steps 4-5 (Act & Verify): fsynced crash-safe effect receipt and reconciliation record.",
+  "properties": {
+    "entry_id": {
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "post_frame_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Post Frame Sha256"
+    },
+    "pre_frame_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Pre Frame Sha256",
+      "type": "string"
+    },
+    "proposal_id": {
+      "minLength": 1,
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "reconciled_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reconciled By"
+    },
+    "status": {
+      "$ref": "#/$defs/EffectJournalStatus"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "entry_id",
+    "proposal_id",
+    "status",
+    "pre_frame_sha256"
+  ],
+  "title": "EffectJournalEntry",
+  "type": "object"
+}

@@ -1,4 +1,4 @@
-"""Deck HTML shell, embedded WCAG-AA CSS, lightweight WS client, and SEP-1865 MCP App cards."""
+"""Deck HTML shell, calm WCAG-AA dual-theme CSS, WS client, and SEP-1865 MCP App cards."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ from typing import Any, Required, TypedDict, Unpack
 
 from raildeck.surfaces.hub.ui.radar import render_blast_radius_radar
 from raildeck.surfaces.hub.ui.receipts import render_receipts_inspector
-from raildeck.surfaces.hub.ui.semantic_mirror import render_semantic_mirror
+from raildeck.surfaces.hub.ui.semantic_mirror import (
+    render_semantic_mirror,
+    render_steering_controls,
+)
 from raildeck.surfaces.hub.ui.studio2d import render_studio2d
 from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, render, safe_json_for_script, safe_url
 
@@ -16,150 +19,124 @@ MCP_APP_CSP = (
     "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 )
 
-# High-contrast dark command-deck CSS (>=4.5:1 WCAG AA, >=24px touch targets, transitions only).
+# Calm dark-first + light WCAG-AA CSS (>=4.5:1 contrast, >=24px targets, transitions only).
 DECK_CSS = "".join(
     (
-        ":root{--bg:#0b0f17;--card:#131a26;--bd:#253349;--fg:#e6edf7;--mut:#9fb0c7;",
-        "--ok:#34d399;--cy:#38bdf8;--wn:#fbbf24;--hi:#fb923c;--cr:#f87171}",
-        "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);",
-        "font:14px/1.45 system-ui,sans-serif}a{color:var(--cy)}",
-        ".mono{font-family:ui-monospace,Menlo,monospace}.muted{color:var(--mut)}",
-        ".truncate{max-width:260px;overflow:hidden;text-overflow:ellipsis;",
-        "white-space:nowrap;display:inline-block;vertical-align:bottom}",
-        ".deck-header,.panel-head,.receipt-top{display:flex;flex-wrap:wrap;gap:8px;",
-        "align-items:center;justify-content:space-between}",
-        ".deck-header{padding:12px 18px;border-bottom:1px solid var(--bd);background:#0f1622}",
-        ".brand,.pill-row,.action-row,.radar-body{display:flex;flex-wrap:wrap;gap:8px;",
-        "align-items:center}.brand h1{margin:0;font-size:16px}.panel-head{margin-bottom:10px}",
-        ".panel-head h2{margin:0;font-size:15px}.deck-main{max-width:1280px;margin:0 auto;",
-        "padding:16px;display:grid;gap:16px}.visual-grid{display:grid;gap:16px;",
-        "grid-template-columns:2fr 1fr}@media(max-width:900px){.visual-grid{",
-        "grid-template-columns:1fr}}.panel{background:var(--card);border:1px solid var(--bd);",
-        "border-radius:10px;padding:14px;transition:opacity .2s,filter .2s}",
-        ".pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 9px;",
-        "border-radius:999px;border:1px solid var(--bd);background:#0d1420;font-size:12px}",
-        ".pill-ok,.sev-none{border-color:var(--ok);color:var(--ok)}",
-        ".pill-warn,.sev-medium{border-color:var(--wn);color:var(--wn)}",
-        ".sev-high{border-color:var(--hi);color:var(--hi)}",
-        ".pill-critical,.sev-critical{border-color:var(--cr);color:var(--cr)}",
-        ".pill-tier,.sev-low{border-color:var(--cy);color:var(--cy)}",
-        ".desk-table{width:100%;border-collapse:collapse;font-size:13px}",
-        ".desk-table th,.desk-table td{padding:8px;border-bottom:1px solid var(--bd);",
-        "text-align:left}.desk-table th{color:var(--mut);font-weight:600}",
-        ".studio-svg,.radar-svg{display:block;max-width:100%;height:auto}",
-        ".radar-legend,.gate-list,.run-list,.event-feed{list-style:none;margin:6px 0 0;",
-        "padding:0;display:grid;gap:6px}.legend-item{display:flex;align-items:center;",
-        "gap:8px;font-size:12px;color:var(--mut);text-transform:uppercase}",
-        ".legend-item.active{color:var(--fg);font-weight:700}.dot{width:10px;height:10px;",
-        "border-radius:50%;display:inline-block}.meter-grid,.receipt-meta{display:grid;",
-        "grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0 0;font-size:12px}",
-        ".meter-grid dt,.receipt-meta dt{color:var(--mut)}",
-        ".meter-grid dd,.receipt-meta dd{margin:0}",
-        ".steer-grid,.receipt-grid{display:grid;gap:10px;margin-top:10px;",
-        "grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}",
-        ".steer-card,.receipt-card{background:#0d1420;border:1px solid var(--bd);",
-        "border-radius:8px;padding:10px;display:grid;gap:6px}.steer-card h4{margin:0;",
-        "font-size:13px}.steer-card label{font-size:12px;color:var(--mut)}",
-        "input,select{min-height:32px;padding:5px 8px;border-radius:6px;",
-        "border:1px solid var(--bd);background:#0b111c;color:var(--fg);font-size:13px}",
-        ".btn{min-height:32px;min-width:32px;padding:6px 12px;border-radius:6px;",
-        "border:1px solid var(--cy);background:#12253a;color:var(--fg);font-weight:600;",
-        "font-size:13px;cursor:pointer;text-decoration:none;display:inline-flex;",
-        "align-items:center;justify-content:center;transition:background .15s}",
-        ".btn:hover,.btn:focus-visible{background:#1a3654;outline:2px solid var(--cy)}",
-        ".btn-sm{min-height:28px;padding:4px 10px;font-size:12px}",
-        ".btn-ok{border-color:var(--ok);background:#0f2b22}.btn-warn{border-color:var(--wn);",
-        "background:#2e240e}.btn-danger{border-color:var(--cr);background:#331518}",
-        ".btn-ghost{border-color:var(--bd);background:transparent}",
-        ".gate-item,.run-item{display:flex;flex-wrap:wrap;gap:8px;align-items:center;",
-        "padding:6px 8px;border:1px solid var(--bd);border-radius:6px;background:#0d1420}",
-        ".frozen,[data-connection='disconnected'] .studio-svg,[data-frozen='true'] .studio-svg{",
-        "filter:grayscale(1);opacity:.55}.freeze-banner{display:none;padding:8px 14px;",
-        "background:#2f1719;border:1px solid var(--cr);border-radius:8px;color:#fecaca;",
-        "font-weight:600}[data-connection='disconnected'] .freeze-banner,",
-        "[data-frozen='true'] .freeze-banner{display:block}dialog.approver-modal{",
-        "background:var(--card);color:var(--fg);border:1px solid var(--cy);border-radius:10px;",
-        "padding:16px;max-width:380px;width:92%}dialog.approver-modal::backdrop{",
-        "background:rgba(4,8,14,.75)}",
+        ":root{--bg:#090d14;--s:#0e141f;--c:#121926;--c2:#0b111c;--b:#1f2b3d;--bh:#2d3f59;",
+        "--f:#e8eef7;--m:#94a6be;--ok:#34d399;--cy:#38bdf8;--wn:#fbbf24;--cr:#f87171}",
+        "html[data-theme='light']{--bg:#f4f7fb;--s:#fff;--c:#fff;--c2:#f1f5f9;--b:#d5dfec;",
+        "--bh:#a9bdd6;--f:#0f172a;--m:#475569;--ok:#047857;--cy:#0369a1;--wn:#b45309;",
+        "--cr:#b91c1c}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--f);",
+        "font:14px/1.45 system-ui}a{color:var(--cy);text-decoration:none}.mono{font:12px ",
+        "monospace}.muted,th,dt,label,.kbd-bar{color:var(--m);font-size:12px}.truncate{",
+        "max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header,",
+        ".panel-head,.receipt-top,.brand,nav,.pill-row,.action-row,.radar-body,.gate-item,",
+        ".run-item,.kbd-bar,[role=tablist],.legend-item{display:flex;flex-wrap:wrap;gap:6px;",
+        "align-items:center}header,.panel-head,.receipt-top{justify-content:space-between}",
+        "header{position:sticky;top:0;z-index:9;padding:8px 14px;background:var(--s)}header,",
+        "[role=tablist],th,td{border-bottom:1px solid var(--b)}h1,h2,h4{margin:0;font-size:14px}",
+        ".ws-tab,[role=tab],.pill,.btn{display:inline-flex;align-items:center;min-height:26px;",
+        "padding:3px 8px;font:600 12px system-ui;cursor:pointer}.ws-tab,[role=tab],.btn-ghost{",
+        "background:none}.ws-tab,[role=tab]{color:var(--m);border:1px solid #0000}.ws-tab.active,",
+        "[aria-selected=true]{color:var(--f);border-color:var(--bh)}:focus-visible{",
+        "outline:2px solid var(--cy)}main,.workspace-grid,.sub-grid,.workspace-main,aside,",
+        ".steer-grid,.receipt-grid,ul,form,article{display:grid;gap:8px}main{max-width:1360px;",
+        "margin:0 auto;padding:14px}.workspace-grid{align-items:start;grid-template-columns:",
+        "1.55fr 330px}.sub-grid{grid-template-columns:1fr 1fr}@media(max-width:960px){",
+        ".workspace-grid,.sub-grid{grid-template-columns:1fr}}.panel,form,article,.gate-item,",
+        ".run-item,.pill,input,select,.btn,kbd,dialog,.freeze-banner{border:1px solid var(--b);",
+        "border-radius:8px}.panel,form,article,.gate-item,.run-item{padding:9px}form,article,",
+        ".gate-item,.run-item,.pill,.ws-tab.active,[aria-selected=true],.btn{background:var(--c2)}",
+        ".panel,dialog{background:var(--c)}[role=tablist]{padding-bottom:6px}[hidden]{",
+        "display:none}[role=tabpanel] .panel{border:0;padding:0}.pill{border-radius:99px;",
+        "cursor:default}.pill-ok,.sev-none,.btn-ok{border-color:var(--ok);color:var(--ok)}",
+        ".pill-warn,.sev-medium,.btn-warn{border-color:var(--wn);color:var(--wn)}.sev-high{",
+        "border-color:#fb923c;color:#fb923c}.pill-critical,.sev-critical,.btn-danger{",
+        "border-color:var(--cr);color:var(--cr)}.pill-tier,.sev-low,.btn,dialog{",
+        "border-color:var(--cy)}.pill-tier,.sev-low{color:var(--cy)}table{width:100%;",
+        "border-collapse:collapse;font-size:12.5px}th,td{padding:6px;text-align:left}svg{",
+        "display:block;max-width:100%;height:auto}.studio-room{cursor:pointer}.r-bg{",
+        "fill:var(--c);stroke-width:1.6}.r-tr,.r-br{stroke-width:8;stroke-linecap:round}",
+        ".r-tr{stroke:var(--b)}.studio-room text{fill:var(--f);font-size:11px}.studio-room ",
+        "text:first-of-type{font-weight:700}.studio-room text:last-of-type{fill:var(--m);",
+        "font-size:10px}ul{list-style:none;margin:4px 0 0;padding:0}.dot{width:9px;height:9px;",
+        "border-radius:50%}dl{display:grid;grid-template-columns:auto 1fr;gap:4px 9px;margin:6px ",
+        "0 0;font-size:12px}dd{margin:0}input,select{min-height:28px;padding:4px 7px;",
+        "background:var(--s);color:var(--f)}.btn{color:var(--f)}kbd{font:11px monospace;",
+        "padding:1px 4px}.frozen,[data-frozen=true] svg{filter:grayscale(1);opacity:.55}",
+        ".freeze-banner{display:none;padding:8px 12px;border-color:var(--cr);color:var(--cr)}",
+        "[data-frozen=true] .freeze-banner{display:block}dialog{color:var(--f);padding:14px}",
     )
 )
 
-# Vanilla JS WebSocket client with immediate No-Fake-Activity freeze & sessionStorage-only token.
+# Vanilla JS: WS No-Fake-Activity freeze, sessionStorage theme/token, tabs, shortcuts.
 DECK_JS = "".join(
     (
-        "(function(){const root=document.getElementById('raildeck-app');if(!root)return;",
-        "const runId=root.dataset.runId||'',csrfHint=root.dataset.csrfHint||'';",
-        "const statusEl=document.getElementById('connection-status');",
-        "const studioStatus=document.getElementById('studio2d-status');",
-        "const feedEl=document.getElementById('live-outbox-feed');",
-        "const TOKEN_KEY='rdk_approve_token';let lastBeat=Date.now(),ws=null;",
-        "function setFrozen(f,why){const c=f?'disconnected':'connected';",
-        "root.dataset.connection=c;root.dataset.frozen=f?'true':'false';",
-        "for(const id of ['semantic-studio','studio-2d','studio-2d-svg']){",
-        "const n=document.getElementById(id);if(!n)continue;",
-        "n.dataset.connection=c;n.dataset.frozen=f?'true':'false';",
-        "n.classList.toggle('frozen',f);}",
-        "if(statusEl)statusEl.textContent=f?('Disconnected — Frozen: '+why):'Connected';",
-        "if(studioStatus&&f)studioStatus.textContent='Frozen — WebSocket disconnected';}",
-        "function appendEvent(e){if(!feedEl)return;const li=document.createElement('li');",
-        "li.className='gate-item mono';const seq=e&&e.seq!=null?'#'+e.seq:'#?';",
-        "li.textContent=seq+' ['+(e&&e.event_type?e.event_type:'event')+'] '+(e&&e.actor||'');",
-        "feedEl.prepend(li);while(feedEl.children.length>20)feedEl.lastChild.remove();}",
-        "function connectWs(){if(typeof WebSocket==='undefined')return;",
-        "const p=location.protocol==='https:'?'wss:':'ws:';",
-        "const u=p+'//'+location.host+'/ws/events?run_id='+encodeURIComponent(runId);",
-        "try{ws=new WebSocket(u);}catch(_e){setFrozen(true,'unavailable');return;}",
-        "ws.onopen=function(){lastBeat=Date.now();setFrozen(false,'');};",
-        "ws.onmessage=function(ev){lastBeat=Date.now();setFrozen(false,'');",
-        "try{appendEvent(JSON.parse(ev.data));}catch(_e){}};",
-        "ws.onerror=function(){setFrozen(true,'ws error');};",
-        "ws.onclose=function(){setFrozen(true,'ws closed');setTimeout(connectWs,3000);};}",
-        "setInterval(function(){if(ws&&ws.readyState===1&&Date.now()-lastBeat>30000)",
-        "setFrozen(true,'stale heartbeat');},5000);",
-        "function authHeaders(){const h={'Content-Type':'application/json'};",
-        "const t=window.sessionStorage.getItem(TOKEN_KEY)||'';",
-        "if(t)h['X-Raildeck-Approve-Token']=t;if(csrfHint)h['X-Raildeck-CSRF']=csrfHint;",
-        "return h;}",
-        "const modal=document.getElementById('approver-modal');",
-        "const openBtn=document.getElementById('unlock-approver-btn');",
-        "const closeBtn=document.getElementById('close-approver-btn');",
-        "const uForm=document.getElementById('approver-unlock-form');",
-        "const uMsg=document.getElementById('approver-status');",
-        "if(openBtn&&modal)openBtn.addEventListener('click',function(){modal.showModal();});",
-        "if(closeBtn&&modal)closeBtn.addEventListener('click',function(){modal.close();});",
-        "if(uForm)uForm.addEventListener('submit',async function(ev){ev.preventDefault();",
-        "const fd=new FormData(uForm);",
-        "const b={principal_id:String(fd.get('principal_id')||''),",
-        "secret:String(fd.get('secret')||'')};",
-        "const r=await fetch('/api/approver-session',{method:'POST',headers:authHeaders(),",
-        "body:JSON.stringify(b)});const d=await r.json().catch(function(){return {};});",
-        "if(r.ok&&d.token){window.sessionStorage.setItem(TOKEN_KEY,String(d.token));",
-        "if(uMsg)uMsg.textContent='Approver unlocked (30m, sessionStorage).';",
-        "if(modal)modal.close();}",
-        "else if(uMsg)uMsg.textContent='Rejected: '+String(d.error||r.status);});",
-        "function wireSteer(id,ep){const f=document.getElementById(id);if(!f)return;",
-        "f.addEventListener('submit',async function(ev){ev.preventDefault();",
-        "const fd=new FormData(f);const p={run_id:runId,command_id:'cmd-'+Date.now(),",
-        "expected_revision:Number(root.dataset.revision||'0')};",
-        "fd.forEach(function(v,k){p[k]=String(v);});",
-        "if(ev.submitter&&ev.submitter.name)p[ev.submitter.name]=ev.submitter.value;",
-        "const r=await fetch(ep,{method:'POST',headers:authHeaders(),body:JSON.stringify(p)});",
-        "if(r.status===401||(r.status===403&&!window.sessionStorage.getItem(TOKEN_KEY))){",
-        "if(modal)modal.showModal();}",
-        "const o=await r.json().catch(function(){return {};});",
-        "if(!r.ok){appendEvent({seq:'ERR '+r.status,event_type:ep,",
-        "actor:String(o.error||r.status)});return;}",
+        "(()=>{const $=i=>document.getElementById(i),qa=s=>document.querySelectorAll(s),",
+        "root=$('raildeck-app');if(!root)return;const d=document.documentElement,ds=root.dataset,",
+        "rid=ds.runId||'',cs=ds.csrfHint||'',fd=$('live-outbox-feed'),tb=$('theme-toggle'),",
+        "TK='rdk_approve_token',TH='rdk_theme',sg=sessionStorage,enc=encodeURIComponent,J=JSON,",
+        "go=u=>location.href=u,sa=(n,k,v)=>n.setAttribute(k,v);let bt=Date.now(),ws=0;",
+        "const setT=t=>{const l=t==='light';d.dataset.theme=l?'light':'dark';",
+        "try{sg.setItem(TH,d.dataset.theme);}catch(_){}tb&&(tb.textContent=l?'Dark':'Light',",
+        "sa(tb,'aria-pressed',l));};try{setT(sg.getItem(TH));}catch(_){setT('dark');}",
+        "tb&&(tb.onclick=()=>setT(d.dataset.theme==='light'?'dark':'light'));",
+        "const selT=n=>{qa('[data-tab]').forEach(b=>sa(b,'aria-selected',b.dataset.tab===n));",
+        "qa('[data-pane]').forEach(p=>p.hidden=p.dataset.pane!==n);};",
+        "qa('[data-tab]').forEach(b=>b.onclick=()=>selT(b.dataset.tab));",
+        "$('run-selector')&&($('run-selector').onchange=e=>e.target.value&&",
+        "go('/?run_id='+enc(e.target.value)));",
+        "qa('.studio-room').forEach(g=>{const pk=()=>{selT('steering');const t=g.dataset.taskId;",
+        "t&&($('pause-task-id').value=$('whisper-task-id').value=t);};g.onclick=pk;",
+        "g.onkeydown=e=>(e.key==='Enter'||e.key===' ')&&(e.preventDefault(),pk());});",
+        "const frz=(f,w)=>{const c=f?'disconnected':'connected';",
+        "[root,$('semantic-studio'),$('studio-2d'),$('studio-2d-svg')].forEach(n=>n&&(",
+        "n.dataset.connection=c,n.dataset.frozen=''+!!f,n.classList.toggle('frozen',!!f)));",
+        "$('connection-status')&&($('connection-status').textContent=f?'Frozen:'+w:'Connected');",
+        "f&&$('studio2d-status')&&($('studio2d-status').textContent='Frozen');};",
+        "const appendEvent=e=>{if(!fd)return;const li=document.createElement('li');",
+        "li.className='mono';li.textContent=(e?.seq!=null?'#'+e.seq:'#?')+' ['+",
+        "(e?.event_type||'ev')+'] '+(e?.actor||'');fd.prepend(li);",
+        "while(fd.children.length>20)fd.lastChild.remove();};",
+        "const cWs=()=>{if(typeof WebSocket==='undefined')return;try{ws=new WebSocket(",
+        "(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/events?run_id='+",
+        "enc(rid));}catch(_){frz(1,'off');return;}ws.onopen=()=>{bt=Date.now();frz(0,'');};",
+        "ws.onmessage=ev=>{bt=Date.now();frz(0,'');try{appendEvent(J.parse(ev.data));}catch(_){}};",
+        "ws.onerror=()=>frz(1,'err');ws.onclose=()=>{frz(1,'off');setTimeout(cWs,3000);};};",
+        "setInterval(()=>ws?.readyState===1&&Date.now()-bt>30000&&frz(1,'stale'),5000);",
+        "const post=(u,b)=>{const h={'Content-Type':'application/json'},t=sg.getItem(TK);",
+        "t&&(h['X-Raildeck-Approve-Token']=t);cs&&(h['X-Raildeck-CSRF']=cs);",
+        "return fetch(u,{method:'POST',headers:h,body:J.stringify(b)});},",
+        "md=$('approver-modal'),uf=$('approver-unlock-form'),um=$('approver-status');",
+        "$('unlock-approver-btn')&&($('unlock-approver-btn').onclick=()=>md?.showModal());",
+        "$('close-approver-btn')&&($('close-approver-btn').onclick=()=>md?.close());",
+        "uf&&(uf.onsubmit=async ev=>{ev.preventDefault();const f=new FormData(uf),",
+        "r=await post('/api/approver-session',{principal_id:''+f.get('principal_id'),",
+        "secret:''+f.get('secret')}),x=await r.json().catch(()=>({}));",
+        "r.ok&&x.token?(sg.setItem(TK,''+x.token),um&&(um.textContent='Unlocked.'),md?.close()):",
+        "um&&(um.textContent='Err:'+r.status);});",
+        "[['pause','/api/steer/pause'],['whisper','/api/steer/whisper'],",
+        "['autonomy','/api/steer/autonomy'],['approve','/api/approvals/decide']].forEach(",
+        "([k,ep])=>{const f=$('steer-'+k+'-form');f&&(f.onsubmit=async ev=>{ev.preventDefault();",
+        "const p={run_id:rid,command_id:'cmd-'+Date.now(),expected_revision:+ds.revision||0};",
+        "new FormData(f).forEach((v,n)=>{p[n]=''+v;});",
+        "ev.submitter?.name&&(p[ev.submitter.name]=ev.submitter.value);",
+        "const r=await post(ep,p);(r.status===401||(r.status===403&&!sg.getItem(TK)))&&",
+        "md?.showModal();const o=await r.json().catch(()=>({}));if(!r.ok){appendEvent({",
+        "seq:'ERR '+r.status,event_type:ep,actor:''+(o.error||r.status)});return;}",
         "if(o.revision!=null)root.dataset.revision=String(o.revision);",
-        "appendEvent({seq:o.seq!=null?o.seq:'ack',event_type:ep,",
-        "actor:o.actor||'manager'});});}",
-        "wireSteer('steer-pause-form','/api/steer/pause');",
-        "wireSteer('steer-whisper-form','/api/steer/whisper');",
-        "wireSteer('steer-autonomy-form','/api/steer/autonomy');",
-        "wireSteer('steer-approve-form','/api/approvals/decide');",
-        "document.querySelectorAll('[data-verify-run]').forEach(function(b){",
-        "b.addEventListener('click',function(){appendEvent({seq:'verify',",
-        "event_type:'rdk attest verify',actor:b.dataset.verifyRun||''});});});",
-        "connectWs();})();",
+        "appendEvent({seq:o.seq??'ack',event_type:ep,actor:o.actor||'manager'});});});",
+        "qa('[data-verify-run]').forEach(b=>b.onclick=()=>appendEvent({seq:'verify',",
+        "event_type:'rdk attest verify',actor:b.dataset.verifyRun||''}));",
+        "const nv={'1':'/','3':'/timeline','4':'/arena','5':'/pip'};",
+        "document.addEventListener('keydown',e=>{const t=e.target;",
+        "if(e.metaKey||e.ctrlKey||e.altKey)return;",
+        "if(t&&(['INPUT','TEXTAREA','SELECT'].includes(t.tagName)||t.isContentEditable))return;",
+        "if(e.key==='/'){e.preventDefault();selT('steering');$('whisper-body')?.focus();}",
+        "else if(e.key==='p'){selT('steering');$('pause-task-id')?.focus();}",
+        "else if(e.key==='t')setT(d.dataset.theme==='light'?'dark':'light');",
+        "else if(e.key==='2')$('studio3d-toggle')?.href&&go($('studio3d-toggle').href);",
+        "else if(nv[e.key])go(nv[e.key]);});cWs();})();",
     )
 )
 
@@ -201,66 +178,146 @@ def _runs_panel(runs: list[dict[str, Any]], active_run_id: str) -> Node:
     body: Node = (
         el("ul", {"class_": "run-list"}, *items)
         if items
-        else el("p", {"class_": "muted"}, "No runs recorded.")
+        else el("p", {"class_": "muted"}, "No runs.")
     )
-    count = el("span", {"class_": "pill"}, str(len(runs)))
-    head = el("div", {"class_": "panel-head"}, el("h2", None, "Runs"), count)
-    return el("section", {"id": "runs-panel", "class_": "panel", "aria-label": "Runs"}, head, body)
+    cnt = el("span", {"class_": "pill"}, str(len(runs)))
+    head = el("div", {"class_": "panel-head"}, el("h2", None, "Runs"), cnt)
+    return el("section", {"id": "runs-panel", "class_": "panel"}, head, body)
 
 
 def _approver_modal() -> Node:
-    id_in: dict[str, Any] = {"id": "approver-principal-id", "name": "principal_id", "type": "text"}
-    id_in["required"] = True
+    id_in = {
+        "id": "approver-principal-id",
+        "name": "principal_id",
+        "type": "text",
+        "required": True,
+    }
     pw_in = {"id": "approver-secret", "name": "secret", "type": "password", "required": True}
-    cancel = {"type": "button", "id": "close-approver-btn", "class_": "btn btn-ghost"}
+    cls_a = {"type": "button", "id": "close-approver-btn", "class_": "btn btn-ghost"}
     btns = el(
         "div",
         {"class_": "action-row"},
-        el("button", {"type": "submit", "class_": "btn btn-ok"}, "Unlock 30m Token"),
-        el("button", cancel, "Cancel"),
+        el("button", {"type": "submit", "class_": "btn btn-ok"}, "Unlock 30m"),
+        el("button", cls_a, "Cancel"),
     )
     form = el(
         "form",
-        {"id": "approver-unlock-form", "class_": "steer-card"},
+        {"id": "approver-unlock-form"},
         el("label", {"for": "approver-principal-id"}, "Principal ID"),
         el("input", id_in),
         el("label", {"for": "approver-secret"}, "Passphrase"),
         el("input", pw_in),
         btns,
     )
-    attrs = {"id": "approver-modal", "class_": "approver-modal", "aria-label": "Unlock Approver"}
     return el(
         "dialog",
-        attrs,
-        el("h3", None, "Unlock Approver Session (30m)"),
-        el("p", {"class_": "muted"}, "Token is stored in sessionStorage only."),
+        {"id": "approver-modal"},
+        el("h3", None, "Unlock Approver (30m)"),
+        el("p", {"class_": "muted"}, "Stored in sessionStorage only."),
         form,
         el("p", {"id": "approver-status", "class_": "muted", "aria-live": "polite"}),
     )
 
 
-def _deck_header(projection: Mapping[str, Any], has_studio3d: bool) -> Node:
+def _run_selector(runs: list[dict[str, Any]], active_run_id: str) -> Node:
+    seen: list[str] = []
+    options: list[Node] = []
+    for r in runs:
+        rid = str(r.get("run_id", ""))
+        if rid and rid not in seen:
+            seen.append(rid)
+            options.append(el("option", {"value": rid, "selected": rid == active_run_id}, rid))
+    if active_run_id and active_run_id not in seen:
+        options.insert(0, el("option", {"value": active_run_id, "selected": True}, active_run_id))
+    if not options:
+        options.append(el("option", {"value": ""}, "No run"))
+    return el("select", {"id": "run-selector", "aria-label": "Run"}, *options)
+
+
+def _deck_header(
+    projection: Mapping[str, Any], runs: list[dict[str, Any]], has_studio3d: bool
+) -> Node:
     connected = bool(projection.get("connected", True))
+    run_id = str(projection.get("run_id", ""))
+    autonomy = str(projection.get("autonomy_level", "supervised_writes"))
     status_cls = "pill pill-ok" if connected else "pill pill-critical"
-    status_text = "Connected (Live Outbox)" if connected else "Disconnected — Frozen"
-    a_attrs = {"href": "/studio3d", "id": "studio3d-toggle", "class_": "btn btn-sm"}
-    a_attrs["data-studio3d"] = "available"
-    s_attrs = {"id": "studio3d-status", "class_": "pill muted", "data-studio3d": "unavailable"}
+    status_text = "Connected" if connected else "Disconnected — Frozen"
+    a_attrs = {
+        "href": "/studio3d",
+        "id": "studio3d-toggle",
+        "class_": "ws-tab",
+        "data-studio3d": "available",
+    }
+    s_attrs = {"id": "studio3d-status", "class_": "ws-tab muted", "data-studio3d": "unavailable"}
     s3d = el("a", a_attrs, "3D Glass Office") if has_studio3d else el("span", s_attrs, "2D Core")
-    brand = el(
-        "div",
-        {"class_": "brand"},
-        el("h1", None, "Raildeck Command Deck"),
-        el("span", {"id": "connection-status", "class_": status_cls}, status_text),
-    )
-    u_attrs = {"type": "button", "id": "unlock-approver-btn", "class_": "btn btn-sm"}
-    nav = el(
+    ws_nav = el(
         "nav",
-        {"class_": "pill-row", "aria-label": "Deck Actions"},
+        {"aria-label": "Views"},
+        el("a", {"href": "/", "class_": "ws-tab active", "aria-current": "page"}, "Deck"),
         s3d,
+        el("a", {"href": "/timeline", "class_": "ws-tab"}, "Time-Travel"),
+        el("a", {"href": "/arena", "class_": "ws-tab"}, "Arena"),
+        el("a", {"href": "/pip", "class_": "ws-tab"}, "PiP"),
+    )
+    t_attrs = {
+        "type": "button",
+        "id": "theme-toggle",
+        "class_": "btn btn-ghost",
+        "data-theme-toggle": "true",
+        "aria-pressed": "false",
+    }
+    u_attrs = {"type": "button", "id": "unlock-approver-btn", "class_": "btn"}
+    tools = el(
+        "div",
+        {"class_": "pill-row"},
+        _run_selector(runs, run_id),
+        el("span", {"id": "connection-status", "class_": status_cls}, status_text),
+        el("span", {"id": "header-autonomy", "class_": "pill pill-tier"}, autonomy),
+        el("button", t_attrs, "Light"),
         el("button", u_attrs, "Unlock Approver"),
     )
-    return el("header", {"class_": "deck-header"}, brand, nav)
+    brand = el("div", {"class_": "brand"}, el("h1", None, "Raildeck Command Deck"), ws_nav)
+    return el("header", {"class_": "deck-header"}, brand, tools)
+
+
+def _tab_btn(tid: str, label: str, active: bool) -> Node:
+    return el(
+        "button",
+        {
+            "type": "button",
+            "id": f"tab-{tid}",
+            "role": "tab",
+            "data-tab": tid,
+            "aria-selected": "true" if active else "false",
+            "aria-controls": f"pane-{tid}",
+        },
+        label,
+    )
+
+
+def _tab_pane(tid: str, active: bool, child: Node) -> Node:
+    attrs: dict[str, Any] = {"id": f"pane-{tid}", "role": "tabpanel", "data-pane": tid}
+    if not active:
+        attrs["hidden"] = True
+    return el("div", attrs, child)
+
+
+def _inspector_panel(projection: Mapping[str, Any], attestations: list[dict[str, Any]]) -> Node:
+    tabs = el(
+        "div",
+        {"role": "tablist"},
+        _tab_btn("steering", "Steering", True),
+        _tab_btn("radar", "Radar", False),
+        _tab_btn("receipts", f"Receipts ({len(attestations)})", False),
+    )
+    return el(
+        "aside",
+        {"id": "command-inspector", "class_": "panel inspector-panel"},
+        tabs,
+        _tab_pane("steering", True, render_steering_controls(projection)),
+        _tab_pane("radar", False, render_blast_radius_radar(projection)),
+        _tab_pane("receipts", False, render_receipts_inspector(attestations)),
+    )
 
 
 def _unpack_deck_params(kwargs: Mapping[str, Any]) -> _DeckArgs:
@@ -292,28 +349,33 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
             "connected": connected,
         }
     )
-    visuals = el(
-        "div",
-        {"class_": "visual-grid"},
-        render_studio2d(projection),
-        render_blast_radius_radar(projection),
-    )
     outbox = el(
         "section",
         {"class_": "panel", "aria-label": "Live Outbox Stream"},
-        el("h2", None, "Persisted Outbox Feed"),
+        el("div", {"class_": "panel-head"}, el("h2", None, "Persisted Outbox Feed")),
         el("ul", {"id": "live-outbox-feed", "class_": "event-feed"}),
+    )
+    sub = el("div", {"class_": "sub-grid"}, _runs_panel(runs, run_id), outbox)
+    main_col = el("div", {"class_": "workspace-main"}, render_studio2d(projection), sub)
+    workspace = el(
+        "div", {"class_": "workspace-grid"}, main_col, _inspector_panel(projection, attestations)
+    )
+    kbd_bar = el(
+        "div",
+        {"class_": "kbd-bar", "aria-label": "Keyboard Shortcuts"},
+        el("span", None, el("kbd", None, "/"), " whisper"),
+        el("span", None, el("kbd", None, "p"), " pause"),
+        el("span", None, el("kbd", None, "t"), " theme"),
+        el("span", None, el("kbd", None, "1–5"), " views"),
     )
     # Semantic DOM Mirror MUST render before the 2D SVG floorplan for accessibility & E2E.
     main = el(
         "main",
         {"class_": "deck-main"},
         el("div", {"class_": "freeze-banner", "role": "alert"}, "Connection lost — Studio frozen."),
-        render_semantic_mirror(projection, approvals, include_controls=True),
-        visuals,
-        render_receipts_inspector(attestations),
-        _runs_panel(runs, run_id),
-        outbox,
+        render_semantic_mirror(projection, approvals, include_controls=False),
+        workspace,
+        kbd_bar,
     )
     head = el(
         "head",
@@ -334,13 +396,14 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
             "data-connection": "connected" if connected else "disconnected",
             "data-frozen": "false" if connected else "true",
         },
-        _deck_header(projection, has_studio3d),
+        _deck_header(projection, runs, has_studio3d),
         main,
         _approver_modal(),
         el("script", {"id": "rdk-boot-state", "type": "application/json"}, RawSvg(boot_payload)),
         el("script", None, RawSvg(DECK_JS)),
     )
-    return "<!doctype html>\n" + render(el("html", {"lang": "en"}, head, body))
+    doc = el("html", {"lang": "en", "data-theme": "dark"}, head, body)
+    return "<!doctype html>\n" + render(doc)
 
 
 def _office_mini_body(projection: Mapping[str, Any], safe_hub: str) -> list[Node]:
@@ -362,17 +425,22 @@ def _gate_review_body(
     gate_id = str(g.get("gate_id") or "G2")
     link_attrs = {"href": safe_hub, "class_": "btn btn-ok", "rel": "noopener noreferrer"}
     review_link = el("a", link_attrs, "Review & Decide in Hub") if safe_hub else None
-    card_attrs = {"id": "gate-review-card", "class_": "panel", "aria-label": "Gate Review"}
-    card_attrs["data-gate-id"] = gate_id
+    card_attrs = {
+        "id": "gate-review-card",
+        "class_": "panel",
+        "aria-label": "Gate Review",
+        "data-gate-id": gate_id,
+    }
+    head = el(
+        "div",
+        {"class_": "panel-head"},
+        el("h2", None, f"Gate Review: {gate_id}"),
+        el("span", {"class_": "pill pill-warn"}, "Human Approval Required"),
+    )
     gate_card = el(
         "section",
         card_attrs,
-        el(
-            "div",
-            {"class_": "panel-head"},
-            el("h2", None, f"Gate Review: {gate_id}"),
-            el("span", {"class_": "pill pill-warn"}, "Human Approval Required"),
-        ),
+        head,
         el(
             "dl",
             {"class_": "receipt-meta"},
@@ -432,4 +500,5 @@ def render_mcp_app_card(
         },
         el("main", {"class_": "deck-main"}, *body_nodes),
     )
-    return "<!doctype html>\n" + render(el("html", {"lang": "en"}, head, body))
+    doc = el("html", {"lang": "en", "data-theme": "dark"}, head, body)
+    return "<!doctype html>\n" + render(doc)

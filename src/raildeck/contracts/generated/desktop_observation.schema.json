@@ -1,0 +1,72 @@
+{
+  "$id": "https://raildeck.dev/schemas/desktop_observation.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Step 1 (Perceive): immutable virtual-desktop observation bound to frame SHA-256.",
+  "properties": {
+    "active_app": {
+      "minLength": 1,
+      "title": "Active App",
+      "type": "string"
+    },
+    "display_backend": {
+      "minLength": 1,
+      "title": "Display Backend",
+      "type": "string"
+    },
+    "elements": {
+      "default": [],
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Elements",
+      "type": "array"
+    },
+    "frame_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Frame Sha256",
+      "type": "string"
+    },
+    "observation_id": {
+      "minLength": 1,
+      "title": "Observation Id",
+      "type": "string"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    },
+    "occluded": {
+      "default": false,
+      "title": "Occluded",
+      "type": "boolean"
+    },
+    "signed_identity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signed Identity"
+    },
+    "window_title": {
+      "default": "",
+      "title": "Window Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "observation_id",
+    "display_backend",
+    "active_app",
+    "frame_sha256"
+  ],
+  "title": "DesktopObservation",
+  "type": "object"
+}

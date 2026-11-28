@@ -56,46 +56,52 @@ def format_honest_cost(budget: Mapping[str, Any] | None) -> str:
     return f"${numeric:.4f}{suffix}"
 
 
+def _radar_ring(sev: str, severity: str, active_idx: int, idx: int) -> Node:
+    ring_color, _, radius = SEVERITY_STYLES[sev]
+    is_active = idx <= active_idx
+    attrs: dict[str, Any] = {
+        "cx": "100",
+        "cy": "100",
+        "r": str(radius),
+        "fill": ring_color if sev == severity else "none",
+        "stroke": ring_color if is_active else "var(--b,#243247)",
+        "stroke-width": "2.4" if sev == severity else "1.1",
+        "data-ring-severity": sev,
+        "data-ring-active": "true" if is_active else "false",
+    }
+    if sev == severity:
+        attrs["fill-opacity"] = "0.16"
+    return el("circle", attrs)
+
+
 def _radar_svg(severity: str, compact: bool) -> Node:
     color, label, active_r = SEVERITY_STYLES[severity]
-    size = 120 if compact else 200
-    rings: list[Node] = [
+    size = 120 if compact else 188
+    active_idx = SEVERITY_ORDER.index(severity)
+    base: list[Node] = [
         el(
             "circle",
             {
                 "cx": "100",
                 "cy": "100",
                 "r": "92",
-                "fill": "#0d1420",
-                "stroke": "#243247",
+                "fill": "var(--c2,#0d1420)",
+                "stroke": "var(--b,#243247)",
                 "stroke-width": "1.5",
             },
         ),
-        el("line", {"x1": "100", "y1": "8", "x2": "100", "y2": "192", "stroke": "#1e2a3c"}),
-        el("line", {"x1": "8", "y1": "100", "x2": "192", "y2": "100", "stroke": "#1e2a3c"}),
+        el(
+            "path",
+            {
+                "d": "M100 8V192M8 100H192",
+                "stroke": "var(--b,#1e2a3c)",
+                "stroke-dasharray": "3 3",
+            },
+        ),
     ]
-    active_idx = SEVERITY_ORDER.index(severity)
-    for idx, sev in enumerate(SEVERITY_ORDER):
-        ring_color, _, radius = SEVERITY_STYLES[sev]
-        is_active = idx <= active_idx
-        rings.append(
-            el(
-                "circle",
-                {
-                    "cx": "100",
-                    "cy": "100",
-                    "r": str(radius),
-                    "fill": ring_color if sev == severity else "none",
-                    "fill-opacity": "0.18" if sev == severity else "0",
-                    "stroke": ring_color if is_active else "#243247",
-                    "stroke-width": "2.5" if sev == severity else "1.2",
-                    "data-ring-severity": sev,
-                    "data-ring-active": "true" if is_active else "false",
-                },
-            )
-        )
-    rings.append(el("circle", {"cx": "100", "cy": "100", "r": "5", "fill": color}))
-    rings.append(
+    rings = [_radar_ring(sev, severity, active_idx, i) for i, sev in enumerate(SEVERITY_ORDER)]
+    center = [
+        el("circle", {"cx": "100", "cy": "100", "r": "4.5", "fill": color}),
         el(
             "text",
             {
@@ -106,9 +112,9 @@ def _radar_svg(severity: str, compact: bool) -> Node:
                 "font-size": "11",
                 "font-weight": "700",
             },
-            f"{severity.upper()}",
-        )
-    )
+            severity.upper(),
+        ),
+    ]
     return el(
         "svg",
         {
@@ -120,7 +126,9 @@ def _radar_svg(severity: str, compact: bool) -> Node:
             "class_": "radar-svg",
             "data-severity": severity,
         },
+        *base,
         *rings,
+        *center,
     )
 
 
