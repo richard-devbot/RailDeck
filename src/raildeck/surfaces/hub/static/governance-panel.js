@@ -1,0 +1,271 @@
+// Raildeck /decisions Governance ESM Island (Zero-Node, DOM-only textContent, <=320L).
+// Hydrates /api/approvals, /api/decisions, /api/review (#141), POST /api/approvals/decide,
+// and POST /api/decisions/answer using native modal dialog (zero browser prompt dialogs).
+import { getAuthHeaders } from "/static/ui-behaviors.js";
+
+const byId = (id) => document.getElementById(id);
+
+function node(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "className") el.className = String(v);
+    else if (k === "text") el.textContent = String(v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (v === true) el.setAttribute(k, "");
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of children) {
+    if (c !== null && c !== undefined) el.append(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return el;
+}
+
+const getRunId = () => document.body?.dataset?.runId || "";
+
+function withRun(base, extra = {}) {
+  const qs = new URLSearchParams();
+  const rid = getRunId();
+  if (rid && rid !== "none") qs.set("run_id", rid);
+  for (const [k, v] of Object.entries(extra)) if (v) qs.set(k, String(v));
+  const s = qs.toString();
+  return s ? `${base}?${s}` : base;
+}
+
+function openApproverModal() {
+  const modal = byId("approver-modal");
+  if (modal && !modal.open && typeof modal.showModal === "function") modal.showModal();
+}
+
+function setGovStatus(text, isErr = false) {
+  const el = byId("gov-status");
+  if (!el) return;
+  el.textContent = text;
+  el.className = isErr ? "pill pill-critical" : "pill pill-ok";
+}
+
+function selectGateForDecision(gateId, digest) {
+  const gIn = byId("gov-gate-id"), dIn = byId("gov-digest"), sodIn = byId("gov-distinct");
+  if (gIn && gateId) gIn.value = gateId;
+  if (dIn && digest) dIn.value = digest;
+  if (sodIn) sodIn.value = gateId === "G3" ? "G2" : "";
+  gIn?.focus();
+}
+
+function renderReviewMaterial(data, label) {
+  const panel = byId("inline-review-panel"), titleEl = byId("review-drawer-title"), bodyEl = byId("review-drawer-body");
+  if (!panel || !bodyEl) return;
+  panel.hidden = false;
+  if (titleEl) titleEl.textContent = `Inline Review Material (#141) — ${label}`;
+  bodyEl.replaceChildren();
+  if (data.task) {
+    bodyEl.append(node("div", { className: "pill-row" },
+      node("span", { className: "pill mono", text: `task: ${data.task.task_id || ""}` }),
+      node("span", { className: "pill pill-tier", text: `stage: ${data.task.stage || ""}` }),
+      node("span", { className: "pill", text: `state: ${data.task.state || ""}` })));
+  }
+  const sigs = Array.isArray(data.failure_signatures) ? data.failure_signatures : [];
+  if (sigs.length) {
+    bodyEl.append(node("div", { className: "pill-row" },
+      node("span", { className: "muted t-xs", text: "Failure Signatures:" }),
+      ...sigs.map((s) => node("span", { className: "pill pill-critical mono", text: `${s.signature} (${s.count})` }))));
+  }
+  const attempts = Array.isArray(data.attempts) ? data.attempts : [];
+  if (attempts.length) {
+    const tbody = node("tbody");
+    for (const a of attempts) {
+      const vCls = a.verdict === "pass" ? "pill pill-ok" : a.verdict ? "pill pill-critical" : "pill";
+      tbody.append(node("tr", {},
+        node("td", { className: "mono", text: String(a.attempt_id || "") }),
+        node("td", {}, node("span", { className: vCls, text: String(a.verdict || "pending") })),
+        node("td", { className: "mono", text: `${a.input_tokens || 0}/${a.output_tokens || 0}` }),
+        node("td", { className: "mono", text: String(a.cost_display || "unpriced") }),
+        node("td", { className: "mono", text: `${a.agent_exec_ms || 0}ms / ${a.human_wait_ms || 0}ms` })));
+    }
+    bodyEl.append(node("table", {},
+      node("thead", {}, node("tr", {},
+        node("th", { text: "Attempt" }), node("th", { text: "Verdict" }),
+        node("th", { text: "In/Out Tok" }), node("th", { text: "Cost" }), node("th", { text: "Exec / Wait" }))),
+      tbody));
+  } else {
+    bodyEl.append(node("p", { className: "muted t-xs", text: "No attempts recorded for this task yet." }));
+  }
+  const evList = Array.isArray(data.evidence) ? data.evidence : [];
+  if (evList.length) {
+    bodyEl.append(node("strong", { className: "t-sm", text: `Linked Evidence (${evList.length})` }));
+    for (const ev of evList.slice(0, 4)) {
+      bodyEl.append(node("article", {},
+        node("div", { className: "panel-head" },
+          node("span", { className: "mono t-xs", text: `${ev.kind || "blob"} · ${String(ev.sha256_hex || "").slice(0, 16)}...` }),
+          node("span", { className: "muted mono t-xs", text: `${ev.byte_length || 0} B` })),
+        ev.preview ? node("pre", { className: "review-pre mono t-xs", text: String(ev.preview) }) : null));
+    }
+  }
+}
+
+async function fetchReview(taskId, label) {
+  setGovStatus("Loading review material...");
+  const res = await fetch(withRun("/api/review", { task_id: taskId }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return setGovStatus(String(data.error || `Review failed (${res.status})`), true);
+  renderReviewMaterial(data, label || taskId || "Latest Task");
+  setGovStatus("Review material loaded");
+}
+
+function updateGateCards(data) {
+  const board = Array.isArray(data.gate_board) ? data.gate_board : [];
+  for (const g of board) {
+    const card = document.querySelector(`.gate-card[data-gate-id="${CSS.escape(String(g.gate_id || ""))}"]`);
+    if (!card) continue;
+    const raw = String(g.state || "locked").toLowerCase();
+    const st = raw === "unlocked" ? "approved" : raw;
+    card.dataset.gateState = st;
+    if (g.latest_digest) card.dataset.gateDigest = String(g.latest_digest);
+    const badge = card.querySelector("[data-gate-badge]");
+    if (badge) {
+      badge.textContent = st;
+      badge.className = st === "approved" || st === "consumed" ? "pill pill-ok" : st === "pending" ? "pill pill-warn" : st === "rejected" ? "pill pill-critical" : "pill";
+    }
+    const glyph = card.querySelector(".gate-lock-glyph");
+    const gState = st === "approved" || st === "consumed" ? "unlocked" : st;
+    if (glyph) {
+      glyph.className = `gate-lock-glyph gate-${gState}`;
+      glyph.setAttribute("data-gate-lock", gState);
+    }
+  }
+}
+
+function renderApprovalsHistory(data) {
+  updateGateCards(data);
+  const list = byId("gov-approvals-history");
+  if (!list) return;
+  list.replaceChildren();
+  const approvals = Array.isArray(data.approvals) ? data.approvals : [];
+  const principals = Array.isArray(data.principals) ? data.principals : [];
+  if (!approvals.length) {
+    list.append(node("li", { className: "muted", text: "No recorded approvals for this run yet." }));
+  } else {
+    for (const a of approvals) {
+      const cls = a.decision === "approved" ? "pill pill-ok" : "pill pill-critical";
+      list.append(node("li", { className: "gate-item" },
+        node("strong", { className: "mono", text: String(a.gate_id || "") }),
+        node("span", { className: cls, text: String(a.decision || "") }),
+        node("span", { className: "mono muted t-xs", text: String(a.principal_id || "") }),
+        node("span", { className: "mono muted truncate t-xs", text: String(a.artifact_digest || "") })));
+    }
+  }
+  if (principals.length) {
+    list.append(node("li", { className: "muted t-xs", text: `Authorized principals (${principals.length}): ${principals.map((p) => p.principal_id).join(", ")}` }));
+  }
+  const first = Array.isArray(data.pending_gates) ? data.pending_gates[0] : null;
+  if (first) {
+    const gIn = byId("gov-gate-id"), dIn = byId("gov-digest");
+    if (gIn && !gIn.value) gIn.value = String(first.gate_id || "G2");
+    if (dIn && !dIn.value && first.artifact_digest) dIn.value = String(first.artifact_digest);
+  }
+}
+
+function renderDorQueue(data) {
+  const list = byId("gov-dor-list"), badge = byId("gov-dor-count");
+  if (!list) return;
+  const qs = Array.isArray(data.questions) ? data.questions : [];
+  const openCount = Number(data.open_count || 0);
+  if (badge) {
+    badge.textContent = `${openCount} open`;
+    badge.className = openCount > 0 ? "pill pill-warn t-xs" : "pill pill-ok t-xs";
+  }
+  list.replaceChildren();
+  if (!qs.length) return list.append(node("li", { className: "muted", text: "No Definition-of-Ready questions recorded." }));
+  for (const q of qs) {
+    const answered = q.answer !== null && q.answer !== undefined && String(q.answer).trim() !== "";
+    const statusCls = answered ? "pill pill-ok" : q.blocking ? "pill pill-critical" : "pill pill-warn";
+    const pickBtn = answered ? null : node("button", {
+      type: "button", className: "btn btn-ghost", text: "Answer",
+      onClick: () => { if (byId("gov-dor-qid")) byId("gov-dor-qid").value = String(q.question_id || ""); byId("gov-dor-answer")?.focus(); },
+    });
+    list.append(node("li", { className: "inbox-item" },
+      node("div", {},
+        node("div", { className: "pill-row" },
+          node("span", { className: statusCls, text: answered ? "answered" : q.blocking ? "blocking" : "open" }),
+          node("span", { className: "mono t-xs", text: String(q.stage || "plan") }),
+          node("strong", { text: String(q.question || "") })),
+        node("div", { className: "muted t-xs", text: answered ? `Answer: ${q.answer} (by ${q.answered_by || "approver"})` : `ID: ${q.question_id}` })),
+      pickBtn));
+  }
+}
+
+async function hydrateGovernance() {
+  const [appRes, dorRes] = await Promise.all([fetch(withRun("/api/approvals")), fetch(withRun("/api/decisions"))]);
+  if (appRes.ok) renderApprovalsHistory(await appRes.json().catch(() => ({})));
+  if (dorRes.ok) renderDorQueue(await dorRes.json().catch(() => ({})));
+  setGovStatus("Live");
+}
+
+function wireForms() {
+  const decideForm = byId("gov-decide-form"), decideMsg = byId("gov-decide-msg");
+  decideForm?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(decideForm);
+    const decision = ev.submitter?.value === "rejected" ? "rejected" : "approved";
+    const distinct = String(fd.get("distinct_from_gates") || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const payload = {
+      run_id: getRunId(), gate_id: String(fd.get("gate_id") || "").trim(),
+      role: String(fd.get("role") || "reviewer").trim(), artifact_digest: String(fd.get("artifact_digest") || "").trim(),
+      secret: String(fd.get("secret") || ""), reason: String(fd.get("reason") || "").trim(),
+      decision, distinct_from_gates: distinct,
+    };
+    const res = await fetch("/api/approvals/decide", { method: "POST", headers: getAuthHeaders(), body: JSON.stringify(payload) });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      if (decideMsg) decideMsg.textContent = String(out.error || "Unlock approver session first.");
+      return openApproverModal();
+    }
+    if (!res.ok) { if (decideMsg) decideMsg.textContent = String(out.error || `Failed (${res.status})`); return; }
+    if (decideMsg) decideMsg.textContent = `Recorded ${decision} for ${payload.gate_id}.`;
+    await hydrateGovernance();
+  });
+
+  const dorForm = byId("gov-dor-form"), dorMsg = byId("gov-dor-msg");
+  dorForm?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(dorForm);
+    const payload = { question_id: String(fd.get("question_id") || "").trim(), answer: String(fd.get("answer") || "").trim() };
+    const res = await fetch("/api/decisions/answer", { method: "POST", headers: getAuthHeaders(), body: JSON.stringify(payload) });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      if (dorMsg) dorMsg.textContent = String(out.error || "Unlock approver session first.");
+      return openApproverModal();
+    }
+    if (!res.ok) { if (dorMsg) dorMsg.textContent = String(out.error || `Failed (${res.status})`); return; }
+    if (dorMsg) dorMsg.textContent = `Answered ${payload.question_id} by ${out.answered_by || "approver"}.`;
+    dorForm.reset();
+    await hydrateGovernance();
+  });
+}
+
+export function initGovernancePanel() {
+  if (!byId("gate-board-panel")) return;
+  document.addEventListener("click", (ev) => {
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (!target) return;
+    const selBtn = target.closest("[data-select-gate]");
+    if (selBtn) return selectGateForDecision(selBtn.getAttribute("data-select-gate") || "", selBtn.getAttribute("data-select-digest") || "");
+    const revBtn = target.closest("[data-review-gate]");
+    if (revBtn) return void fetchReview(revBtn.getAttribute("data-review-task") || "", revBtn.getAttribute("data-review-gate") || "");
+    const inboxBtn = target.closest("button[data-inbox-kind]");
+    if (!inboxBtn) return;
+    const kind = inboxBtn.getAttribute("data-inbox-kind"), id = inboxBtn.getAttribute("data-inbox-id") || "";
+    if (kind === "dor") { if (byId("gov-dor-qid")) byId("gov-dor-qid").value = id; byId("gov-dor-answer")?.focus(); }
+    else if (kind === "gate") selectGateForDecision(id, "");
+    else void fetchReview(inboxBtn.getAttribute("data-review-task") || id, id);
+  });
+  byId("close-review-btn")?.addEventListener("click", () => { if (byId("inline-review-panel")) byId("inline-review-panel").hidden = true; });
+  byId("gov-refresh-btn")?.addEventListener("click", () => void hydrateGovernance());
+  wireForms();
+  void hydrateGovernance();
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initGovernancePanel);
+  else initGovernancePanel();
+}

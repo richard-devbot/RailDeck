@@ -51,18 +51,20 @@ def _handle_status(args: argparse.Namespace) -> int:
     target = glb_mod.resolve_asset_dir(args.asset_dir)
     manifest: dict[str, Any] = glb_mod.load_glb_manifest(target)
     assets: dict[str, Any] = dict(manifest.get("assets", {}))
+    total_slots = len(getattr(glb_mod, "CANONICAL_GLB_SLOTS", {})) or 6
     payload = {
         "ok": True,
         "mode": manifest["mode"],
         "asset_dir": str(target),
         "loaded_count": len(assets),
+        "total_slots": total_slots,
         "slots": sorted(assets),
         "assets": assets,
     }
     slots_text = ", ".join(sorted(assets)) if assets else "none (procedural fallback)"
     summary = (
         f"Studio3D assets: mode={manifest['mode']} dir={target} "
-        f"loaded={len(assets)} [{slots_text}]"
+        f"loaded={len(assets)}/{total_slots} [{slots_text}]"
     )
     _emit(payload, as_json, summary)
     return 0
@@ -84,10 +86,12 @@ def _handle_import(args: argparse.Namespace) -> int:
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 1
-    payload = {"ok": True, **result}
+    total_slots = int(result.get("total_slots", 6))
+    payload = {"ok": True, "total_slots": total_slots, **result}
     slots = ", ".join(sorted(result["assets"]))
+    attr_note = " + ATTRIBUTIONS.md" if result.get("attributions_copied") else ""
     summary = (
-        f"[OK] imported {result['imported_count']} GLB asset(s) into "
+        f"[OK] imported {result['imported_count']}/{total_slots} GLB asset(s){attr_note} into "
         f"{result['asset_dir']} [{slots}]"
     )
     _emit(payload, as_json, summary)
@@ -145,7 +149,7 @@ def _register_assets(subparsers: Any) -> None:
 
     import_p: argparse.ArgumentParser = assets_sub.add_parser(
         "import",
-        help="Validate and import canonical CC-BY-4.0 .glb assets into local cache.",
+        help="Validate and import canonical Studio3D .glb assets + ATTRIBUTIONS.md into cache.",
     )
     import_p.add_argument("source_dir", type=Path, help="Directory containing .glb asset files.")
     _add_asset_flags(import_p)

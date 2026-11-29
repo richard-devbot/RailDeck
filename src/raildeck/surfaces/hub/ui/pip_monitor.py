@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from raildeck.contracts import EffectJournalEntry
 from raildeck.runtime.computer_use.desktop import PipSessionSnapshot
-from raildeck.surfaces.hub.ui.vdom import Node, el, raw_svg, render, safe_json_for_script
+from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.vdom import Node, el, raw_svg, safe_json_for_script
 
 _ALLOWED_IMAGE_MIMES: frozenset[str] = frozenset({"image/png", "image/svg+xml"})
 _BASE64_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
@@ -25,51 +27,31 @@ _STATUS_BADGE_CLASS: dict[str, str] = {
     "ambiguous": "pill pill-critical",
 }
 
-PIP_CSS = "".join(
+_PIP_EXTRA_CSS = "".join(
     (
-        ":root{--bg:#0b0f17;--card:#131a26;--bd:#253349;--fg:#e6edf7;--mut:#9fb0c7;",
-        "--ok:#34d399;--cy:#38bdf8;--wn:#fbbf24;--cr:#f87171}",
-        "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);",
-        "font:14px/1.45 system-ui,sans-serif}a{color:var(--cy);text-decoration:none}",
-        ".mono{font-family:ui-monospace,Menlo,monospace}.muted{color:var(--mut)}",
-        ".pip-header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;",
-        "justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--bd);",
-        "background:#0f1622}.pip-header h1{margin:0;font-size:16px}",
-        ".pip-main{max-width:1280px;margin:0 auto;padding:16px;display:grid;gap:16px}",
-        ".alert-banner{background:#2f1719;border:1px solid var(--cr);border-radius:10px;",
-        "padding:14px;display:grid;gap:10px}.alert-banner h2{margin:0;font-size:15px;",
-        "color:#fecaca}",
+        ".alert-banner{background:var(--cr-bg);border:1px solid var(--danger-bd);",
+        "border-radius:10px;padding:14px;display:grid;gap:10px}",
+        ".alert-banner h2{margin:0;font-size:15px;color:var(--cr)}",
         ".reconcile-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;",
         "justify-content:space-between;padding:10px;border-radius:8px;",
-        "background:#1a0f12;border:1px solid #5b232a}",
-        ".reconcile-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center}",
-        ".pip-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}",
-        ".pip-card{background:var(--card);border:1px solid var(--bd);border-radius:10px;",
-        "padding:12px;display:grid;gap:10px}.pip-card-head{display:flex;gap:8px;",
-        "align-items:center;justify-content:space-between}.pip-frame-box{",
-        "background:#090d14;border:1px solid var(--bd);border-radius:8px;overflow:hidden;",
-        "aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}",
+        "background:var(--c);border:1px solid var(--danger-bd)}",
+        ".reconcile-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:0;",
+        "padding:0;background:none}",
+        ".pip-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}",
+        ".pip-card{background:var(--c);border:1px solid var(--b);border-radius:10px;",
+        "padding:12px;display:grid;gap:10px}",
+        ".pip-card-head{display:flex;gap:8px;align-items:center;justify-content:space-between}",
+        ".pip-frame-box{background:var(--stage-bg);border:1px solid var(--b);border-radius:8px;",
+        "overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}",
         ".pip-frame-img{width:100%;height:100%;object-fit:contain;display:block}",
-        ".pip-meta{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0;",
-        "font-size:12px}",
-        ".pip-meta dt{color:var(--mut)}.pip-meta dd{margin:0;overflow:hidden;",
-        "text-overflow:ellipsis;white-space:nowrap}.pill{display:inline-flex;",
-        "align-items:center;min-height:24px;padding:2px 9px;border-radius:999px;",
-        "border:1px solid var(--bd);background:#0d1420;font-size:12px}",
-        ".pill-ok{border-color:var(--ok);color:var(--ok)}",
-        ".pill-warn{border-color:var(--wn);color:var(--wn)}",
-        ".pill-critical{border-color:var(--cr);color:var(--cr)}",
-        ".pill-tier{border-color:var(--cy);color:var(--cy)}",
-        "input{min-height:30px;padding:4px 8px;border-radius:6px;border:1px solid var(--bd);",
-        "background:#0b111c;color:var(--fg);font-size:13px}",
-        ".btn{min-height:30px;padding:5px 12px;border-radius:6px;border:1px solid var(--cy);",
-        "background:#12253a;color:var(--fg);font-weight:600;font-size:12px;cursor:pointer}",
-        ".btn-danger{border-color:var(--cr);background:#3b151a}",
-        "dialog.pip-modal{background:var(--card);color:var(--fg);border:1px solid var(--cy);",
+        ".pip-meta{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;",
+        "margin:0;font-size:12px}",
+        ".pip-meta dt{color:var(--m)}.pip-meta dd{margin:0;overflow:hidden;",
+        "text-overflow:ellipsis;white-space:nowrap}",
+        "dialog.pip-modal{background:var(--c);color:var(--f);border:1px solid var(--accent-bd);",
         "border-radius:12px;padding:16px;max-width:860px;width:94%}",
-        "dialog.pip-modal::backdrop{background:rgba(4,8,14,.78)}",
-        ".pip-modal-img{width:100%;max-height:68vh;object-fit:contain;background:#090d14;",
-        "border-radius:8px;border:1px solid var(--bd)}",
+        ".pip-modal-img{width:100%;max-height:68vh;object-fit:contain;background:var(--stage-bg);",
+        "border-radius:8px;border:1px solid var(--b)}",
     )
 )
 
@@ -283,44 +265,44 @@ def render_pip_html(
         el("p", {"id": "pip-modal-meta", "class_": "muted mono"}),
     )
 
+    toolbar = el(
+        "div",
+        {"class_": "panel panel-head"},
+        el(
+            "div",
+            {"class_": "pill-row"},
+            el("strong", None, "Live Virtual-Desktop PiP Monitors"),
+            el("span", {"class_": "pill pill-tier"}, f"{len(norm_sessions)} desktop(s)"),
+        ),
+        el("a", {"href": "/api/pip/sessions", "class_": "btn btn-ghost"}, "Sessions JSON"),
+    )
+    wrapper = el(
+        "div",
+        {
+            "id": "raildeck-pip-app",
+            "class_": "ops-stack",
+            "data_blocked": "true" if norm_pending else "false",
+        },
+        toolbar,
+        banner,
+        el("section", {"id": "pip-grid", "class_": "pip-grid"}, *grid_children),
+        modal,
+    )
     state_json = safe_json_for_script(
         {"session_count": len(norm_sessions), "pending_reconciliations": len(norm_pending)}
     )
-    doc = el(
-        "html",
-        {"lang": "en"},
-        el(
-            "head",
-            None,
-            el("meta", {"charset": "utf-8"}),
-            el("meta", {"name": "viewport", "content": "width=device-width,initial-scale=1"}),
-            el("title", None, "Raildeck — Virtual-Desktop PiP Monitors"),
-            el("style", None, raw_svg(PIP_CSS)),
-        ),
-        el(
-            "body",
-            {"id": "raildeck-pip-app", "data_blocked": "true" if norm_pending else "false"},
-            el(
-                "header",
-                {"class_": "pip-header"},
-                el("h1", None, "Raildeck Virtual-Desktop PiP Monitors"),
-                el(
-                    "div",
-                    None,
-                    el("span", {"class_": "pill pill-tier"}, f"{len(norm_sessions)} desktop(s)"),
-                    " ",
-                    el("a", {"href": "/", "class_": "btn"}, "Command Deck"),
-                ),
-            ),
-            el(
-                "main",
-                {"class_": "pip-main"},
-                banner,
-                el("section", {"id": "pip-grid", "class_": "pip-grid"}, *grid_children),
-                modal,
-            ),
-            el("script", {"type": "application/json", "id": "pip-state"}, raw_svg(state_json)),
-            el("script", None, raw_svg(PIP_JS)),
-        ),
+    cfg = ChromeConfig(
+        active_path="/pip",
+        title="Virtual-Desktop PiP Monitors",
+        has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        extra_css=_PIP_EXTRA_CSS,
     )
-    return "<!doctype html>" + render(doc)
+    return render_chrome_page(
+        cfg,
+        wrapper,
+        el("script", {"type": "application/json", "id": "pip-state"}, raw_svg(state_json)),
+        el("script", None, raw_svg(PIP_JS)),
+    )
+
+
+__all__ = ["PIP_JS", "render_pip_html"]

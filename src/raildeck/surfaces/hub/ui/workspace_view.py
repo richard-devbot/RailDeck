@@ -2,36 +2,39 @@
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from raildeck.runtime.workspace.disk import WorkspaceEntry, WorkspaceTree
 from raildeck.runtime.workspace.review import DiffComment
-from raildeck.surfaces.hub.ui.shell import DECK_CSS
-from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, render, safe_json_for_script
+from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, safe_json_for_script
 
 _WORKSPACE_EXTRA_CSS = "".join(
     (
-        ".ws-layout{display:grid;gap:12px;grid-template-columns:260px minmax(0,1fr) 300px;",
-        "align-items:start}@media(max-width:1080px){.ws-layout{grid-template-columns:1fr}}",
+        ".ws-layout{display:grid;gap:12px;grid-template-columns:250px minmax(0,1fr) 290px;",
+        "align-items:start}@media(max-width:1120px){.ws-layout{grid-template-columns:1fr}}",
         ".ws-tree{display:grid;gap:3px;max-height:70vh;overflow:auto}",
         ".ws-tree-item{display:flex;align-items:center;justify-content:space-between;width:100%;",
         "min-height:28px;padding:4px 8px;border:1px solid transparent;border-radius:6px;",
-        "background:none;color:var(--f);font:12px monospace;text-align:left;cursor:pointer}",
-        ".ws-tree-item:hover,.ws-tree-item.active{background:var(--c2);border-color:var(--bh)}",
+        "background:none;color:var(--f);font:12px var(--font-mono);text-align:left;cursor:pointer}",
+        ".ws-tree-item:hover,.ws-tree-item.active{background:var(--hover);border-color:var(--bh)}",
         ".ws-tree-dir{color:var(--m);cursor:default;font-weight:700}",
-        ".ws-viewer{font:12px/1.55 monospace;max-height:72vh;overflow:auto;padding:6px 0}",
+        ".ws-viewer{font:12px/1.55 var(--font-mono);max-height:72vh;overflow:auto;padding:6px 0}",
         ".ws-code-row{display:grid;grid-template-columns:26px 46px 14px minmax(0,1fr);",
-        "align-items:start;padding:0 6px}.ws-row-add{background:rgba(52,211,153,.14)}",
-        ".ws-row-del{background:rgba(248,113,113,.14)}.ws-row-hunk{color:var(--cy);font-weight:700}",
-        ".ws-row-meta{color:var(--m)}.ws-lnum,.ws-sign{color:var(--m);user-select:none;",
-        "text-align:right;padding-right:6px}.ws-code{white-space:pre-wrap;overflow-wrap:anywhere}",
+        "align-items:start;padding:0 6px}",
+        ".ws-row-add{background:var(--diff-add);color:var(--ok)}",
+        ".ws-row-del{background:var(--diff-del);color:var(--cr)}",
+        ".ws-row-hunk{color:var(--cy);font-weight:700}.ws-row-meta{color:var(--m)}",
+        ".ws-lnum,.ws-sign{color:var(--m);user-select:none;text-align:right;padding-right:6px}",
+        ".ws-code{white-space:pre-wrap;overflow-wrap:anywhere}",
         ".ws-line-btn{min-width:24px;min-height:24px;border:1px solid var(--b);border-radius:4px;",
         "background:var(--c2);color:var(--cy);cursor:pointer;font-weight:700;padding:0}",
         ".ws-inline-comment,.ws-inline-form{margin:4px 8px 6px 76px;padding:8px;border-left:2px ",
         "solid var(--cy);background:var(--c2);border-radius:6px}",
         ".ws-draft-input{width:100%;min-height:60px;padding:6px;background:var(--s);color:var(--f);",
-        "border:1px solid var(--b);border-radius:6px;font:13px system-ui}",
+        "border:1px solid var(--b);border-radius:6px;font:13px var(--font-sans)}",
         ".ws-comment-card{display:grid;gap:4px}.ws-comments-list{display:grid;gap:8px}",
     )
 )
@@ -81,42 +84,6 @@ def _normalize_comments(
                 }
             )
     return out
-
-
-def _render_nav_header(run_id: str) -> Node:
-    ws_nav = el(
-        "nav",
-        {"aria-label": "Views"},
-        el("a", {"href": "/", "class_": "ws-tab"}, "Deck"),
-        el(
-            "a",
-            {"href": "/workspace", "class_": "ws-tab active", "aria-current": "page"},
-            "Workspace",
-        ),
-        el("a", {"href": "/studio3d", "class_": "ws-tab"}, "3D Glass Office"),
-        el("a", {"href": "/timeline", "class_": "ws-tab"}, "Time-Travel"),
-        el("a", {"href": "/arena", "class_": "ws-tab"}, "Arena"),
-        el("a", {"href": "/pip", "class_": "ws-tab"}, "PiP"),
-    )
-    tools = el(
-        "div",
-        {"class_": "pill-row"},
-        el("span", {"class_": "pill mono"}, f"run: {run_id or 'workspace'}"),
-        el("span", {"id": "ws-status", "class_": "pill pill-ok"}, "Ready"),
-        el(
-            "button",
-            {
-                "type": "button",
-                "id": "theme-toggle",
-                "class_": "btn btn-ghost",
-                "aria-pressed": "false",
-            },
-            "Light",
-        ),
-        el("button", {"type": "button", "id": "unlock-approver-btn", "class_": "btn"}, "Unlock"),
-    )
-    brand = el("div", {"class_": "brand"}, el("h1", None, "Raildeck Workspace"), ws_nav)
-    return el("header", {"class_": "deck-header"}, brand, tools)
 
 
 def _render_tree_panel(entries: list[dict[str, Any]]) -> Node:
@@ -224,38 +191,6 @@ def _render_comments_panel(comments: list[dict[str, Any]]) -> Node:
     )
 
 
-def _approver_dialog() -> Node:
-    form = el(
-        "form",
-        {"id": "approver-unlock-form"},
-        el("label", {"for": "approver-principal-id"}, "Principal ID"),
-        el("input", {"id": "approver-principal-id", "name": "principal_id", "required": True}),
-        el("label", {"for": "approver-secret"}, "Passphrase"),
-        el(
-            "input",
-            {"id": "approver-secret", "name": "secret", "type": "password", "required": True},
-        ),
-        el(
-            "div",
-            {"class_": "action-row"},
-            el("button", {"type": "submit", "class_": "btn btn-ok"}, "Unlock 30m"),
-            el(
-                "button",
-                {"type": "button", "id": "close-approver-btn", "class_": "btn btn-ghost"},
-                "Cancel",
-            ),
-        ),
-    )
-    return el(
-        "dialog",
-        {"id": "approver-modal"},
-        el("h3", None, "Unlock Approver (30m)"),
-        el("p", {"class_": "muted"}, "Approver token is required to post comments or whispers."),
-        form,
-        el("p", {"id": "approver-status", "class_": "muted", "aria-live": "polite"}),
-    )
-
-
 def render_workspace_html(
     run_id: str,
     tree: WorkspaceTree | Mapping[str, Any] | Sequence[WorkspaceEntry | Mapping[str, Any]],
@@ -266,11 +201,7 @@ def render_workspace_html(
     entries = _normalize_entries(tree)
     comment_dicts = _normalize_comments(comments)
     boot_json = safe_json_for_script(
-        {
-            "run_id": run_id,
-            "diff_text": diff_text,
-            "comments": comment_dicts,
-        }
+        {"run_id": run_id, "diff_text": diff_text, "comments": comment_dicts}
     )
     viewer_head = el(
         "div",
@@ -279,6 +210,7 @@ def render_workspace_html(
         el(
             "div",
             {"class_": "pill-row"},
+            el("span", {"id": "ws-status", "class_": "pill pill-ok"}, "Ready"),
             el("button", {"type": "button", "id": "ws-mode-diff", "class_": "btn"}, "Diff"),
             el(
                 "button",
@@ -299,35 +231,25 @@ def render_workspace_html(
         viewer_head,
         el("div", {"id": "ws-viewer", "class_": "ws-viewer"}, _render_diff_fallback(diff_text)),
     )
-    head = el(
-        "head",
-        None,
-        el("meta", {"charset": "utf-8"}),
-        el("meta", {"name": "viewport", "content": "width=device-width,initial-scale=1"}),
-        el("title", None, f"Raildeck Workspace — {run_id or 'Files & Review'}"),
-        el("style", None, RawSvg(DECK_CSS + _WORKSPACE_EXTRA_CSS)),
+    workspace_root = el(
+        "div",
+        {"id": "raildeck-workspace", "class_": "ws-layout", "data-run-id": run_id},
+        _render_tree_panel(entries),
+        center,
+        _render_comments_panel(comment_dicts),
     )
-    body = el(
-        "body",
-        {"id": "raildeck-workspace", "data-run-id": run_id},
-        _render_nav_header(run_id),
-        el(
-            "main",
-            {"class_": "deck-main"},
-            el(
-                "div",
-                {"class_": "ws-layout"},
-                _render_tree_panel(entries),
-                center,
-                _render_comments_panel(comment_dicts),
-            ),
-        ),
-        _approver_dialog(),
-        el("script", {"id": "rdk-workspace-boot", "type": "application/json"}, RawSvg(boot_json)),
-        el("script", {"type": "module", "src": "/static/workspace-panel.js"}),
+    boot_script = el(
+        "script", {"id": "rdk-workspace-boot", "type": "application/json"}, RawSvg(boot_json)
     )
-    doc = el("html", {"lang": "en", "data-theme": "dark"}, head, body)
-    return "<!doctype html>\n" + render(doc)
+    cfg = ChromeConfig(
+        active_path="/workspace",
+        title=f"Workspace — {run_id or 'Files & Review'}",
+        run_id=run_id,
+        has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        extra_scripts=("/static/workspace-panel.js",),
+        extra_css=_WORKSPACE_EXTRA_CSS,
+    )
+    return render_chrome_page(cfg, workspace_root, boot_script)
 
 
 __all__ = ["render_workspace_html"]

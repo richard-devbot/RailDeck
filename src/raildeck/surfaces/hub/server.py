@@ -68,9 +68,10 @@ from raildeck.surfaces.hub.ws import (
 _HTTP_BODY_GUARD = 4_194_304
 _HTML_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; "
-        "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; "
+        "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -183,11 +184,12 @@ class HubServer:
         self.router = RouteTable()
         self._register_core_routes()
         self.discovered_route_modules = discover_routes(self.router)
+        if self.router.match("GET", "/studio3d") is None:
+            self.router.add("GET", "/studio3d", _route_studio3d, auth_tier="read")
 
     def _register_core_routes(self) -> None:
         self.router.add("GET", "/auth/launch", _route_auth_launch, auth_tier="public")
         self.router.add("GET", "/", _route_deck, auth_tier="read")
-        self.router.add("GET", "/studio3d", _route_studio3d, auth_tier="read")
         self.router.add("POST", "/api/approver-session", _route_approver_session, auth_tier="read")
         self.router.add("GET", "/api/projection", _route_projection, auth_tier="read")
         self.router.add("GET", "/api/events", _route_events, auth_tier="read")

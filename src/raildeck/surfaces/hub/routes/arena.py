@@ -21,7 +21,8 @@ from raildeck.surfaces.hub.ui.arena_view import render_arena_html
 
 _HTML_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
         "frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",

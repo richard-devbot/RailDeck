@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from raildeck.surfaces.hub.ui.shell import DECK_CSS
-from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, render, safe_json_for_script
+from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, safe_json_for_script
 
 TIMELINE_EXTRA_CSS = "".join(
     (
@@ -28,7 +29,7 @@ TIMELINE_EXTRA_CSS = "".join(
         "grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}",
         ".fork-field{display:grid;gap:4px}.fork-field label{font-size:12px;color:var(--m)}",
         "textarea{min-height:68px;padding:6px 8px;border-radius:6px;border:1px solid var(--b);",
-        "background:var(--s);color:var(--f);font:13px/1.4 system-ui,sans-serif}",
+        "background:var(--s);color:var(--f);font:13px/1.4 var(--font-sans)}",
     )
 )
 
@@ -172,7 +173,12 @@ def _render_scrubber_panel(nodes: list[dict[str, Any]], selected_idx: int) -> No
             "div",
             {"class_": "panel-head"},
             el("h2", None, "Time-Travel Scrubber"),
-            el("output", {"id": "scrubber-readout", "class_": "pill pill-tier"}, step_label),
+            el(
+                "div",
+                {"class_": "pill-row"},
+                el("span", {"class_": "pill pill-tier"}, f"{len(nodes)} checkpoints"),
+                el("output", {"id": "scrubber-readout", "class_": "pill pill-tier"}, step_label),
+            ),
         ),
         el(
             "div",
@@ -343,45 +349,27 @@ def render_timeline_html(
     boot_json = safe_json_for_script(
         {"run_id": run_id, "checkpoints": nodes, "csrf_hint": csrf_hint}
     )
-
-    header = el(
-        "header",
-        {"class_": "deck-header"},
-        el(
-            "div",
-            {"class_": "brand"},
-            el("h1", None, "Raildeck Time-Travel Timeline"),
-            el("span", {"class_": "pill mono"}, run_id or "no-run"),
-        ),
-        el(
-            "nav",
-            {"class_": "pill-row", "aria-label": "Timeline Navigation"},
-            el("a", {"href": "/", "class_": "btn btn-sm btn-ghost"}, "Command Deck"),
-            el("span", {"class_": "pill pill-tier"}, f"{len(nodes)} checkpoints"),
-        ),
-    )
-    main = el(
-        "main",
-        {"class_": "deck-main"},
+    content = el(
+        "div",
+        {"id": "raildeck-timeline", "class_": "scrubber-wrap", "data-run-id": run_id},
         _render_scrubber_panel(nodes, selected_idx),
         _render_inspection_panel(selected_map, active_node),
         _render_fork_panel(run_id, active_node),
     )
-    head = el(
-        "head",
-        None,
-        el("meta", {"charset": "utf-8"}),
-        el("meta", {"name": "viewport", "content": "width=device-width,initial-scale=1"}),
-        el("meta", {"name": "rdk-csrf-hint", "content": csrf_hint}),
-        el("title", None, f"Raildeck Timeline — {run_id or 'Replay'}"),
-        el("style", None, RawSvg(DECK_CSS + TIMELINE_EXTRA_CSS)),
+    cfg = ChromeConfig(
+        active_path="/timeline",
+        title=f"Time-Travel Timeline — {run_id or 'Replay'}",
+        run_id=run_id,
+        has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        csrf_hint=csrf_hint,
+        extra_css=TIMELINE_EXTRA_CSS,
     )
-    body = el(
-        "body",
-        {"id": "raildeck-timeline", "data-run-id": run_id, "data-csrf-hint": csrf_hint},
-        header,
-        main,
+    return render_chrome_page(
+        cfg,
+        content,
         el("script", {"id": "rdk-timeline-boot", "type": "application/json"}, RawSvg(boot_json)),
         el("script", None, RawSvg(TIMELINE_JS)),
     )
-    return "<!doctype html>\n" + render(el("html", {"lang": "en"}, head, body))
+
+
+__all__ = ["TIMELINE_EXTRA_CSS", "TIMELINE_JS", "render_timeline_html"]

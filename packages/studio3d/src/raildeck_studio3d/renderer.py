@@ -1,10 +1,12 @@
-"""Self-contained offline HTML5 renderer for Raildeck Studio 3D (WebGL2 + 2D fallback)."""
+"""Full-bleed offline HTML5 shell for Raildeck Studio 3D (Real GLB WebGL2 + 2D fallback)."""
 
 from __future__ import annotations
 
 import html
 import json
 import re
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Final
 
 from raildeck_studio3d.client_assets import RENDER_SCRIPT_HEAD, STYLES
@@ -13,6 +15,27 @@ from raildeck_studio3d.scene import build_scene_graph
 
 _SAFE_WS_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"^/(?!/)[A-Za-z0-9._~/@:-]*(?:\?[A-Za-z0-9._~%=&+-]*)?$"
+)
+
+_NAV_LINKS: Final[tuple[tuple[str, str], ...]] = (
+    ("/", "2D Deck"),
+    ("/studio3d", "3D Office"),
+    ("/agents", "Agents"),
+    ("/decisions", "Decisions"),
+    ("/workspace", "Workspace"),
+    ("/timeline", "Timeline"),
+    ("/arena", "Arena"),
+    ("/pip", "Live PiP"),
+    ("/security", "Security"),
+    ("/ops", "Ops"),
+)
+
+_CSP_HEADER: Final[str] = (
+    "default-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self' ws: wss: blob:;"
 )
 
 
@@ -83,13 +106,38 @@ def _render_shackles(shackles: list[dict[str, Any]]) -> str:
     )
 
 
+def _render_kpi_bar(scene: dict[str, Any]) -> str:
+    raw_metrics = scene.get("metrics")
+    m: Mapping[str, Any] = raw_metrics if isinstance(raw_metrics, Mapping) else {}
+    tokens = int(m.get("total_tokens", 0))
+    cost_display = str(m.get("cost_display", "unpriced"))
+    open_gates = int(m.get("open_gates", len(scene.get("shackles", ()))))
+    drift_count = int(m.get("drift_findings", scene["evidence_vault"].get("drift_findings", 0)))
+    attest_count = int(m.get("attestation_count", 0))
+    glb = scene.get("glb_manifest", {})
+    loaded = int(glb.get("loaded_count", len(glb.get("assets", {}))))
+    total = int(glb.get("total_slots", 6))
+    glb_label = f"GLB {loaded}/{total}" if loaded > 0 else f"Procedural 0/{total}"
+    return (
+        '<div id="studio3d-kpi-bar" class="s3d-kpi-bar" role="status" aria-label="Live Metrics">'
+        f'<span class="pill mono" data-kpi="tokens">Tokens: {tokens}</span>'
+        f'<span class="pill mono" data-kpi="cost">Cost: {_esc(cost_display)}</span>'
+        f'<span class="pill" data-kpi="gates">Gates: {open_gates}</span>'
+        f'<span class="pill" data-kpi="drift">Drift: {drift_count}</span>'
+        f'<span class="pill" data-kpi="attestations">DSSE: {attest_count}</span>'
+        f'<button type="button" id="glb-status-pill" class="pill" '
+        f'data-glb-loaded="{loaded}" data-glb-total="{total}">{_esc(glb_label)}</button>'
+        "</div>"
+    )
+
+
 def _render_semantic_mirror(scene: dict[str, Any]) -> str:
     frozen = bool(scene["frozen"])
     conn_attr, frozen_attr = ("disconnected", "true") if frozen else ("connected", "false")
     banner_hidden = "" if frozen else " hidden"
     vault = scene["evidence_vault"]
     return (
-        f'<section id="semantic-studio" role="region" '
+        f'<section id="semantic-studio" class="s3d-semantic-drawer" role="region" '
         f'aria-label="Raildeck 3D Semantic Office Mirror" aria-live="polite" '
         f'data-connection="{conn_attr}" data-frozen="{frozen_attr}">\n'
         '  <div class="bar"><div class="meta">'
@@ -115,42 +163,63 @@ def _render_semantic_mirror(scene: dict[str, Any]) -> str:
         '  <div class="table-wrap"><table aria-label="Office Workstations"><thead><tr>'
         "<th>Task</th><th>Role</th><th>Room</th><th>Status</th><th>Blast</th><th>Seq</th>"
         f'</tr></thead><tbody id="studio3d-desk-rows">{_render_desk_rows(scene["desks"])}'
-        f"</tbody></table></div>\n"
+        "</tbody></table></div>\n"
         f'  {_render_humans(scene["human_approvers"])}\n'
         f'  {_render_shackles(scene["shackles"])}\n</section>'
     )
 
 
-def render_studio3d_html(
-    *, projection: dict[str, Any], hub_ws_path: str = "/ws/events"
-) -> str:
-    """Render self-contained offline HTML5 cutaway office with Semantic Mirror + WebGL2/2D."""
-    scene = build_scene_graph(projection)
-    safe_ws = _sanitize_ws_path(hub_ws_path)
-    frozen_attr = "true" if scene["frozen"] else "false"
-    title_run = html.escape(str(scene["run_id"]), quote=True)
-    scene_json, ws_json = _safe_json_for_script(scene), _safe_json_for_script(safe_ws)
-    nav = (
-        '<header class="top-nav"><div class="brand"><h1>Raildeck Studio 3D</h1>'
-        '<nav class="ws-nav" aria-label="Workspace Navigation">'
-        '<a class="ws-tab" href="/">Command Deck</a>'
-        '<a class="ws-tab active" href="/studio3d" aria-current="page">3D Glass Office</a>'
-        '<a class="ws-tab" href="/workspace">Workspace</a>'
-        '<a class="ws-tab" href="/timeline">Time-Travel</a>'
-        '<a class="ws-tab" href="/arena">Speculative Arena</a>'
-        '<a class="ws-tab" href="/pip">Live PiP</a></nav></div><div class="controls">'
+def _render_nav(scene: dict[str, Any]) -> str:
+    links = "".join(
+        f'<a class="ws-tab{" active" if href == "/studio3d" else ""}" href="{href}"'
+        f'{" aria-current=\"page\"" if href == "/studio3d" else ""}>{label}</a>'
+        for href, label in _NAV_LINKS
+    )
+    return (
+        '<header class="top-nav s3d-topbar"><div class="brand"><h1>Raildeck Studio 3D</h1>'
+        f'<nav class="ws-nav" aria-label="Workspace Navigation">{links}</nav></div>'
+        f'{_render_kpi_bar(scene)}'
+        '<div class="controls">'
+        '<button type="button" id="semantic-toggle-btn" aria-expanded="false" '
+        'aria-controls="semantic-studio">Mirror</button>'
         '<button type="button" id="studio3d-theme-toggle" data-theme-toggle="true" '
         'aria-pressed="false" aria-label="Toggle Light/Dark Theme">Light</button></div></header>'
+    )
+
+
+def render_studio3d_html(
+    *,
+    projection: dict[str, Any],
+    hub_ws_path: str = "/ws/events",
+    asset_dir: Path | None = None,
+) -> str:
+    """Render full-bleed Studio 3D shell loading modular WebGL2 GLB client + offline fallback."""
+    scene = build_scene_graph(projection, asset_dir=asset_dir)
+    safe_ws = _sanitize_ws_path(hub_ws_path)
+    frozen_attr = "true" if scene["frozen"] else "false"
+    title_run = _esc(scene["run_id"])
+    csrf_hint = str(scene.get("csrf_hint", ""))
+    csrf_meta = f'<meta name="csrf-token" content="{_esc(csrf_hint)}">\n' if csrf_hint else ""
+    scene_json, ws_json = _safe_json_for_script(scene), _safe_json_for_script(safe_ws)
+    fallback_js = (
+        "window.__rdkStudio3dBootFallback = function () {\n"
+        f"{RENDER_SCRIPT_HEAD}\n{RENDER_SCRIPT_TAIL}\n"
+        "};\n"
+        'if (location.protocol === "file:" || !location.host) {\n'
+        "  window.__rdkStudio3dBootFallback();\n"
+        "}\n"
     )
     return (
         '<!DOCTYPE html>\n<html lang="en" data-theme="dark">\n<head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-        "style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-        'connect-src \'self\' ws: wss:;">\n'
-        f"<title>Raildeck Studio 3D — {title_run}</title>\n<style>{STYLES}</style></head>\n"
-        f"<body>{nav}<main>\n{_render_semantic_mirror(scene)}\n"
-        f'<div id="studio3d-stage" class="stage" data-frozen="{frozen_attr}">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{_CSP_HEADER}">\n'
+        f"{csrf_meta}"
+        f"<title>Raildeck Studio 3D — {title_run}</title>\n"
+        f"<style>{STYLES}</style>\n"
+        '<link rel="stylesheet" href="/api/studio3d/client/studio3d.css">\n</head>\n'
+        f'<body class="s3d-shell">{_render_nav(scene)}<main class="s3d-main">\n'
+        f"{_render_semantic_mirror(scene)}\n"
+        f'<div id="studio3d-stage" class="stage s3d-stage" data-frozen="{frozen_attr}">\n'
         '  <canvas id="studio3d-canvas" width="960" height="600" '
         'aria-label="Raildeck 3D Cutaway Glass Office"></canvas>\n'
         '  <canvas id="studio3d-labels" width="960" height="600" aria-hidden="true"></canvas>\n'
@@ -164,5 +233,9 @@ def render_studio3d_html(
         "</div></main>\n"
         f'<script id="studio3d-scene" type="application/json">{scene_json}</script>\n'
         f'<script id="studio3d-ws-path" type="application/json">{ws_json}</script>\n'
-        f"<script>{RENDER_SCRIPT_HEAD}\n{RENDER_SCRIPT_TAIL}</script>\n</body></html>\n"
+        f"<script>{fallback_js}</script>\n"
+        '<script type="module" src="/static/ui-behaviors.js"></script>\n'
+        '<script type="module" data-studio3d-modular="true" '
+        'src="/api/studio3d/client/boot.js"></script>\n'
+        "</body></html>\n"
     )

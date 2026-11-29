@@ -65,6 +65,7 @@ _ROLE_TO_ROOM: Final[dict[str, str]] = {
     "validator": "validator_lab", "redteam": "validator_lab",
     "adjudicator": "governance", "librarian": "skills_library",
 }
+_TRACE_KEYS: Final[tuple[str, ...]] = ("attempts", "tokens", "cost_usd", "exec_ms")
 
 
 def _resolve_room_id(stage: str, role: str) -> str:
@@ -88,27 +89,37 @@ def _label_priority(state: str, blast_radius: str) -> int:
 
 
 def _desk_slot_position(
-    room: Mapping[str, Any],
-    slot_index: int,
-    total_in_room: int,
+    room: Mapping[str, Any], slot_index: int, total_in_room: int
 ) -> tuple[float, float]:
-    # Keep Builder Bullpen desks south of its 8 north-wall mission boards.
     z_offset = 2.6 if room["id"] == "builder_bullpen" else 0.0
     usable_d = max(2.2, float(room["d"]) - z_offset)
     cols = 1 if total_in_room <= 1 else (3 if room["id"] == "builder_bullpen" else 2)
     rows = max(1, (total_in_room + cols - 1) // cols)
-    col = slot_index % cols
-    row = slot_index // cols
-    x_step = float(room["w"]) / (cols + 1)
-    z_step = usable_d / (rows + 1)
-    pos_x = round(float(room["x"]) + x_step * (col + 1), 2)
-    pos_z = round(float(room["z"]) + z_offset + z_step * (row + 1), 2)
+    col, row = slot_index % cols, slot_index // cols
+    pos_x = round(float(room["x"]) + (float(room["w"]) / (cols + 1)) * (col + 1), 2)
+    pos_z = round(float(room["z"]) + z_offset + (usable_d / (rows + 1)) * (row + 1), 2)
     return pos_x, pos_z
+
+
+def _extract_trace(raw: Mapping[str, Any], fallback_attempts: int) -> dict[str, Any] | None:
+    nested = raw.get("trace")
+    src: Mapping[str, Any] = nested if isinstance(nested, Mapping) else raw
+    if not any(k in src for k in _TRACE_KEYS):
+        return None
+    raw_cost = src.get("cost_usd")
+    cost_usd: str | float | None = (
+        raw_cost if raw_cost is None or isinstance(raw_cost, (int, float, str)) else str(raw_cost)
+    )
+    return {
+        "attempts": int(src.get("attempts", fallback_attempts)),
+        "tokens": int(src.get("tokens", 0)),
+        "cost_usd": cost_usd,
+        "exec_ms": int(src.get("exec_ms", 0)),
+    }
 
 
 def _normalize_desk(raw: Mapping[str, Any]) -> dict[str, Any]:
     task_id = str(raw.get("task_id", "unknown-task"))
-    title = str(raw.get("title") or task_id)
     role = str(raw.get("role", "builder"))
     stage = str(raw.get("stage", "07-code"))
     state = str(raw.get("state", "queued")).lower()
@@ -118,69 +129,58 @@ def _normalize_desk(raw: Mapping[str, Any]) -> dict[str, Any]:
     room_id = _resolve_room_id(stage, role)
     prev_stage = raw.get("previous_stage")
     prev_room = _resolve_room_id(str(prev_stage), role) if prev_stage else room_id
+    active_attempt = int(raw.get("active_attempt", 0))
     return {
-        "task_id": task_id,
-        "title": title,
-        "role": role,
-        "stage": stage,
-        "room_id": room_id,
-        "previous_room_id": prev_room,
-        "state": state,
-        "active_attempt": int(raw.get("active_attempt", 0)),
-        "blast_radius": blast,
+        "task_id": task_id, "title": str(raw.get("title") or task_id),
+        "role": role, "stage": stage, "room_id": room_id, "previous_room_id": prev_room,
+        "state": state, "active_attempt": active_attempt, "blast_radius": blast,
         "last_event_seq": int(raw.get("last_event_seq", 0)),
+        "trace": _extract_trace(raw, active_attempt),
     }
 
 
 def _build_desk_node(
-    item: Mapping[str, Any],
-    position: tuple[float, float],
-    connected: bool,
+    item: Mapping[str, Any], position: tuple[float, float], connected: bool
 ) -> dict[str, Any]:
     pos_x, pos_z = position
-    state = str(item["state"])
-    blast = str(item["blast_radius"])
+    state, blast = str(item["state"]), str(item["blast_radius"])
     halo_radius, halo_color = _BLAST_HALOS[blast]
-    # No-Fake-Activity Law: disconnect immediately freezes avatar motion.
     animated = connected and state in _ACTIVE_STATES
     pose = state if connected else "frozen"
     status_label, raw_color = _STATE_STYLE.get(state, (state.title(), "#64748b"))
     color = raw_color if connected else "#64748b"
     prev_room, cur_room = str(item["previous_room_id"]), str(item["room_id"])
     route = find_corridor_route(prev_room, cur_room) if connected and prev_room != cur_room else []
-    return {
-        "task_id": item["task_id"],
-        "title": item["title"],
-        "role": item["role"],
-        "stage": item["stage"],
-        "room_id": cur_room,
-        "state": state,
-        "status_label": status_label,
-        "active_attempt": item["active_attempt"],
-        "blast_radius": blast,
-        "last_event_seq": item["last_event_seq"],
-        "position": {"x": pos_x, "y": 0.0, "z": pos_z},
-        "corridor_route": route,
+    node: dict[str, Any] = {
+        "task_id": item["task_id"], "title": item["title"], "role": item["role"],
+        "stage": item["stage"], "room_id": cur_room, "state": state,
+        "status_label": status_label, "active_attempt": item["active_attempt"],
+        "blast_radius": blast, "last_event_seq": item["last_event_seq"],
+        "position": {"x": pos_x, "y": 0.0, "z": pos_z}, "corridor_route": route,
         "avatar": {
             "id": f"avatar-{item['task_id']}",
             "position": {"x": pos_x, "y": 1.15, "z": round(pos_z + 0.55, 2)},
-            "pose": pose,
-            "color": color,
-            "animated": animated,
+            "pose": pose, "color": color, "animated": animated,
             "glb_slot": "librarian" if cur_room == "skills_library" else "worker",
         },
         "blast_halo": {
-            "severity": blast,
-            "radius": halo_radius,
-            "color": halo_color if connected else "#64748b",
-            "visible": blast != "none",
+            "severity": blast, "radius": halo_radius,
+            "color": halo_color if connected else "#64748b", "visible": blast != "none",
         },
         "label": {
             "text": f"{item['task_id']} · {status_label}",
-            "priority": _label_priority(state, blast),
-            "room_id": cur_room,
+            "priority": _label_priority(state, blast), "room_id": cur_room,
         },
     }
+    trace = item.get("trace")
+    if isinstance(trace, Mapping):
+        trace_dict = dict(trace)
+        node["trace"] = trace_dict
+        node["attempts"] = trace_dict["attempts"]
+        node["tokens"] = trace_dict["tokens"]
+        node["cost_usd"] = trace_dict["cost_usd"]
+        node["exec_ms"] = trace_dict["exec_ms"]
+    return node
 
 
 def _build_stages(desks: Sequence[Mapping[str, Any]], connected: bool) -> list[dict[str, Any]]:
@@ -204,13 +204,11 @@ def _build_stages(desks: Sequence[Mapping[str, Any]], connected: bool) -> list[d
             status = "queued"
         pos_x = round(2.2 + (31.6 * idx) / max(1, count - 1), 2)
         color = _STATE_STYLE.get(status, ("", "#64748b"))[1] if connected else "#64748b"
-        stages.append(
-            {
-                "id": stage_id, "index": idx, "persona": persona, "action": action,
-                "home_room": home_room, "state": status, "color": color,
-                "task_count": len(matches), "position": {"x": pos_x, "y": 0.45, "z": 11.25},
-            }
-        )
+        stages.append({
+            "id": stage_id, "index": idx, "persona": persona, "action": action,
+            "home_room": home_room, "state": status, "color": color,
+            "task_count": len(matches), "position": {"x": pos_x, "y": 0.45, "z": 11.25},
+        })
     return stages
 
 
@@ -229,20 +227,17 @@ def _build_missions(stages: Sequence[Mapping[str, Any]], connected: bool) -> lis
         else:
             status, color = "queued", "#64748b"
         pos_x = round(8.6 + (14.3 * idx) / max(1, count - 1), 2)
-        missions.append(
-            {
-                "id": mission_id, "code": code, "title": title, "stages": list(stage_ids),
-                "room_id": "builder_bullpen", "status": status,
-                "color": color if connected else "#64748b",
-                "position": {"x": pos_x, "y": 1.45, "z": 14.3},
-            }
-        )
+        missions.append({
+            "id": mission_id, "code": code, "title": title, "stages": list(stage_ids),
+            "room_id": "builder_bullpen", "status": status,
+            "color": color if connected else "#64748b",
+            "position": {"x": pos_x, "y": 1.45, "z": 14.3},
+        })
     return missions
 
 
 def _build_shackles(
-    pending: Sequence[Any],
-    room_by_id: Mapping[str, Mapping[str, Any]],
+    pending: Sequence[Any], room_by_id: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     shackles: list[dict[str, Any]] = []
     gov_room = room_by_id["governance"]
@@ -251,18 +246,15 @@ def _build_shackles(
             gate_id = str(entry.get("gate_id", f"gate-{idx + 1}"))
             target_room = _resolve_room_id(str(entry.get("stage", "governance")), "adjudicator")
         else:
-            gate_id = str(entry)
-            target_room = "governance"
+            gate_id, target_room = str(entry), "governance"
         room = room_by_id.get(target_room, gov_room)
         door_x, door_z = room["door"]
         offset = round((idx % 3 - 1) * 1.1, 2)
-        shackles.append(
-            {
-                "gate_id": gate_id, "room_id": str(room["id"]), "locked": True,
-                "position": {"x": round(float(door_x) + offset, 2), "y": 1.8, "z": float(door_z)},
-                "color": "#f59e0b", "label": {"text": f"Gate {gate_id}", "priority": 95},
-            }
-        )
+        shackles.append({
+            "gate_id": gate_id, "room_id": str(room["id"]), "locked": True,
+            "position": {"x": round(float(door_x) + offset, 2), "y": 1.8, "z": float(door_z)},
+            "color": "#f59e0b", "label": {"text": f"Gate {gate_id}", "priority": 95},
+        })
     return shackles
 
 
@@ -281,15 +273,13 @@ def _build_human_approvers(
     for idx, (gate_id, kind) in enumerate(blockers[:8]):
         base_x, base_z = seats[idx % len(seats)]
         shift = (idx // len(seats)) * 0.7
-        approvers.append(
-            {
-                "id": f"human-approver-{idx + 1}", "gate_id": gate_id, "kind": kind,
-                "room_id": "orchestrator_hq", "label": f"Human Approver · {gate_id}",
-                "position": {"x": round(base_x + shift, 2), "y": 0.65, "z": base_z},
-                "color": "#f59e0b" if connected else "#64748b",
-                "animated": False, "frozen": not connected, "glb_slot": "human-approver",
-            }
-        )
+        approvers.append({
+            "id": f"human-approver-{idx + 1}", "gate_id": gate_id, "kind": kind,
+            "room_id": "orchestrator_hq", "label": f"Human Approver · {gate_id}",
+            "position": {"x": round(base_x + shift, 2), "y": 0.65, "z": base_z},
+            "color": "#f59e0b" if connected else "#64748b",
+            "animated": False, "frozen": not connected, "glb_slot": "human-approver",
+        })
     return approvers
 
 
@@ -300,8 +290,7 @@ def _extract_sequence(value: Any) -> list[Any]:
 
 
 def _build_governance_and_vault(
-    projection: Mapping[str, Any],
-    shackles: Sequence[Mapping[str, Any]],
+    projection: Mapping[str, Any], shackles: Sequence[Mapping[str, Any]]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pending_ids = {str(s["gate_id"]) for s in shackles}
     dor_src = projection.get("decision_queue") or projection.get("questions") or ()
@@ -347,28 +336,22 @@ def build_scene_graph(
     for spec in ROOM_SPECS:
         rid = str(spec["id"])
         room_desks = grouped[rid]
-        rooms.append(
-            {
-                "id": rid,
-                "name": spec["name"],
-                "wing": spec["wing"],
-                "bounds": {"x": spec["x"], "z": spec["z"], "w": spec["w"], "d": spec["d"]},
-                "center": {
-                    "x": round(float(spec["x"]) + float(spec["w"]) / 2.0, 2),
-                    "y": 0.0,
-                    "z": round(float(spec["z"]) + float(spec["d"]) / 2.0, 2),
-                },
-                "door": {"x": float(spec["door"][0]), "z": float(spec["door"][1])},
-                "color": spec["color"],
-                "glass_partition": bool(spec["glass_partition"]),
-                "read_only": bool(spec["read_only"]),
-                "desk_count": len(room_desks),
-                "label_priority": 50,
-            }
-        )
+        rooms.append({
+            "id": rid, "name": spec["name"], "wing": spec["wing"],
+            "bounds": {"x": spec["x"], "z": spec["z"], "w": spec["w"], "d": spec["d"]},
+            "center": {
+                "x": round(float(spec["x"]) + float(spec["w"]) / 2.0, 2),
+                "y": 0.0,
+                "z": round(float(spec["z"]) + float(spec["d"]) / 2.0, 2),
+            },
+            "door": {"x": float(spec["door"][0]), "z": float(spec["door"][1])},
+            "color": spec["color"], "glass_partition": bool(spec["glass_partition"]),
+            "read_only": bool(spec["read_only"]), "desk_count": len(room_desks),
+            "label_priority": 50,
+        })
         for idx, item in enumerate(room_desks):
-            pos = _desk_slot_position(spec, idx, len(room_desks))
-            desks.append(_build_desk_node(item, pos, connected))
+            desks.append(_build_desk_node(item, _desk_slot_position(spec, idx, len(room_desks)),
+                                          connected))
 
     pending_list = _extract_sequence(projection.get("pending_approvals") or ())
     corridors, corridor_paths = build_corridor_graph()
@@ -377,13 +360,14 @@ def build_scene_graph(
     shackles = _build_shackles(pending_list, room_by_id)
     governance, evidence_vault = _build_governance_and_vault(projection, shackles)
     human_approvers = _build_human_approvers(shackles, governance["dor_queue"], connected)
-    return {
+    scene: dict[str, Any] = {
         "schema_version": STUDIO3D_SCHEMA_VERSION,
         "run_id": str(projection.get("run_id", "unknown-run")),
         "run_state": str(projection.get("run_state", "queued")),
         "autonomy_level": str(projection.get("autonomy_level", "supervised_writes")),
         "enforcement_tier": str(projection.get("enforcement_tier", "tier_1_kernel")),
         "last_outbox_seq": int(projection.get("last_outbox_seq", 0)),
+        "revision": int(projection.get("revision", 0) or 0),
         "connected": connected, "frozen": not connected,
         "floor": {"width": FLOOR_WIDTH, "depth": FLOOR_DEPTH, "wall_height": WALL_HEIGHT},
         "rooms": rooms, "stages": stages, "missions": missions,
@@ -393,3 +377,8 @@ def build_scene_graph(
         "glb_manifest": build_scene_glb_manifest(GLB_MANIFEST, asset_dir=asset_dir),
         "camera_modes": list(CAMERA_MODES),
     }
+    if isinstance(projection.get("metrics"), Mapping):
+        scene["metrics"] = dict(projection["metrics"])
+    if projection.get("csrf_hint"):
+        scene["csrf_hint"] = str(projection["csrf_hint"])
+    return scene

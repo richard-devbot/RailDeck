@@ -27,8 +27,9 @@ from raildeck.surfaces.hub.ui.timeline import render_timeline_html
 _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 _TIMELINE_HTML_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
+        "frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",

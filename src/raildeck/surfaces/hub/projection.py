@@ -6,6 +6,7 @@ import base64
 import importlib
 import importlib.util
 import json
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -125,26 +126,46 @@ def _build_desk_entry(
     return desk, enriched
 
 
+def _count_open_decisions(db: KernelDatabase, run_id: str) -> tuple[int, int]:
+    try:
+        row = db.query_one(
+            "SELECT COUNT(*) AS o, COALESCE(SUM(CASE WHEN blocking=1 THEN 1 ELSE 0 END),0) AS b "
+            "FROM decision_questions WHERE run_id = ? AND answer IS NULL",
+            (run_id,),
+        )
+    except sqlite3.OperationalError:
+        return 0, 0
+    return (0, 0) if row is None else (int(row["o"] or 0), int(row["b"] or 0))
+
+
+def _deterministic_drift_count(
+    db: KernelDatabase, run_id: str, tasks: list[Task], open_blocking: int
+) -> int:
+    count = open_blocking + sum(1 for t in tasks if t.state is TaskState.FAILED)
+    latest = {a.gate_id: a.decision for a in ApprovalStore(db).list_approvals(run_id)}
+    count += sum(1 for dec in latest.values() if dec == "rejected")
+    for task in tasks:
+        if task.state is TaskState.INPUT_REQUIRED and db.query_one(
+            "SELECT 1 FROM attempts WHERE task_id=? AND verdict IN ('fail','unavailable') LIMIT 1",
+            (task.task_id,),
+        ):
+            count += 1
+    return count
+
+
 def _empty_projection(connected: bool) -> tuple[dict[str, Any], str]:
     model = StudioProjection(
-        run_id="none",
-        last_outbox_seq=0,
-        run_state=TaskState.QUEUED,
+        run_id="none", last_outbox_seq=0, run_state=TaskState.QUEUED,
         autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
         enforcement_tier=EnforcementTier.TIER_1_KERNEL,
-        connected=connected,
-        desks=(),
-        pending_approvals=(),
-        projected_at=_EPOCH_UTC,
+        connected=connected, desks=(), pending_approvals=(), projected_at=_EPOCH_UTC,
     )
     payload = model.model_dump(mode="json")
-    payload["revision"] = 0
-    payload["run_revision"] = 0
-    payload["stage"] = "plan"
-    payload["empty"] = True
-    payload["unread_whispers"] = 0
-    payload["budget"] = _budget_to_dict(
-        BudgetSummary(None, False, 0, 0, 0, 0, 0, 0),
+    payload.update(
+        revision=0, run_revision=0, stage="plan", empty=True, unread_whispers=0,
+        open_decisions=0, open_decisions_count=0, drift_count=0, total_input_tokens=0,
+        total_output_tokens=0, agent_exec_ms=0, human_wait_ms=0,
+        budget=_budget_to_dict(BudgetSummary(None, False, 0, 0, 0, 0, 0, 0)),
     )
     return payload, compute_projection_etag(payload)
 
@@ -203,7 +224,17 @@ def build_projection(
     payload["stage"] = run.stage
     payload["isolation_tier"] = run.isolation_tier.value
     payload["empty"] = False
-    payload["budget"] = _budget_to_dict(budgets.summarize(target_run))
+    budget_summary = budgets.summarize(target_run)
+    open_decisions, open_blocking = _count_open_decisions(db, target_run)
+    drift_count = _deterministic_drift_count(db, target_run, tasks, open_blocking)
+    payload["budget"] = _budget_to_dict(budget_summary)
+    payload["open_decisions"] = open_decisions
+    payload["open_decisions_count"] = open_decisions
+    payload["drift_count"] = drift_count
+    payload["total_input_tokens"] = budget_summary.total_input_tokens
+    payload["total_output_tokens"] = budget_summary.total_output_tokens
+    payload["agent_exec_ms"] = budget_summary.agent_exec_ms
+    payload["human_wait_ms"] = budget_summary.human_wait_ms
     unread_msgs = [
         m
         for m in inbox.list_messages(target_run, direction="manager_to_agent")

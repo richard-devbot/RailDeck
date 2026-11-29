@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from raildeck.surfaces.hub.ui.shell import DECK_CSS
-from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, render
+from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.vdom import Node, el
 
 _ARENA_EXTRA_CSS = "".join(
     (
@@ -146,7 +147,7 @@ def _render_race_section(race: Mapping[str, Any]) -> Node:
         badge = "Verified DSSE Receipt" if verified else "Unverified Receipt"
         receipt_node = el(
             "a",
-            {"href": "/api/attestations", "class_": "btn btn-sm btn-ok"},
+            {"href": "/api/attestations", "class_": "btn btn-ok"},
             f"{badge} ({digest[:12]})",
         )
     cards = [_render_contender_card(c) for c in contenders]
@@ -188,38 +189,31 @@ def render_arena_html(
             )
         ]
     )
-    header = el(
-        "header",
-        {"class_": "deck-header"},
+    toolbar = el(
+        "div",
+        {"class_": "panel panel-head"},
         el(
             "div",
-            {"class_": "brand"},
-            el("h1", None, "Raildeck Speculative Arena"),
+            {"class_": "pill-row"},
+            el("strong", None, "Speculative Arena Split-Screen"),
             el("span", {"class_": "pill pill-tier"}, f"{len(races)} races"),
         ),
-        el(
-            "nav",
-            {"class_": "pill-row", "aria-label": "Arena Navigation"},
-            el("a", {"href": "/", "class_": "btn btn-sm btn-ghost"}, "Command Deck"),
-            el("a", {"href": "/api/arena", "class_": "btn btn-sm"}, "Arena JSON"),
-        ),
+        el("a", {"href": "/api/arena", "class_": "btn btn-ghost"}, "Arena JSON"),
     )
-    head = el(
-        "head",
-        None,
-        el("meta", {"charset": "utf-8"}),
-        el("meta", {"name": "viewport", "content": "width=device-width,initial-scale=1"}),
-        el("meta", {"name": "rdk-csrf-hint", "content": csrf_hint}),
-        el("title", None, "Raildeck — Speculative Arena Split-Screen"),
-        el("style", None, RawSvg(DECK_CSS + _ARENA_EXTRA_CSS)),
+    wrapper = el(
+        "div",
+        {"id": "raildeck-arena", "class_": "ops-stack", "data-csrf-hint": csrf_hint},
+        toolbar,
+        *body_nodes,
     )
-    body = el(
-        "body",
-        {"id": "raildeck-arena", "data-csrf-hint": csrf_hint},
-        header,
-        el("main", {"class_": "deck-main"}, *body_nodes),
+    cfg = ChromeConfig(
+        active_path="/arena",
+        title="Speculative Arena",
+        has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        csrf_hint=csrf_hint,
+        extra_css=_ARENA_EXTRA_CSS,
     )
-    return "<!doctype html>\n" + render(el("html", {"lang": "en"}, head, body))
+    return render_chrome_page(cfg, wrapper)
 
 
 __all__ = ["render_arena_html"]
