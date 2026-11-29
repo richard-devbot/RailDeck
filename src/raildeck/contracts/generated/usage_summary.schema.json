@@ -1,0 +1,68 @@
+{
+  "$id": "https://raildeck.dev/schemas/usage_summary.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Honest aggregate summary separating priced and unpriced metering events.",
+  "properties": {
+    "high_water_utc": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "High Water Utc"
+    },
+    "priced_events": {
+      "minimum": 0,
+      "title": "Priced Events",
+      "type": "integer"
+    },
+    "total_cost_usd": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "default": "0",
+      "title": "Total Cost Usd"
+    },
+    "total_events": {
+      "minimum": 0,
+      "title": "Total Events",
+      "type": "integer"
+    },
+    "total_input_tokens": {
+      "minimum": 0,
+      "title": "Total Input Tokens",
+      "type": "integer"
+    },
+    "total_output_tokens": {
+      "minimum": 0,
+      "title": "Total Output Tokens",
+      "type": "integer"
+    },
+    "unpriced_events": {
+      "minimum": 0,
+      "title": "Unpriced Events",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "total_events",
+    "priced_events",
+    "unpriced_events",
+    "total_input_tokens",
+    "total_output_tokens"
+  ],
+  "title": "UsageSummary",
+  "type": "object"
+}

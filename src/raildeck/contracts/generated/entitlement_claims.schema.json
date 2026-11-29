@@ -1,0 +1,81 @@
+{
+  "$id": "https://raildeck.dev/schemas/entitlement_claims.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Signed offline entitlement claims embedded in compact Ed25519 tokens.",
+  "properties": {
+    "alg": {
+      "const": "EdDSA",
+      "default": "EdDSA",
+      "title": "Alg",
+      "type": "string"
+    },
+    "exp": {
+      "format": "date-time",
+      "title": "Exp",
+      "type": "string"
+    },
+    "features": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Features",
+      "type": "array"
+    },
+    "grace_seconds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Grace Seconds",
+      "type": "integer"
+    },
+    "jti": {
+      "minLength": 1,
+      "title": "Jti",
+      "type": "string"
+    },
+    "max_monthly_runs": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Monthly Runs"
+    },
+    "nbf": {
+      "format": "date-time",
+      "title": "Nbf",
+      "type": "string"
+    },
+    "plan": {
+      "minLength": 1,
+      "title": "Plan",
+      "type": "string"
+    },
+    "sub": {
+      "minLength": 1,
+      "title": "Sub",
+      "type": "string"
+    },
+    "typ": {
+      "const": "rdk.entitlement.v1",
+      "default": "rdk.entitlement.v1",
+      "title": "Typ",
+      "type": "string"
+    }
+  },
+  "required": [
+    "jti",
+    "sub",
+    "plan",
+    "nbf",
+    "exp"
+  ],
+  "title": "EntitlementClaims",
+  "type": "object"
+}

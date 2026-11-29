@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from raildeck import __version__
 from raildeck.surfaces.mcp._runtime import GATE_REVIEW_UI_URI, LazyMcpRuntime
 from raildeck.surfaces.mcp.apps_ui import (
     MCP_APP_MIME_TYPE,
@@ -17,7 +18,7 @@ from raildeck.surfaces.mcp.registry import HUMAN_ONLY_FORBIDDEN_TOOLS
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "raildeck"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = __version__
 
 JSONRPC_PARSE_ERROR = -32700
 JSONRPC_INVALID_REQUEST = -32600

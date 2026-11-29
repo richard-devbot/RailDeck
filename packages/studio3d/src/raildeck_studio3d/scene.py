@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Final
 
 from raildeck_studio3d.catalog import (
@@ -17,6 +18,7 @@ from raildeck_studio3d.catalog import (
     build_corridor_graph,
     find_corridor_route,
 )
+from raildeck_studio3d.glb_assets import build_scene_glb_manifest
 
 STUDIO3D_SCHEMA_VERSION: Final[int] = 2
 CAMERA_MODES: Final[tuple[str, ...]] = ("overview", "follow", "cinema", "top-down")
@@ -42,23 +44,15 @@ _BLAST_HALOS: Final[dict[str, tuple[float, str]]] = {
 _LEGACY_ROOM_TOKENS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("skills_library", ("environment", "skills", "library", "documentation", "docs")),
     ("reception_inbox", ("transcript", "feedback", "inbox", "reception", "dispatch")),
-    (
-        "orchestrator_hq",
-        ("plan", "planning", "requirements", "jira", "spec", "triage", "orchestrate"),
-    ),
+    ("orchestrator_hq", ("plan", "planning", "requirements", "jira", "spec", "triage",
+                         "orchestrate")),
     ("pipeline_spine", ("architecture", "design", "pipeline", "spine")),
     ("builder_bullpen", ("build", "code", "implement", "dev", "fix")),
     ("validator_lab", ("validate", "verify", "test", "testing", "qa", "redteam", "audit")),
-    (
-        "governance",
-        ("govern", "governance", "approve", "gate", "review", "policy", "adjudicate",
-         "security", "compliance", "cost"),
-    ),
-    (
-        "evidence_vault",
-        ("evidence", "attest", "archive", "forensics", "release", "deploy",
-         "deployment", "summary", "ship", "publish"),
-    ),
+    ("governance", ("govern", "governance", "approve", "gate", "review", "policy",
+                    "adjudicate", "security", "compliance", "cost")),
+    ("evidence_vault", ("evidence", "attest", "archive", "forensics", "release", "deploy",
+                        "deployment", "summary", "ship", "publish")),
 )
 
 _STAGE_TO_ROOM: Final[dict[str, str]] = {
@@ -336,7 +330,9 @@ def _build_governance_and_vault(
     return governance, vault
 
 
-def build_scene_graph(projection: dict[str, Any]) -> dict[str, Any]:
+def build_scene_graph(
+    projection: dict[str, Any], *, asset_dir: Path | None = None
+) -> dict[str, Any]:
     """Build deterministic 36x26 8-room cutaway glass-office scene graph."""
     connected = bool(projection.get("connected", True))
     raw_desks = projection.get("desks") or ()
@@ -394,5 +390,6 @@ def build_scene_graph(projection: dict[str, Any]) -> dict[str, Any]:
         "corridors": corridors, "corridor_paths": corridor_paths,
         "desks": desks, "shackles": shackles, "human_approvers": human_approvers,
         "governance": governance, "evidence_vault": evidence_vault,
-        "glb_manifest": GLB_MANIFEST, "camera_modes": list(CAMERA_MODES),
+        "glb_manifest": build_scene_glb_manifest(GLB_MANIFEST, asset_dir=asset_dir),
+        "camera_modes": list(CAMERA_MODES),
     }

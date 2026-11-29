@@ -55,6 +55,10 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     contracts.GovernancePackSpec,
     contracts.MissionSpec,
     contracts.ReleaseReceipt,
+    contracts.EntitlementClaims,
+    contracts.EntitlementDecision,
+    contracts.UsageEvent,
+    contracts.UsageSummary,
 )
 
 

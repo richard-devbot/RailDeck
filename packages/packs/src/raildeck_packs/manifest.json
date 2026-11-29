@@ -1,0 +1,865 @@
+{
+  "schema_version": "1.0",
+  "spdx_allowlist": [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC-BY-4.0",
+    "ISC",
+    "MIT"
+  ],
+  "EXCLUDED_SKILLS": {
+    "docx": {
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "pdf": {
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "pptx": {
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "xlsx": {
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    }
+  },
+  "packs": [
+    {
+      "id": "attestations",
+      "name": "attestations",
+      "title": "Attestation Envelopes",
+      "description": "Wraps builder, validator, and release-readiness evidence in DSSE-style envelopes (#73): subject checksums make post-hoc edits detectable, producer identity says who did the work.",
+      "enforcement": "warning",
+      "stage_ids": [
+        "07-code",
+        "08-testing",
+        "09-deployment",
+        "10-summary"
+      ],
+      "provides": [
+        "evidence-envelopes",
+        "tamper-detection",
+        "signing"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "compliance-iso-42001",
+      "name": "compliance-iso-42001",
+      "title": "Compliance Mapping: ISO/IEC 42001",
+      "description": "A documentation pack mapping ISO/IEC 42001:2023 AI management system clauses onto the RStack artifacts that evidence them. No new enforcement \u2014 it makes existing evidence citable.",
+      "enforcement": "advisory",
+      "stage_ids": [
+        "04-planning",
+        "10-summary",
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "provides": [
+        "compliance-mapping"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "compliance-nist-ai-rmf",
+      "name": "compliance-nist-ai-rmf",
+      "title": "Compliance Mapping: NIST AI RMF",
+      "description": "A documentation pack mapping NIST AI Risk Management Framework functions (GOVERN / MAP / MEASURE / MANAGE) onto the RStack artifacts that evidence them. No new enforcement \u2014 it.",
+      "enforcement": "advisory",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "provides": [
+        "compliance-mapping"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "cross-harness-review",
+      "name": "cross-harness-review",
+      "title": "Cross-Harness Review Independence",
+      "description": "The same model/harness that builds a change must not be the only actor validating it (#72). Contracts record producer identity (agent, harness, model); the review_policy.",
+      "enforcement": "warning",
+      "stage_ids": [
+        "07-code",
+        "08-testing"
+      ],
+      "provides": [
+        "review-independence-policy",
+        "contract-identity",
+        "independence-artifact"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "dor-basic",
+      "name": "dor-basic",
+      "title": "Definition-of-Ready (advisory)",
+      "description": "Front-loads product/architecture/budget decisions into the decision queue and reports readiness before build work starts, without blocking. The lightest useful gate: teams see.",
+      "enforcement": "advisory",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning"
+      ],
+      "provides": [
+        "decision-queue",
+        "readiness-report"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "dor-enterprise",
+      "name": "dor-enterprise",
+      "title": "Definition-of-Ready (blocking)",
+      "description": "The same decision queue and readiness report as dor-basic, but pending required decisions BLOCK build preparation. Unresolved product, security, or budget choices stop the.",
+      "enforcement": "blocking",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "12-security-threat-model",
+        "14-cost-estimation"
+      ],
+      "provides": [
+        "decision-queue",
+        "readiness-report",
+        "readiness-gate"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "drift-detection",
+      "name": "drift-detection",
+      "title": "Traceability Drift Detection",
+      "description": "Scans a run's existing .rstack artifacts (#74) for broken evidence chains: requirements no task references, completed work without contracts, PASS verdicts without evidence.",
+      "enforcement": "warning",
+      "stage_ids": [
+        "04-planning",
+        "08-testing",
+        "09-deployment",
+        "10-summary"
+      ],
+      "provides": [
+        "drift-scanner",
+        "traceability-report"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    },
+    {
+      "id": "untrusted-pr-gate",
+      "name": "untrusted-pr-gate",
+      "title": "Untrusted Contributor PR Gate",
+      "description": "A supply-chain boundary for public contributions (#75): changes from outside the maintainer trust circle to workflows, package metadata, or the harness core are blocked or.",
+      "enforcement": "blocking",
+      "stage_ids": [
+        "07-code",
+        "08-testing",
+        "12-security-threat-model"
+      ],
+      "provides": [
+        "pr-trust-boundary",
+        "protected-paths",
+        "content-heuristics"
+      ],
+      "license": "MIT",
+      "source_kind": "governance_pack"
+    }
+  ],
+  "skills": [
+    {
+      "id": "algorithmic-art",
+      "name": "algorithmic-art",
+      "description": "Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "architecture-design",
+      "name": "architecture-design",
+      "description": "Collection of 15 architecture design skills (analyzing-database-indexes, analyzing-query-performance, api-contract, api-design, ...).",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "automation",
+      "name": "automation",
+      "description": "Collection of 9 automation skills (agent-sort, bash-linux, bash-scripting, bottleneck-detector, ...).",
+      "stage_ids": [
+        "00-environment",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "autoplan",
+      "name": "autoplan",
+      "description": "Auto-review pipeline \u2014 reads the full CEO, design, and eng review skills from disk and runs them sequentially with auto-decisions using 6 decision principles.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "benchmark",
+      "name": "benchmark",
+      "description": "Performance regression detection using the browse daemon. Establishes baselines for page load times, Core Web Vitals, and resource sizes. Compares.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "bounty-hunting",
+      "name": "bounty-hunting",
+      "description": "A comprehensive set of strategies, bash commands, and scripts for hunting down and fixing code smells, lint errors, performance bottlenecks, and configuration.",
+      "stage_ids": [
+        "08-testing",
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "brand-guidelines",
+      "name": "brand-guidelines",
+      "description": "Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel. Use it when brand.",
+      "stage_ids": [
+        "03-documentation",
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "browse",
+      "name": "browse",
+      "description": "Fast headless browser for QA testing and site dogfooding. Navigate any URL, interact with elements, verify page state, diff before/after actions, take.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "canary",
+      "name": "canary",
+      "description": "Post-deploy canary monitoring. Watches the live app for console errors, performance regressions, and page failures using the browse daemon. Takes periodic.",
+      "stage_ids": [
+        "09-deployment",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "canvas-design",
+      "name": "canvas-design",
+      "description": "Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "careful",
+      "name": "careful",
+      "description": "Safety guardrails for destructive commands. Warns before rm -rf, DROP TABLE, force-push, git reset --hard, kubectl delete, and similar destructive operations.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "claude-api",
+      "name": "claude-api",
+      "description": "Build apps with the Claude API or Anthropic SDK. TRIGGER when: code imports `anthropic`/`@anthropic-ai/sdk`/`claude_agent_sdk`, or user asks to use Claude.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "code-patterns",
+      "name": "code-patterns",
+      "description": "Collection of 10 code patterns skills (angular, browser-extension-builder, cc-skill-coding-standards, d3-viz, ...).",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "code-review-pr",
+      "name": "code-review-pr",
+      "description": "Pre-landing PR review. Analyzes diff against the base branch for SQL safety, LLM trust boundary violations, conditional side effects, and other structural.",
+      "stage_ids": [
+        "07-code",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "connect-chrome",
+      "name": "connect-chrome",
+      "description": "Launch real Chrome controlled by gstack with the Side Panel extension auto-loaded. One command: connects Codex to a visible Chrome window where you can watch.",
+      "stage_ids": [
+        "00-environment",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "cso",
+      "name": "cso",
+      "description": "Chief Security Officer mode. Infrastructure-first security audit: secrets archaeology, dependency supply chain, CI/CD pipeline security, LLM/AI security.",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "design-consultation",
+      "name": "design-consultation",
+      "description": "Design consultation: understands your product, researches the landscape, proposes a complete design system (aesthetic, typography, color, layout, spacing.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "design-review",
+      "name": "design-review",
+      "description": "Designer's eye QA: finds visual inconsistency, spacing issues, hierarchy problems, AI slop patterns, and slow interactions \u2014 then fixes them. Iteratively.",
+      "stage_ids": [
+        "06-architecture",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "design-shotgun",
+      "name": "design-shotgun",
+      "description": "Design shotgun: generate multiple AI design variants, open a comparison board, collect structured feedback, and iterate. Standalone design exploration you can.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "devops-deployment",
+      "name": "devops-deployment",
+      "description": "Collection of 13 devops deployment skills (acceptance-orchestrator, ansible-playbook-creator, appdeploy, architecture-decision-records, ...).",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "doc-coauthoring",
+      "name": "doc-coauthoring",
+      "description": "Guide users through a structured workflow for co-authoring documentation. Use when user wants to write documentation, proposals, technical specs, decision.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "document-release",
+      "name": "document-release",
+      "description": "Post-ship documentation update. Reads all project docs, cross-references the diff, updates README/ARCHITECTURE/CONTRIBUTING/AGENTS.md to match what shipped.",
+      "stage_ids": [
+        "03-documentation",
+        "10-summary"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "documentation-writing",
+      "name": "documentation-writing",
+      "description": "Collection of 10 documentation writing skills (api-documentation, architecture-doc-creator, changelog-generator, crafting-effective-readmes, ...).",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "domain-adaptation",
+      "name": "domain-adaptation",
+      "description": "Reference bundle for domain adaptation (domain_rules).",
+      "stage_ids": [
+        "00-environment",
+        "02-requirements"
+      ],
+      "license": "MIT",
+      "source_kind": "reference_bundle"
+    },
+    {
+      "id": "freeze",
+      "name": "freeze",
+      "description": "Restrict file edits to a specific directory for the session. Blocks Edit and Write outside the allowed path. Use when debugging to prevent accidentally.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "frontend-design",
+      "name": "frontend-design",
+      "description": "Create distinctive, production-grade frontend interfaces with high design quality. Use this skill when the user asks to build web components, pages.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "gstack-upgrade",
+      "name": "gstack-upgrade",
+      "description": "Upgrade gstack to the latest version. Detects global vs vendored install, runs the upgrade, and shows what's new. Use when asked to \"upgrade gstack\", \"update.",
+      "stage_ids": [
+        "00-environment"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "guard",
+      "name": "guard",
+      "description": "Full safety mode: destructive command warnings + directory-scoped edits. Combines /careful (warns before rm -rf, DROP TABLE, force-push, etc.) with /freeze.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "internal-comms",
+      "name": "internal-comms",
+      "description": "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Codex should use this skill whenever.",
+      "stage_ids": [
+        "03-documentation",
+        "10-summary"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "investigate",
+      "name": "investigate",
+      "description": "Systematic debugging with root cause investigation. Four phases: investigate, analyze, hypothesize, implement. Iron Law: no fixes without root cause. Use when.",
+      "stage_ids": [
+        "08-testing",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "land-and-deploy",
+      "name": "land-and-deploy",
+      "description": "Land and deploy workflow. Merges the PR, waits for CI and deploy, verifies production health via canary checks. Takes over after /ship creates the PR. Use.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "learn",
+      "name": "learn",
+      "description": "Manage project learnings. Review, search, prune, and export what gstack has learned across sessions. Use when asked to \"what have we learned\", \"show.",
+      "stage_ids": [
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "mcp-builder",
+      "name": "mcp-builder",
+      "description": "Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "office-hours",
+      "name": "office-hours",
+      "description": "YC Office Hours \u2014 two modes. Startup mode: six forcing questions that expose demand reality, status quo, desperate specificity, narrowest wedge, observation.",
+      "stage_ids": [
+        "01-transcript",
+        "02-requirements"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "performance-monitoring",
+      "name": "performance-monitoring",
+      "description": "Collection of 12 performance monitoring skills (aggregating-performance-metrics, application-profiler, benchmark-suite-creator, bundle-size-analyzer, ...).",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "pipeline",
+      "name": "pipeline",
+      "description": "Reference bundle for pipeline (agent_chain, contract_protocol, interactive_decision_framework, notification_system, tool_registry).",
+      "stage_ids": [
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "reference_bundle"
+    },
+    {
+      "id": "plan-ceo-review",
+      "name": "plan-ceo-review",
+      "description": "CEO/founder-mode plan review. Rethink the problem, find the 10-star product, challenge premises, expand scope when it creates a better product. Four modes.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "plan-design-review",
+      "name": "plan-design-review",
+      "description": "Designer's eye plan review \u2014 interactive, like CEO and Eng review. Rates each design dimension 0-10, explains what would make it a 10, then fixes the plan to.",
+      "stage_ids": [
+        "02-requirements",
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "plan-eng-review",
+      "name": "plan-eng-review",
+      "description": "Eng manager-mode plan review. Lock in the execution plan \u2014 architecture, data flow, diagrams, edge cases, test coverage, performance. Walks through issues.",
+      "stage_ids": [
+        "04-planning",
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "prompt-engineering",
+      "name": "prompt-engineering",
+      "description": "Wizard for creating well-formatted Codex agents, skills, plugins, and hooks inspired by gstack patterns. Use when creating a new agent, skill, plugin.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "qa-only",
+      "name": "qa-only",
+      "description": "Report-only QA testing. Systematically tests a web application and produces a structured report with health score, screenshots, and repro steps \u2014 but never.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "qa-testing",
+      "name": "qa-testing",
+      "description": "Systematically QA test a web application and fix bugs found. Runs QA testing, then iteratively fixes bugs in source code, committing each fix atomically and.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "requirements-planning",
+      "name": "requirements-planning",
+      "description": "Collection of 10 requirements planning skills (agile-product-owner, backlog-grooming-assistant, jira, jira-expert, ...).",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "retro",
+      "name": "retro",
+      "description": "Weekly engineering retrospective. Analyzes commit history, work patterns, and code quality metrics with persistent history and trend tracking. Team-aware.",
+      "stage_ids": [
+        "10-summary",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "sdlc-process",
+      "name": "sdlc-process",
+      "description": "Reference bundle for sdlc process (architecture_patterns, documentation_standards, requirement_analysis, sprint_planning, testing_strategy).",
+      "stage_ids": [
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "reference_bundle"
+    },
+    {
+      "id": "sdlc-resume",
+      "name": "sdlc-resume",
+      "description": "Resume an interrupted RStack governed run \u2014 the session died or the user said \"please continue\". Identifies the pinned run, advances model-free work with.",
+      "stage_ids": [
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "security-compliance",
+      "name": "security-compliance",
+      "description": "Collection of 9 security compliance skills (api-fuzzing-bug-bounty, api-key-auth-setup, api-security-best-practices, attack-surface-analyzer, ...).",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "security-owasp",
+      "name": "security-owasp",
+      "description": "Chief Security Officer mode. Infrastructure-first security audit: secrets archaeology, dependency supply chain, CI/CD pipeline security, LLM/AI security.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "setup-browser-cookies",
+      "name": "setup-browser-cookies",
+      "description": "Import cookies from your real Chromium browser into the headless browse session. Opens an interactive picker UI where you select which cookie domains to.",
+      "stage_ids": [
+        "00-environment",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "setup-deploy",
+      "name": "setup-deploy",
+      "description": "Configure deployment settings for /land-and-deploy. Detects your deploy platform (Fly.io, Render, Vercel, Netlify, Heroku, GitHub Actions, custom), production.",
+      "stage_ids": [
+        "00-environment",
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "ship",
+      "name": "ship",
+      "description": "Ship workflow: detect + merge base branch, run tests, review diff, bump VERSION, update CHANGELOG, commit, push, create PR. Use when asked to \"ship\".",
+      "stage_ids": [
+        "09-deployment",
+        "10-summary"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "skill-creator",
+      "name": "skill-creator",
+      "description": "Guide for creating effective skills. This skill should be used when users want to create a new skill (or update an existing skill) that extends Codex's.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "skill-template",
+      "name": "skill-template",
+      "description": "Minimal template demonstrating skill frontmatter and trigger conventions.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "slack-gif-creator",
+      "name": "slack-gif-creator",
+      "description": "Knowledge and utilities for creating animated GIFs optimized for Slack. Provides constraints, validation tools, and animation concepts. Use when users request.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "source-command-analyze-coverage",
+      "name": "source-command-analyze-coverage",
+      "description": "Analyze code coverage metrics and identify untested code",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "source-command-audit-report",
+      "name": "source-command-audit-report",
+      "description": "Generate comprehensive security audit report",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "source-command-check-owasp",
+      "name": "source-command-check-owasp",
+      "description": "Audit codebase against OWASP Top 10 security controls and vulnerabilities.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "source-command-compliance-docs-generate",
+      "name": "source-command-compliance-docs-generate",
+      "description": "Generates compliance documentation for HIPAA, GDPR, PCI DSS, and SOC 2",
+      "stage_ids": [
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "source-command-prime",
+      "name": "source-command-prime",
+      "description": "Load context for a new agent session by analyzing codebase structure, documentation and README",
+      "stage_ids": [
+        "00-environment"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "template-skill",
+      "name": "template-skill",
+      "description": "Starter skill template for authoring custom SPDX-compliant agent skills.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "testing-qa",
+      "name": "testing-qa",
+      "description": "Collection of 10 testing qa skills (ab-test-analyzer, ai-regression-testing, analyzing-test-coverage, api-mock-generator, ...).",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill_collection"
+    },
+    {
+      "id": "theme-factory",
+      "name": "theme-factory",
+      "description": "Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with.",
+      "stage_ids": [
+        "03-documentation",
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "unfreeze",
+      "name": "unfreeze",
+      "description": "Clear the freeze boundary set by /freeze, allowing edits to all directories again. Use when you want to widen edit scope without ending the session. Use when.",
+      "stage_ids": [
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "skill"
+    },
+    {
+      "id": "web-artifacts-builder",
+      "name": "web-artifacts-builder",
+      "description": "Suite of tools for creating elaborate, multi-component Codex.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    },
+    {
+      "id": "webapp-testing",
+      "name": "webapp-testing",
+      "description": "Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill"
+    }
+  ]
+}

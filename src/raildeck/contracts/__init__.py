@@ -16,6 +16,13 @@ from raildeck.contracts.computer import (
     EffectJournalEntry,
     EffectJournalStatus,
 )
+from raildeck.contracts.entitlements import (
+    EntitlementClaims,
+    EntitlementDecision,
+    MeteringPolicyMode,
+    UsageEvent,
+    UsageSummary,
+)
 from raildeck.contracts.evidence import (
     DeliveryCursor,
     DeliveryPage,
@@ -122,6 +129,8 @@ __all__ = [
     "EffectJournalEntry",
     "EffectJournalStatus",
     "EnforcementTier",
+    "EntitlementClaims",
+    "EntitlementDecision",
     "EnvironmentReport",
     "EvidenceAuthority",
     "EvidenceBundle",
@@ -134,6 +143,7 @@ __all__ = [
     "IsolationTier",
     "LimitDetails",
     "LimitUnit",
+    "MeteringPolicyMode",
     "MissionSpec",
     "NumericLimitRegistry",
     "OutboxEvent",
@@ -149,6 +159,8 @@ __all__ = [
     "TaskState",
     "ToolAction",
     "ToolEffect",
+    "UsageEvent",
+    "UsageSummary",
     "ValidationVerdict",
     "canonical_json_bytes",
     "canonical_sha256",

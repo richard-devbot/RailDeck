@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "MeteringPolicyMode": {
+      "enum": [
+        "observe",
+        "warn",
+        "enforce"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://raildeck.dev/schemas/entitlement_decision.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Policy admission decision emitted by offline entitlement evaluation.",
+  "properties": {
+    "allowed": {
+      "title": "Allowed",
+      "type": "boolean"
+    },
+    "claims_jti": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Claims Jti"
+    },
+    "in_grace": {
+      "default": false,
+      "title": "In Grace",
+      "type": "boolean"
+    },
+    "mode": {
+      "$ref": "#/$defs/MeteringPolicyMode"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "allowed",
+    "mode",
+    "reason"
+  ],
+  "title": "EntitlementDecision",
+  "type": "object"
+}

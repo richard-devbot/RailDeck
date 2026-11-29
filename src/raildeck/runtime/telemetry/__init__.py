@@ -1,0 +1,53 @@
+"""Content-filtered OpenTelemetry outbox telemetry package (Layer 4)."""
+
+from __future__ import annotations
+
+from raildeck.runtime.telemetry.otel_exporter import (
+    DEFAULT_CURSOR_FILENAME,
+    DEFAULT_OTLP_ENDPOINT,
+    SPAN_ENVELOPE_FIELDS,
+    SPAN_FIELDS,
+    SPAN_PAYLOAD_FIELDS,
+    FilteredSpan,
+    OtelCursor,
+    OtelEndpointError,
+    OtelExporterConfig,
+    OtelExporterStatus,
+    OtelExportResult,
+    OtelSender,
+    OutboxOtelExporter,
+    build_otlp_payload,
+    derive_span_id,
+    derive_trace_id,
+    emit_spans_to_otel_sdk,
+    filter_event_to_span,
+    is_otel_sdk_available,
+    read_cursor,
+    validate_otlp_endpoint,
+    write_cursor,
+)
+
+__all__ = [
+    "DEFAULT_CURSOR_FILENAME",
+    "DEFAULT_OTLP_ENDPOINT",
+    "FilteredSpan",
+    "OtelCursor",
+    "OtelEndpointError",
+    "OtelExportResult",
+    "OtelExporterConfig",
+    "OtelExporterStatus",
+    "OtelSender",
+    "OutboxOtelExporter",
+    "SPAN_ENVELOPE_FIELDS",
+    "SPAN_FIELDS",
+    "SPAN_PAYLOAD_FIELDS",
+    "build_otlp_payload",
+    "derive_span_id",
+    "derive_trace_id",
+    "emit_spans_to_otel_sdk",
+    "filter_event_to_span",
+    "is_otel_sdk_available",
+    "read_cursor",
+    "validate_otlp_endpoint",
+    "write_cursor",
+]
