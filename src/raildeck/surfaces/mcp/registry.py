@@ -6,15 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 TOOL_FAMILIES: tuple[str, ...] = (
-    "core",
-    "workflow",
-    "evidence",
-    "verification",
-    "attestation",
-    "governance",
-    "inbox",
-    "replay",
-    "arena",
+    "core", "workflow", "evidence", "verification", "attestation",
+    "governance", "inbox", "replay", "arena",
 )
 
 HOT_TOOL_NAMES: tuple[str, ...] = (
@@ -26,56 +19,32 @@ HOT_TOOL_NAMES: tuple[str, ...] = (
 )
 
 # Physically absent from model MCP registry and double-blocked by PolicyBroker.decide().
-HUMAN_ONLY_FORBIDDEN_TOOLS: frozenset[str] = frozenset(
-    {
-        "approve_gate",
-        "reject_gate",
-        "override_gate",
-        "force_override",
-        "relax_policy",
-        "update_policy",
-        "set_policy",
-        "set_autonomy",
-        "elevate_autonomy",
-        "authorize_secret",
-        "authorize_credential",
-        "raise_budget",
-        "widen_budget",
-        "bypass_broker",
-        "disable_guard",
-    }
-)
+HUMAN_ONLY_FORBIDDEN_TOOLS: frozenset[str] = frozenset({
+    "approve_gate", "reject_gate", "override_gate", "force_override",
+    "relax_policy", "update_policy", "set_policy", "set_autonomy",
+    "elevate_autonomy", "authorize_secret", "authorize_credential",
+    "raise_budget", "widen_budget", "bypass_broker", "disable_guard",
+})
 
 _ROLES = ("orchestrator", "builder", "validator", "adjudicator", "redteam")
 _STATES = (
-    "queued",
-    "leased",
-    "running",
-    "validating",
-    "input_required",
-    "succeeded",
-    "failed",
-    "cancelled",
+    "queued", "leased", "running", "validating",
+    "input_required", "succeeded", "failed", "cancelled",
 )
 _EFFECTS = ("read", "write", "exec", "network", "gui", "meta")
 _AUTONOMY = ("auto_pilot", "supervised_writes", "read_only_recon")
 _VERDICTS = ("pass", "warn", "unavailable", "fail")
 _AUTHORITIES = (
-    "shipped-artifact",
-    "controlled-replay",
-    "historical-reference",
-    "external-service",
-    "analyst-inference",
+    "shipped-artifact", "controlled-replay", "historical-reference",
+    "external-service", "analyst-inference",
 )
 _TIERS = (
-    "tier_0_worktree",
-    "tier_1_local_microvm",
-    "tier_2_container",
-    "tier_3_wasi",
-    "tier_4_virtual_desktop",
+    "tier_0_worktree", "tier_1_local_microvm", "tier_2_container",
+    "tier_3_wasi", "tier_4_virtual_desktop",
 )
 _DIRECTIONS = ("manager_to_agent", "agent_to_manager", "agent_to_agent")
 _INBOX_KINDS = ("whisper", "pause", "resume", "question", "status", "escalation")
+_SKILL_KINDS = ("skill", "specialist", "compliance")
 
 
 @dataclass(frozen=True)
@@ -548,11 +517,48 @@ def _inbox_replay_arena_specs() -> tuple[McpToolSpec, ...]:
     )
 
 
+def _playbook_specs() -> tuple[McpToolSpec, ...]:
+    return (
+        _cold(
+            ("get_stage_playbook", "workflow", "read"),
+            "Load the enhanced Raildeck stage playbook, operating standard reference, and "
+            "SHA-256 digest JIT. Independent validator rubrics are returned ONLY when role is "
+            "validator/adjudicator/redteam; builder callers never receive validator rubrics.",
+            {
+                "stage_id": _s("SDLC stage identifier (e.g. 00-environment..14-cost-estimation)."),
+                "role": _e("Caller role governing rubric isolation (default builder).", _ROLES),
+            },
+            ("stage_id",),
+        ),
+        _cold(
+            ("discover_skills", "workflow", "read"),
+            "Search core Raildeck engineering skills and optional installed raildeck-packs "
+            "skills, specialists, and compliance maps by keyword and stage without dumping full "
+            "Markdown bodies into context.",
+            {
+                "query": _s("Optional keyword query across core and pack skills.", min_len=0),
+                "stage": _s("Optional SDLC stage slug filter (e.g. 07-code, 08-testing)."),
+            },
+        ),
+        _cold(
+            ("get_skill_playbook", "workflow", "read"),
+            "Fetch the full scrubbed Markdown playbook body and SHA-256 digest for a core "
+            "Raildeck skill or an optional raildeck-packs skill, specialist, or compliance map.",
+            {
+                "skill_id": _s("Core skill ID or optional raildeck-packs entry identifier."),
+                "kind": _e("Entry kind: skill, specialist, or compliance.", _SKILL_KINDS),
+            },
+            ("skill_id",),
+        ),
+    )
+
+
 def build_tool_registry() -> tuple[McpToolSpec, ...]:
     """Build and invariant-check the complete declarative model-facing MCP tool registry."""
     specs = (
         _hot_specs()
         + _workflow_specs()
+        + _playbook_specs()
         + _evidence_and_verify_specs()
         + _gov_and_attestation_specs()
         + _inbox_replay_arena_specs()

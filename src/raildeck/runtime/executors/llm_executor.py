@@ -14,12 +14,17 @@ from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from raildeck.contracts import ToolAction, ToolEffect
+from raildeck.runtime.context.budgeter import ContextBudgetConfig, ContextBudgeter
+from raildeck.runtime.context.compiler import CompiledContextPack, ContextCompiler
 from raildeck.runtime.executors.errors import ClassifiedError, ErrorClass, classify_error
 from raildeck.runtime.executors.guards import PeerAntiLoopGuard
 from raildeck.runtime.worker import StepResult, ToolCallResult, ToolHandler, WorkerStepContext
 
 _MAX_ERROR_BODY_BYTES = 32_768
 _COMPACT_HEADER = "[compacted earlier turns]"
+_PLAYBOOK_BLOCK_KINDS = frozenset(
+    {"operating_standard", "core_role", "stage_playbook", "validator_rubric"}
+)
 
 
 @dataclass(frozen=True)
@@ -279,7 +284,7 @@ class LlmExecutorConfig:
     """Runtime settings for Mode B `LlmStepExecutor`."""
 
     model: str
-    system_prompt: str = "You are a governed Raildeck worker. Use only registered tools."
+    system_prompt: str = ""
     max_turns: int = 8
     max_compactions: int = 2
     compaction_max_chars: int = 12_000
@@ -287,6 +292,8 @@ class LlmExecutorConfig:
     retry_base_delay_seconds: float = 0.01
     anti_loop_max_duplicates: int = 3
     anti_loop_window_seconds: float = 60.0
+    budget_config: ContextBudgetConfig | None = None
+    context_compiler: ContextCompiler | None = None
 
 
 @dataclass
@@ -298,6 +305,9 @@ class _LoopTotals:
     compactions: int = 0
     deduped_call_ids: list[str] = field(default_factory=list)
     seen_call_ids: set[str] = field(default_factory=set)
+    compacted_refs: list[str] = field(default_factory=list)
+    playbook_uris: tuple[str, ...] = ()
+    context_pack_sha256: str = ""
 
     def add_usage(self, resp: LlmResponse) -> None:
         self.input_tokens += resp.input_tokens
@@ -331,16 +341,23 @@ def _missing_tool_handler(action: ToolAction) -> dict[str, Any]:
     raise KeyError(f"No handler registered for tool '{action.tool_name}'")
 
 
-def _build_task_prompt(ctx: WorkerStepContext) -> str:
+def _build_task_prompt(
+    ctx: WorkerStepContext, pack: CompiledContextPack | None = None
+) -> str:
     lines = [
         f"Stage: {ctx.task.stage}",
         f"Role: {ctx.task.role.value}",
-        f"Task: {ctx.task.title}",
+        f"Task: {ctx.redactor.redact(ctx.task.title)}",
         f"Workspace: {ctx.run.workspace_root}",
     ]
-    for msg in ctx.unread_messages:
-        lines.append(f"Inbox [{msg.kind}] from {msg.sender}: {ctx.redactor.redact(msg.body)}")
-    return "\n".join(lines)
+    if pack is not None:
+        for block in pack.context_blocks:
+            if block.kind not in _PLAYBOOK_BLOCK_KINDS and block.kind != "task_objective":
+                lines.append(block.text)
+    else:
+        for msg in ctx.unread_messages:
+            lines.append(f"Inbox [{msg.kind}] from {msg.sender}: {ctx.redactor.redact(msg.body)}")
+    return "\n\n".join(lines)
 
 
 def _tool_result_message(call_id: str, res: ToolCallResult) -> LlmMessage:
@@ -395,6 +412,9 @@ class LlmStepExecutor:
                 "infra_retries": totals.infra_retries,
                 "compactions": totals.compactions,
                 "deduped_call_ids": list(totals.deduped_call_ids),
+                "compacted_refs": list(totals.compacted_refs),
+                "playbook_uris": list(totals.playbook_uris),
+                "context_pack_sha256": totals.context_pack_sha256,
             },
             cost_usd=totals.cost_usd,
             input_tokens=totals.input_tokens,
@@ -472,19 +492,42 @@ class LlmStepExecutor:
                 return ctx.breaker.check().reason, True
         return None, False
 
+    def _compile_step_context(
+        self, ctx: WorkerStepContext, totals: _LoopTotals
+    ) -> tuple[str, CompiledContextPack | None]:
+        compiler = self._config.context_compiler or ContextCompiler(
+            budget_config=self._config.budget_config
+        )
+        try:
+            pack = compiler.compile_for_step(ctx)
+        except Exception:  # noqa: BLE001
+            fb = self._config.system_prompt or "You are a governed Raildeck worker."
+            return fb, None
+        totals.playbook_uris = pack.playbook_uris
+        totals.context_pack_sha256 = pack.pack_sha256
+        totals.compacted_refs.extend(r.evidence_id for r in pack.compacted_refs)
+        sys_prompt = pack.system_prompt
+        if self._config.system_prompt:
+            sys_prompt = f"{sys_prompt}\n\n## Executor Addendum\n{self._config.system_prompt}"
+        return sys_prompt, pack
+
     async def execute(self, ctx: WorkerStepContext) -> StepResult:
         """Run bounded multi-turn LLM loop gating every tool call through `ctx.invoke_tool`."""
         t0, totals = time.monotonic(), _LoopTotals()
+        sys_prompt, pack = self._compile_step_context(ctx, totals)
+        budgeter = ContextBudgeter(
+            self._config.budget_config,
+            evidence_store=getattr(ctx.deps, "evidence_store", None),
+            run_id=ctx.run.run_id,
+        )
         messages = [
-            LlmMessage(role="system", content=self._config.system_prompt),
-            LlmMessage(role="user", content=_build_task_prompt(ctx)),
+            LlmMessage(role="system", content=sys_prompt),
+            LlmMessage(role="user", content=_build_task_prompt(ctx, pack)),
         ]
         for turn in range(self._config.max_turns):
             resp, messages, err = await self._call_with_recovery(messages, totals)
             if err is not None or resp is None:
-                c = err or ClassifiedError(
-                    ErrorClass.CONTENT_ERROR, False, False, None, "No response"
-                )
+                c = err or ClassifiedError(ErrorClass.CONTENT_ERROR, False, False, None, "No resp")
                 need_in = c.error_class in {ErrorClass.BILLING_QUOTA, ErrorClass.AUTH_ERROR}
                 return self._result(
                     ctx, totals, t0, (c.message, False, c.message, c.retryable_infra, need_in)
@@ -502,10 +545,14 @@ class LlmStepExecutor:
             messages.append(
                 LlmMessage(role="assistant", content=resp.content, tool_calls=tuple(unique))
             )
-            stop_reason, need_in = await self._run_tool_turn(ctx, unique, messages)
-            if stop_reason is not None:
-                outcome = (stop_reason, False, stop_reason, False, need_in)
-                return self._result(ctx, totals, t0, outcome)
+            stop, need_in = await self._run_tool_turn(ctx, unique, messages)
+            if stop is not None:
+                return self._result(ctx, totals, t0, (stop, False, stop, False, need_in))
+            comp = budgeter.compact_messages(messages)
+            if comp.pressure == "compacted" and comp.compacted_refs:
+                messages = list(comp.messages)
+                totals.compactions += 1
+                totals.compacted_refs.extend(r.evidence_id for r in comp.compacted_refs)
 
         return self._result(
             ctx, totals, t0, ("Exceeded max LLM turns", False, "max_turns_exceeded", False, False)

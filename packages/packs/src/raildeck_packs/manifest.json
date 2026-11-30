@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "spdx_allowlist": [
     "Apache-2.0",
     "BSD-2-Clause",
@@ -8,23 +8,497 @@
     "ISC",
     "MIT"
   ],
-  "EXCLUDED_SKILLS": {
+  "EXCLUDED_AUDIT": {
+    "algorithmic-art": {
+      "category": "off_topic",
+      "reason": "Generative p5.js art demo; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "autoplan": {
+      "category": "obsolete_harness",
+      "reason": "Reads hardcoded gstack skill paths from disk and auto-approves decisions bypassing Raildeck DecisionQueue.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "bounty-hunting": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy bash command collection superseded by security-owasp and code-review-pr.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "brand-guidelines": {
+      "category": "off_topic",
+      "reason": "Applies vendor-specific Anthropic brand colors/typography; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "browse": {
+      "category": "obsolete_harness",
+      "reason": "Requires bundled gstack headless browse binary daemon; superseded by Raildeck computer-use runtime.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "canvas-design": {
+      "category": "off_topic_bloat",
+      "reason": "Poster/art generator carrying 5.4 MiB of binary fonts; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "careful": {
+      "category": "kernel_superseded",
+      "reason": "Prompt/bash destructive-command warning superseded deterministically by Raildeck PolicyBroker and rdk-hook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "claude-api": {
+      "category": "vendor_specific",
+      "reason": "Vendor-specific Anthropic SDK guide; off-topic for harness-agnostic Raildeck SDLC packs.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "connect-chrome": {
+      "category": "obsolete_harness",
+      "reason": "Launches external gstack Chrome side-panel daemon for Codex; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "cso": {
+      "category": "deduplicated",
+      "reason": "Duplicate of security-owasp Chief Security Officer audit playbook; consolidated into security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
     "docx": {
+      "category": "proprietary_license",
       "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
       "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "domain-adaptation": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy RStack reference bundle superseded by Raildeck profiles and stage playbooks.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "freeze": {
+      "category": "kernel_superseded",
+      "reason": "Session directory lock superseded deterministically by Raildeck monotonic allowed_paths and PolicyBroker.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "gstack-upgrade": {
+      "category": "obsolete_harness",
+      "reason": "Coupled to external gstack updater; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "guard": {
+      "category": "kernel_superseded",
+      "reason": "Combined /careful + /freeze prompt guardrail superseded by Raildeck PolicyBroker default-deny kernel.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "internal-comms": {
+      "category": "off_topic",
+      "reason": "Non-SDLC corporate newsletter/status memo templates; off-topic for engineering governance.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "land-and-deploy": {
+      "category": "sod_bypass",
+      "reason": "Auto-merges PRs and deploys directly via shell loop, bypassing Raildeck G3 adjudicator gates and SoD.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "learn": {
+      "category": "obsolete_harness",
+      "reason": "Manages legacy gstack/rstack JSONL learnings files; superseded by Raildeck EvidenceStore & OKF.",
+      "detected_license": "MIT",
       "permanent": true
     },
     "pdf": {
+      "category": "proprietary_license",
       "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
       "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "pipeline": {
+      "category": "kernel_superseded",
+      "reason": "Legacy RStack agent_chain/contract_protocol reference bundle superseded by Raildeck DAG kernel.",
+      "detected_license": "MIT",
       "permanent": true
     },
     "pptx": {
+      "category": "proprietary_license",
       "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
       "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
       "permanent": true
     },
+    "prompt-engineering": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy Codex/gstack agent-authoring wizard; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "qa-testing": {
+      "category": "sod_bypass",
+      "reason": "Mutating QA fix-and-commit loop mixes builder and validator roles; replaced by read-only qa-only + Maker/Checker stages.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "sdlc-process": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy RStack process reference bundle superseded by Raildeck core stage playbooks.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "sdlc-resume": {
+      "category": "kernel_superseded",
+      "reason": "Legacy .rstack/runs/ shell resume workflow superseded by Raildeck SQLite TaskStore and run_status.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "setup-browser-cookies": {
+      "category": "obsolete_harness",
+      "reason": "Imports cookies into legacy gstack browse daemon; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "setup-deploy": {
+      "category": "sod_bypass",
+      "reason": "Configures legacy /land-and-deploy automation; replaced by Raildeck stage 09-deployment playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "ship": {
+      "category": "sod_bypass",
+      "reason": "Executes raw git push, PR creation, and release steps directly, bypassing Raildeck G3 human release gates and SoD.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "skill-creator": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy Codex skill packaging wizard; obsolete in Raildeck.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "skill-template": {
+      "category": "legacy_wrapper",
+      "reason": "Minimal starter template stub; not a production domain playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "slack-gif-creator": {
+      "category": "off_topic",
+      "reason": "Creates animated Slack GIFs; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "source-command-analyze-coverage": {
+      "category": "legacy_shim",
+      "reason": "Thin Claude/Codex slash-command shim; replaced by analyzing-test-coverage.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-audit-report": {
+      "category": "legacy_shim",
+      "reason": "Thin Claude/Codex slash-command shim; replaced by security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-check-owasp": {
+      "category": "legacy_shim",
+      "reason": "304-byte slash-command shim; replaced by security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-compliance-docs-generate": {
+      "category": "legacy_shim",
+      "reason": "Legacy slash-command shim; replaced by Raildeck compliance packs and stage 13 playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-prime": {
+      "category": "legacy_shim",
+      "reason": "Thin session-priming shim superseded by Raildeck ContextCompiler and stage 00-environment.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "template-skill": {
+      "category": "legacy_wrapper",
+      "reason": "183-byte placeholder template stub; not a production domain playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "theme-factory": {
+      "category": "off_topic",
+      "reason": "Slide/poster visual theme styling toolkit; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "unfreeze": {
+      "category": "kernel_superseded",
+      "reason": "Clears legacy /freeze boundary; superseded by Raildeck PolicyBroker scope enforcement.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "web-artifacts-builder": {
+      "category": "vendor_specific",
+      "reason": "Vendor-specific Codex.ai HTML artifact builder; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
     "xlsx": {
+      "category": "proprietary_license",
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    }
+  },
+  "EXCLUDED_SKILLS": {
+    "algorithmic-art": {
+      "category": "off_topic",
+      "reason": "Generative p5.js art demo; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "autoplan": {
+      "category": "obsolete_harness",
+      "reason": "Reads hardcoded gstack skill paths from disk and auto-approves decisions bypassing Raildeck DecisionQueue.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "bounty-hunting": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy bash command collection superseded by security-owasp and code-review-pr.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "brand-guidelines": {
+      "category": "off_topic",
+      "reason": "Applies vendor-specific Anthropic brand colors/typography; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "browse": {
+      "category": "obsolete_harness",
+      "reason": "Requires bundled gstack headless browse binary daemon; superseded by Raildeck computer-use runtime.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "canvas-design": {
+      "category": "off_topic_bloat",
+      "reason": "Poster/art generator carrying 5.4 MiB of binary fonts; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "careful": {
+      "category": "kernel_superseded",
+      "reason": "Prompt/bash destructive-command warning superseded deterministically by Raildeck PolicyBroker and rdk-hook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "claude-api": {
+      "category": "vendor_specific",
+      "reason": "Vendor-specific Anthropic SDK guide; off-topic for harness-agnostic Raildeck SDLC packs.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "connect-chrome": {
+      "category": "obsolete_harness",
+      "reason": "Launches external gstack Chrome side-panel daemon for Codex; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "cso": {
+      "category": "deduplicated",
+      "reason": "Duplicate of security-owasp Chief Security Officer audit playbook; consolidated into security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "docx": {
+      "category": "proprietary_license",
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "domain-adaptation": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy RStack reference bundle superseded by Raildeck profiles and stage playbooks.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "freeze": {
+      "category": "kernel_superseded",
+      "reason": "Session directory lock superseded deterministically by Raildeck monotonic allowed_paths and PolicyBroker.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "gstack-upgrade": {
+      "category": "obsolete_harness",
+      "reason": "Coupled to external gstack updater; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "guard": {
+      "category": "kernel_superseded",
+      "reason": "Combined /careful + /freeze prompt guardrail superseded by Raildeck PolicyBroker default-deny kernel.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "internal-comms": {
+      "category": "off_topic",
+      "reason": "Non-SDLC corporate newsletter/status memo templates; off-topic for engineering governance.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "land-and-deploy": {
+      "category": "sod_bypass",
+      "reason": "Auto-merges PRs and deploys directly via shell loop, bypassing Raildeck G3 adjudicator gates and SoD.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "learn": {
+      "category": "obsolete_harness",
+      "reason": "Manages legacy gstack/rstack JSONL learnings files; superseded by Raildeck EvidenceStore & OKF.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "pdf": {
+      "category": "proprietary_license",
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "pipeline": {
+      "category": "kernel_superseded",
+      "reason": "Legacy RStack agent_chain/contract_protocol reference bundle superseded by Raildeck DAG kernel.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "pptx": {
+      "category": "proprietary_license",
+      "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
+      "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
+      "permanent": true
+    },
+    "prompt-engineering": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy Codex/gstack agent-authoring wizard; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "qa-testing": {
+      "category": "sod_bypass",
+      "reason": "Mutating QA fix-and-commit loop mixes builder and validator roles; replaced by read-only qa-only + Maker/Checker stages.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "sdlc-process": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy RStack process reference bundle superseded by Raildeck core stage playbooks.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "sdlc-resume": {
+      "category": "kernel_superseded",
+      "reason": "Legacy .rstack/runs/ shell resume workflow superseded by Raildeck SQLite TaskStore and run_status.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "setup-browser-cookies": {
+      "category": "obsolete_harness",
+      "reason": "Imports cookies into legacy gstack browse daemon; obsolete in Raildeck.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "setup-deploy": {
+      "category": "sod_bypass",
+      "reason": "Configures legacy /land-and-deploy automation; replaced by Raildeck stage 09-deployment playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "ship": {
+      "category": "sod_bypass",
+      "reason": "Executes raw git push, PR creation, and release steps directly, bypassing Raildeck G3 human release gates and SoD.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "skill-creator": {
+      "category": "legacy_wrapper",
+      "reason": "Legacy Codex skill packaging wizard; obsolete in Raildeck.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "skill-template": {
+      "category": "legacy_wrapper",
+      "reason": "Minimal starter template stub; not a production domain playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "slack-gif-creator": {
+      "category": "off_topic",
+      "reason": "Creates animated Slack GIFs; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "source-command-analyze-coverage": {
+      "category": "legacy_shim",
+      "reason": "Thin Claude/Codex slash-command shim; replaced by analyzing-test-coverage.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-audit-report": {
+      "category": "legacy_shim",
+      "reason": "Thin Claude/Codex slash-command shim; replaced by security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-check-owasp": {
+      "category": "legacy_shim",
+      "reason": "304-byte slash-command shim; replaced by security-owasp.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-compliance-docs-generate": {
+      "category": "legacy_shim",
+      "reason": "Legacy slash-command shim; replaced by Raildeck compliance packs and stage 13 playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "source-command-prime": {
+      "category": "legacy_shim",
+      "reason": "Thin session-priming shim superseded by Raildeck ContextCompiler and stage 00-environment.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "template-skill": {
+      "category": "legacy_wrapper",
+      "reason": "183-byte placeholder template stub; not a production domain playbook.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "theme-factory": {
+      "category": "off_topic",
+      "reason": "Slide/poster visual theme styling toolkit; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "unfreeze": {
+      "category": "kernel_superseded",
+      "reason": "Clears legacy /freeze boundary; superseded by Raildeck PolicyBroker scope enforcement.",
+      "detected_license": "MIT",
+      "permanent": true
+    },
+    "web-artifacts-builder": {
+      "category": "vendor_specific",
+      "reason": "Vendor-specific Codex.ai HTML artifact builder; off-topic for enterprise SDLC.",
+      "detected_license": "Apache-2.0",
+      "permanent": true
+    },
+    "xlsx": {
+      "category": "proprietary_license",
       "reason": "Anthropic All-Rights-Reserved proprietary license (non-SPDX-allowlisted; prohibits redistribution and derivative works).",
       "detected_license": "Proprietary (Anthropic All-Rights-Reserved)",
       "permanent": true
@@ -35,7 +509,7 @@
       "id": "attestations",
       "name": "attestations",
       "title": "Attestation Envelopes",
-      "description": "Wraps builder, validator, and release-readiness evidence in DSSE-style envelopes (#73): subject checksums make post-hoc edits detectable, producer identity says who did the work.",
+      "description": "Wraps builder, validator, and release-readiness evidence in DSSE-style envelopes so subject checksums detect post-hoc edits and producer identity records who performed the work.",
       "enforcement": "warning",
       "stage_ids": [
         "07-code",
@@ -55,7 +529,7 @@
       "id": "compliance-iso-42001",
       "name": "compliance-iso-42001",
       "title": "Compliance Mapping: ISO/IEC 42001",
-      "description": "A documentation pack mapping ISO/IEC 42001:2023 AI management system clauses onto the RStack artifacts that evidence them. No new enforcement \u2014 it makes existing evidence citable.",
+      "description": "Maps ISO/IEC 42001:2023 AI Management System (AIMS) clauses onto verifiable Raildeck EvidenceStore, ApprovalStore, and PolicyBroker artifacts.",
       "enforcement": "advisory",
       "stage_ids": [
         "04-planning",
@@ -67,13 +541,16 @@
         "compliance-mapping"
       ],
       "license": "MIT",
-      "source_kind": "governance_pack"
+      "source_kind": "governance_pack",
+      "content_path": "content/compliance/iso-42001.md",
+      "sha256": "bc020226f47923410e649f8ff187b686e735da778af0a9757971a652cf81558a",
+      "bytes_len": 3372
     },
     {
       "id": "compliance-nist-ai-rmf",
       "name": "compliance-nist-ai-rmf",
       "title": "Compliance Mapping: NIST AI RMF",
-      "description": "A documentation pack mapping NIST AI Risk Management Framework functions (GOVERN / MAP / MEASURE / MANAGE) onto the RStack artifacts that evidence them. No new enforcement \u2014 it.",
+      "description": "Maps NIST AI Risk Management Framework 1.0 functions (GOVERN, MAP, MEASURE, MANAGE) onto verifiable Raildeck governance and evidence artifacts.",
       "enforcement": "advisory",
       "stage_ids": [
         "02-requirements",
@@ -85,13 +562,16 @@
         "compliance-mapping"
       ],
       "license": "MIT",
-      "source_kind": "governance_pack"
+      "source_kind": "governance_pack",
+      "content_path": "content/compliance/nist-ai-rmf.md",
+      "sha256": "459970dd5a9f59e789e1f29dd327a528a4f419d11b2dfc3f2c98f44ade20c191",
+      "bytes_len": 2894
     },
     {
       "id": "cross-harness-review",
       "name": "cross-harness-review",
       "title": "Cross-Harness Review Independence",
-      "description": "The same model/harness that builds a change must not be the only actor validating it (#72). Contracts record producer identity (agent, harness, model); the review_policy.",
+      "description": "Enforces Maker/Checker independence so the same agent, harness, or model that builds a change cannot be the sole actor validating or releasing it.",
       "enforcement": "warning",
       "stage_ids": [
         "07-code",
@@ -108,8 +588,8 @@
     {
       "id": "dor-basic",
       "name": "dor-basic",
-      "title": "Definition-of-Ready (advisory)",
-      "description": "Front-loads product/architecture/budget decisions into the decision queue and reports readiness before build work starts, without blocking. The lightest useful gate: teams see.",
+      "title": "Definition-of-Ready (Advisory)",
+      "description": "Front-loads product, architecture, and budget decisions into Raildeck DecisionQueueStore and reports readiness before build execution without blocking.",
       "enforcement": "advisory",
       "stage_ids": [
         "02-requirements",
@@ -125,8 +605,8 @@
     {
       "id": "dor-enterprise",
       "name": "dor-enterprise",
-      "title": "Definition-of-Ready (blocking)",
-      "description": "The same decision queue and readiness report as dor-basic, but pending required decisions BLOCK build preparation. Unresolved product, security, or budget choices stop the.",
+      "title": "Definition-of-Ready (Blocking)",
+      "description": "Blocks build preparation while required product, architecture, security, or budget decisions remain unresolved in Raildeck DecisionQueueStore.",
       "enforcement": "blocking",
       "stage_ids": [
         "02-requirements",
@@ -146,7 +626,7 @@
       "id": "drift-detection",
       "name": "drift-detection",
       "title": "Traceability Drift Detection",
-      "description": "Scans a run's existing .rstack artifacts (#74) for broken evidence chains: requirements no task references, completed work without contracts, PASS verdicts without evidence.",
+      "description": "Scans Raildeck EvidenceStore and TaskStore ledgers for broken evidence chains, unreferenced requirements, missing contracts, and unverified PASS verdicts.",
       "enforcement": "warning",
       "stage_ids": [
         "04-planning",
@@ -165,7 +645,7 @@
       "id": "untrusted-pr-gate",
       "name": "untrusted-pr-gate",
       "title": "Untrusted Contributor PR Gate",
-      "description": "A supply-chain boundary for public contributions (#75): changes from outside the maintainer trust circle to workflows, package metadata, or the harness core are blocked or.",
+      "description": "Enforces a supply-chain trust boundary for external contributions touching workflows, package metadata, or core harness security boundaries.",
       "enforcement": "blocking",
       "stage_ids": [
         "07-code",
@@ -181,685 +661,2043 @@
       "source_kind": "governance_pack"
     }
   ],
-  "skills": [
+  "compliance_maps": [
     {
-      "id": "algorithmic-art",
-      "name": "algorithmic-art",
-      "description": "Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code.",
-      "stage_ids": [
-        "07-code"
+      "id": "compliance-iso-42001",
+      "aliases": [
+        "iso-42001"
       ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "architecture-design",
-      "name": "architecture-design",
-      "description": "Collection of 15 architecture design skills (analyzing-database-indexes, analyzing-query-performance, api-contract, api-design, ...).",
+      "name": "compliance-iso-42001",
+      "title": "Compliance Mapping: ISO/IEC 42001",
+      "description": "Maps ISO/IEC 42001:2023 AI Management System (AIMS) clauses onto verifiable Raildeck EvidenceStore, ApprovalStore, and PolicyBroker artifacts.",
       "stage_ids": [
-        "06-architecture"
-      ],
-      "license": "MIT",
-      "source_kind": "skill_collection"
-    },
-    {
-      "id": "automation",
-      "name": "automation",
-      "description": "Collection of 9 automation skills (agent-sort, bash-linux, bash-scripting, bottleneck-detector, ...).",
-      "stage_ids": [
-        "00-environment",
-        "07-code"
-      ],
-      "license": "MIT",
-      "source_kind": "skill_collection"
-    },
-    {
-      "id": "autoplan",
-      "name": "autoplan",
-      "description": "Auto-review pipeline \u2014 reads the full CEO, design, and eng review skills from disk and runs them sequentially with auto-decisions using 6 decision principles.",
-      "stage_ids": [
-        "02-requirements",
         "04-planning",
-        "06-architecture"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "benchmark",
-      "name": "benchmark",
-      "description": "Performance regression detection using the browse daemon. Establishes baselines for page load times, Core Web Vitals, and resource sizes. Compares.",
-      "stage_ids": [
-        "08-testing",
-        "14-cost-estimation"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "bounty-hunting",
-      "name": "bounty-hunting",
-      "description": "A comprehensive set of strategies, bash commands, and scripts for hunting down and fixing code smells, lint errors, performance bottlenecks, and configuration.",
-      "stage_ids": [
-        "08-testing",
-        "12-security-threat-model"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "brand-guidelines",
-      "name": "brand-guidelines",
-      "description": "Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel. Use it when brand.",
-      "stage_ids": [
-        "03-documentation",
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "browse",
-      "name": "browse",
-      "description": "Fast headless browser for QA testing and site dogfooding. Navigate any URL, interact with elements, verify page state, diff before/after actions, take.",
-      "stage_ids": [
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "canary",
-      "name": "canary",
-      "description": "Post-deploy canary monitoring. Watches the live app for console errors, performance regressions, and page failures using the browse daemon. Takes periodic.",
-      "stage_ids": [
-        "09-deployment",
-        "11-feedback-loop"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "canvas-design",
-      "name": "canvas-design",
-      "description": "Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "careful",
-      "name": "careful",
-      "description": "Safety guardrails for destructive commands. Warns before rm -rf, DROP TABLE, force-push, git reset --hard, kubectl delete, and similar destructive operations.",
-      "stage_ids": [
-        "12-security-threat-model"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "claude-api",
-      "name": "claude-api",
-      "description": "Build apps with the Claude API or Anthropic SDK. TRIGGER when: code imports `anthropic`/`@anthropic-ai/sdk`/`claude_agent_sdk`, or user asks to use Claude.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "code-patterns",
-      "name": "code-patterns",
-      "description": "Collection of 10 code patterns skills (angular, browser-extension-builder, cc-skill-coding-standards, d3-viz, ...).",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "MIT",
-      "source_kind": "skill_collection"
-    },
-    {
-      "id": "code-review-pr",
-      "name": "code-review-pr",
-      "description": "Pre-landing PR review. Analyzes diff against the base branch for SQL safety, LLM trust boundary violations, conditional side effects, and other structural.",
-      "stage_ids": [
-        "07-code",
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "connect-chrome",
-      "name": "connect-chrome",
-      "description": "Launch real Chrome controlled by gstack with the Side Panel extension auto-loaded. One command: connects Codex to a visible Chrome window where you can watch.",
-      "stage_ids": [
-        "00-environment",
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "cso",
-      "name": "cso",
-      "description": "Chief Security Officer mode. Infrastructure-first security audit: secrets archaeology, dependency supply chain, CI/CD pipeline security, LLM/AI security.",
-      "stage_ids": [
+        "10-summary",
         "12-security-threat-model",
         "13-compliance-checker"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "compliance_map",
+      "content_path": "content/compliance/iso-42001.md",
+      "sha256": "bc020226f47923410e649f8ff187b686e735da778af0a9757971a652cf81558a",
+      "bytes_len": 3372
     },
     {
-      "id": "design-consultation",
-      "name": "design-consultation",
-      "description": "Design consultation: understands your product, researches the landscape, proposes a complete design system (aesthetic, typography, color, layout, spacing.",
+      "id": "compliance-nist-ai-rmf",
+      "aliases": [
+        "nist-ai-rmf"
+      ],
+      "name": "compliance-nist-ai-rmf",
+      "title": "Compliance Mapping: NIST AI RMF",
+      "description": "Maps NIST AI Risk Management Framework 1.0 functions (GOVERN, MAP, MEASURE, MANAGE) onto verifiable Raildeck governance and evidence artifacts.",
       "stage_ids": [
-        "06-architecture"
+        "02-requirements",
+        "04-planning",
+        "12-security-threat-model",
+        "13-compliance-checker"
       ],
       "license": "MIT",
-      "source_kind": "skill"
-    },
+      "source_kind": "compliance_map",
+      "content_path": "content/compliance/nist-ai-rmf.md",
+      "sha256": "459970dd5a9f59e789e1f29dd327a528a4f419d11b2dfc3f2c98f44ade20c191",
+      "bytes_len": 2894
+    }
+  ],
+  "skills": [
     {
-      "id": "design-review",
-      "name": "design-review",
-      "description": "Designer's eye QA: finds visual inconsistency, spacing issues, hierarchy problems, AI slop patterns, and slow interactions \u2014 then fixes them. Iteratively.",
-      "stage_ids": [
-        "06-architecture",
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "design-shotgun",
-      "name": "design-shotgun",
-      "description": "Design shotgun: generate multiple AI design variants, open a comparison board, collect structured feedback, and iterate. Standalone design exploration you can.",
-      "stage_ids": [
-        "06-architecture"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "devops-deployment",
-      "name": "devops-deployment",
-      "description": "Collection of 13 devops deployment skills (acceptance-orchestrator, ansible-playbook-creator, appdeploy, architecture-decision-records, ...).",
+      "id": "acceptance-orchestrator",
+      "name": "acceptance-orchestrator",
+      "description": "Use when a coding task should be driven end-to-end from issue intake through implementation, review, deployment, and acceptance verification with minimal human re-intervention.",
       "stage_ids": [
         "09-deployment"
       ],
       "license": "MIT",
-      "source_kind": "skill_collection"
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/acceptance-orchestrator.md",
+      "sha256": "b536c3bba3272358b369274c95c7102c75e6c0fd302b37598d508953ed382771",
+      "bytes_len": 3014
     },
     {
-      "id": "doc-coauthoring",
-      "name": "doc-coauthoring",
-      "description": "Guide users through a structured workflow for co-authoring documentation. Use when user wants to write documentation, proposals, technical specs, decision.",
-      "stage_ids": [
-        "03-documentation"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "document-release",
-      "name": "document-release",
-      "description": "Post-ship documentation update. Reads all project docs, cross-references the diff, updates README/ARCHITECTURE/CONTRIBUTING/AGENTS.md to match what shipped.",
-      "stage_ids": [
-        "03-documentation",
-        "10-summary"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "documentation-writing",
-      "name": "documentation-writing",
-      "description": "Collection of 10 documentation writing skills (api-documentation, architecture-doc-creator, changelog-generator, crafting-effective-readmes, ...).",
-      "stage_ids": [
-        "03-documentation"
-      ],
-      "license": "MIT",
-      "source_kind": "skill_collection"
-    },
-    {
-      "id": "domain-adaptation",
-      "name": "domain-adaptation",
-      "description": "Reference bundle for domain adaptation (domain_rules).",
-      "stage_ids": [
-        "00-environment",
-        "02-requirements"
-      ],
-      "license": "MIT",
-      "source_kind": "reference_bundle"
-    },
-    {
-      "id": "freeze",
-      "name": "freeze",
-      "description": "Restrict file edits to a specific directory for the session. Blocks Edit and Write outside the allowed path. Use when debugging to prevent accidentally.",
-      "stage_ids": [
-        "12-security-threat-model"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "frontend-design",
-      "name": "frontend-design",
-      "description": "Create distinctive, production-grade frontend interfaces with high design quality. Use this skill when the user asks to build web components, pages.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "gstack-upgrade",
-      "name": "gstack-upgrade",
-      "description": "Upgrade gstack to the latest version. Detects global vs vendored install, runs the upgrade, and shows what's new. Use when asked to \"upgrade gstack\", \"update.",
-      "stage_ids": [
-        "00-environment"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "guard",
-      "name": "guard",
-      "description": "Full safety mode: destructive command warnings + directory-scoped edits. Combines /careful (warns before rm -rf, DROP TABLE, force-push, etc.) with /freeze.",
-      "stage_ids": [
-        "12-security-threat-model"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "internal-comms",
-      "name": "internal-comms",
-      "description": "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Codex should use this skill whenever.",
-      "stage_ids": [
-        "03-documentation",
-        "10-summary"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "investigate",
-      "name": "investigate",
-      "description": "Systematic debugging with root cause investigation. Four phases: investigate, analyze, hypothesize, implement. Iron Law: no fixes without root cause. Use when.",
-      "stage_ids": [
-        "08-testing",
-        "11-feedback-loop"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "land-and-deploy",
-      "name": "land-and-deploy",
-      "description": "Land and deploy workflow. Merges the PR, waits for CI and deploy, verifies production health via canary checks. Takes over after /ship creates the PR. Use.",
-      "stage_ids": [
-        "09-deployment"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "learn",
-      "name": "learn",
-      "description": "Manage project learnings. Review, search, prune, and export what gstack has learned across sessions. Use when asked to \"what have we learned\", \"show.",
-      "stage_ids": [
-        "11-feedback-loop"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "mcp-builder",
-      "name": "mcp-builder",
-      "description": "Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "office-hours",
-      "name": "office-hours",
-      "description": "YC Office Hours \u2014 two modes. Startup mode: six forcing questions that expose demand reality, status quo, desperate specificity, narrowest wedge, observation.",
-      "stage_ids": [
-        "01-transcript",
-        "02-requirements"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "performance-monitoring",
-      "name": "performance-monitoring",
-      "description": "Collection of 12 performance monitoring skills (aggregating-performance-metrics, application-profiler, benchmark-suite-creator, bundle-size-analyzer, ...).",
+      "id": "aggregating-performance-metrics",
+      "name": "aggregating-performance-metrics",
+      "description": "Aggregate and centralize performance metrics from applications, systems, databases, caches, and services. Use when consolidating monitoring data from multiple sources.",
       "stage_ids": [
         "08-testing",
         "14-cost-estimation"
       ],
       "license": "MIT",
-      "source_kind": "skill_collection"
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/aggregating-performance-metrics.md",
+      "sha256": "b75663eaf455682dddad12658e7be557ab77cf375f9755346a3c1c7ffbd68718",
+      "bytes_len": 4504
     },
     {
-      "id": "pipeline",
-      "name": "pipeline",
-      "description": "Reference bundle for pipeline (agent_chain, contract_protocol, interactive_decision_framework, notification_system, tool_registry).",
-      "stage_ids": [
-        "04-planning"
-      ],
-      "license": "MIT",
-      "source_kind": "reference_bundle"
-    },
-    {
-      "id": "plan-ceo-review",
-      "name": "plan-ceo-review",
-      "description": "CEO/founder-mode plan review. Rethink the problem, find the 10-star product, challenge premises, expand scope when it creates a better product. Four modes.",
-      "stage_ids": [
-        "02-requirements",
-        "04-planning"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "plan-design-review",
-      "name": "plan-design-review",
-      "description": "Designer's eye plan review \u2014 interactive, like CEO and Eng review. Rates each design dimension 0-10, explains what would make it a 10, then fixes the plan to.",
-      "stage_ids": [
-        "02-requirements",
-        "06-architecture"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "plan-eng-review",
-      "name": "plan-eng-review",
-      "description": "Eng manager-mode plan review. Lock in the execution plan \u2014 architecture, data flow, diagrams, edge cases, test coverage, performance. Walks through issues.",
-      "stage_ids": [
-        "04-planning",
-        "06-architecture"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "prompt-engineering",
-      "name": "prompt-engineering",
-      "description": "Wizard for creating well-formatted Codex agents, skills, plugins, and hooks inspired by gstack patterns. Use when creating a new agent, skill, plugin.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "qa-only",
-      "name": "qa-only",
-      "description": "Report-only QA testing. Systematically tests a web application and produces a structured report with health score, screenshots, and repro steps \u2014 but never.",
-      "stage_ids": [
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "qa-testing",
-      "name": "qa-testing",
-      "description": "Systematically QA test a web application and fix bugs found. Runs QA testing, then iteratively fixes bugs in source code, committing each fix atomically and.",
-      "stage_ids": [
-        "08-testing"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "requirements-planning",
-      "name": "requirements-planning",
-      "description": "Collection of 10 requirements planning skills (agile-product-owner, backlog-grooming-assistant, jira, jira-expert, ...).",
+      "id": "agile-product-owner",
+      "name": "agile-product-owner",
+      "description": "Agile product ownership for backlog management and sprint execution. Covers user story writing, acceptance criteria, sprint planning, and velocity tracking.",
       "stage_ids": [
         "02-requirements",
         "04-planning",
         "05-jira"
       ],
       "license": "MIT",
-      "source_kind": "skill_collection"
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/agile-product-owner.md",
+      "sha256": "d483cd342a152dc63d9a608ee8cf2249818c7db899f9de3999aba3347bdb38c6",
+      "bytes_len": 11500
+    },
+    {
+      "id": "ai-regression-testing",
+      "name": "ai-regression-testing",
+      "description": "Regression testing strategies for AI-assisted development. Sandbox-mode API testing without database dependencies, automated bug-check workflows, and patterns to catch AI blind spots where the same model writes and reviews code.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/ai-regression-testing.md",
+      "sha256": "7cb22e450e7d87533c14c258de828cbebbf053515fdc764173bee9d6de111a92",
+      "bytes_len": 11598
+    },
+    {
+      "id": "analyzing-database-indexes",
+      "name": "analyzing-database-indexes",
+      "description": "Process use when you need to work with database indexing. This skill provides index design and optimization with comprehensive guidance and automation. Trigger with phrases like \"create indexes\", \"optimize indexes\", or \"improve query performance\".",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/analyzing-database-indexes.md",
+      "sha256": "3fdbb5a445483808806ceaa23f938fafe980a6b97f55d6eac7c33f578ce93ad5",
+      "bytes_len": 7632
+    },
+    {
+      "id": "analyzing-query-performance",
+      "name": "analyzing-query-performance",
+      "description": "Execute use when you need to work with query optimization. This skill provides query performance analysis with comprehensive guidance and automation. Trigger with phrases like \"optimize queries\", \"analyze performance\", or \"improve query speed\".",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/analyzing-query-performance.md",
+      "sha256": "040539605cccc12b484b48c3bd14e9dbcaa78a95db4e3dbd3ebfffa3f1d32a48",
+      "bytes_len": 6935
+    },
+    {
+      "id": "analyzing-test-coverage",
+      "name": "analyzing-test-coverage",
+      "description": "Analyze code coverage metrics and identify untested code paths. Use when analyzing untested code or coverage gaps. Trigger with phrases like \"analyze coverage\", \"check test coverage\", or \"find untested code\".",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/analyzing-test-coverage.md",
+      "sha256": "e1197976419fdadbfb89b4f90c84853db2a4842f94ded2786d707227072084b8",
+      "bytes_len": 5443
+    },
+    {
+      "id": "angular",
+      "name": "angular",
+      "description": "Modern Angular (v20+) expert with deep knowledge of Signals, Standalone Components, Zoneless applications, SSR/Hydration, and reactive patterns.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/angular.md",
+      "sha256": "6278641ac38ce25fd543ca7096fa5ccf39ff0f7bd9a94441c47ea4479f2afaea",
+      "bytes_len": 20173
+    },
+    {
+      "id": "ansible-playbook-creator",
+      "name": "ansible-playbook-creator",
+      "description": "This skill creates Ansible playbooks for automating configuration management tasks. It generates production-ready, multi-platform playbooks based on user-defined requirements, incorporating best practices and a security-first approach.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/ansible-playbook-creator.md",
+      "sha256": "2e8ae766bc6b2c4ca5593329bd114305729a072190e68b47d7fa1c7c4ba01fbe",
+      "bytes_len": 2581
+    },
+    {
+      "id": "api-contract",
+      "name": "api-contract",
+      "description": "Configure this skill should be used when the user asks about \"API contract\", \"api-contract.md\", \"shared interface\", \"TypeScript interfaces\", \"request response schemas\", \"endpoint design\", or needs guidance on designing contracts that coordinate backend and.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-contract.md",
+      "sha256": "1c337713a7a7a7c69d0c34d9a8c34429dd0df8267ee785a0d3fe604a6f1b7c8e",
+      "bytes_len": 5360
+    },
+    {
+      "id": "api-design",
+      "name": "api-design",
+      "description": "REST API design patterns including resource naming, status codes, pagination, filtering, error responses, versioning, and rate limiting for production APIs.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-design.md",
+      "sha256": "5ae6d6782990423b25096dbac6b081acb6a10a1d1f4e8678ab3e31e0c4339a9f",
+      "bytes_len": 13189
+    },
+    {
+      "id": "api-design-reviewer",
+      "name": "api-design-reviewer",
+      "description": "API Design Reviewer",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-design-reviewer.md",
+      "sha256": "fcc8143f2f17bbbe3d364f40a167a84f70571c7d77a0ee1f36d9983b3659422b",
+      "bytes_len": 12060
+    },
+    {
+      "id": "api-documentation",
+      "name": "api-documentation",
+      "description": "API documentation workflow for generating OpenAPI specs, creating developer guides, and maintaining comprehensive API documentation.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/api-documentation.md",
+      "sha256": "97687c176c2a9c59f4bb2739c39c95629f047dd4e8ca3c11123c50e37a0b4150",
+      "bytes_len": 3085
+    },
+    {
+      "id": "api-endpoint-builder",
+      "name": "api-endpoint-builder",
+      "description": "Builds production-ready REST API endpoints with validation, error handling, authentication, and documentation. Follows best practices for security and scalability.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-endpoint-builder.md",
+      "sha256": "5a60c0d50664d3a055054caef708b1dba2ed4c2304184be3145c0832fe6ba91f",
+      "bytes_len": 7111
+    },
+    {
+      "id": "api-fuzzing-bug-bounty",
+      "name": "api-fuzzing-bug-bounty",
+      "description": "This skill should be used when the user asks to \"test API security\", \"fuzz APIs\", \"find IDOR vulnerabilities\", \"test REST API\", \"test GraphQL\", \"API penetration testing\", \"bug bounty API testing\", or needs guidance on API security assessment techniques.",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/api-fuzzing-bug-bounty.md",
+      "sha256": "2ba0625a929d87e5365716d8c19eae29fa4c52318a2c4012aa8db4c05fc7dd49",
+      "bytes_len": 10376
+    },
+    {
+      "id": "api-integration-specialist",
+      "name": "api-integration-specialist",
+      "description": "Expert in integrating third-party APIs with proper authentication, error handling, rate limiting, and retry logic. Use when integrating REST APIs, GraphQL endpoints, webhooks, or external services.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-integration-specialist.md",
+      "sha256": "6b55607bd5c29f7e8b82bf9f6716a43bac7f38b033960c4c5837c21d7c8c9e3b",
+      "bytes_len": 8918
+    },
+    {
+      "id": "api-patterns",
+      "name": "api-patterns",
+      "description": "API design principles and decision-making. REST vs GraphQL vs tRPC selection, response formats, versioning, pagination.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/api-patterns.md",
+      "sha256": "c18f276e5c6bf3d68721da9b051d84cb64198fe7859f1c9012d7d2858dbbe111",
+      "bytes_len": 2482
+    },
+    {
+      "id": "api-security-best-practices",
+      "name": "api-security-best-practices",
+      "description": "Implement secure API design patterns including authentication, authorization, input validation, rate limiting, and protection against common API vulnerabilities",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/api-security-best-practices.md",
+      "sha256": "a642789859a94a2be3c5d3fe6f43de0c7ff13b97bdbcfc4c154048147239056c",
+      "bytes_len": 23503
+    },
+    {
+      "id": "api-test-suite-builder",
+      "name": "api-test-suite-builder",
+      "description": "API Test Suite Builder",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/api-test-suite-builder.md",
+      "sha256": "7ba6fb15b581b8f8536c5a677711439d221cc7eeb56fe67b24b6c522a007d1b1",
+      "bytes_len": 6293
+    },
+    {
+      "id": "appdeploy",
+      "name": "appdeploy",
+      "description": "Deploy web apps with backend APIs, database, and file storage. Use when the user asks to deploy or publish a website or web app and wants a public URL. Uses HTTP API via curl.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/appdeploy.md",
+      "sha256": "2e9dc2b4721d5b5abcb17a70f609f0c5611b5e302850ac74d1119b318b33207a",
+      "bytes_len": 8958
+    },
+    {
+      "id": "application-profiler",
+      "name": "application-profiler",
+      "description": "This skill enables Codex to profile application performance, analyzing CPU usage, memory consumption, and execution time. It is triggered when the user requests performance analysis, bottleneck identification, or optimization recommendations.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/application-profiler.md",
+      "sha256": "ff2a6e31847e4728366bb8865049ec7e1ecc32b4f60930ba2adc3ffdeae27612",
+      "bytes_len": 2543
+    },
+    {
+      "id": "architecture",
+      "name": "architecture",
+      "description": "Architectural decision-making framework. Requirements analysis, trade-off evaluation, ADR documentation. Use when making architecture decisions or analyzing system design.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/architecture.md",
+      "sha256": "8f8b240e6547fede3f19f586d7ed4285117b00835b2a2d7d7c76a11dba4557ae",
+      "bytes_len": 1820
+    },
+    {
+      "id": "architecture-decision-records",
+      "name": "architecture-decision-records",
+      "description": "Write and maintain Architecture Decision Records (ADRs) following best practices for technical decision documentation. Use when documenting significant technical decisions, reviewing past architect...",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/architecture-decision-records.md",
+      "sha256": "a251022d7041dfe4ea4d45fafba4865e4b669a1aa76ccbd94e2e5fa910d356c7",
+      "bytes_len": 13061
+    },
+    {
+      "id": "atlassian-admin",
+      "name": "atlassian-admin",
+      "description": "Atlassian Administrator for managing and organizing Atlassian products (Jira, Confluence, Bitbucket, Trello), users, permissions, security, integrations, system configuration, and org-wide governance.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/atlassian-admin.md",
+      "sha256": "b292fdf17198546bb915b639171e95dfc3b1b5d8b48b80b633e227998ec360ea",
+      "bytes_len": 12019
+    },
+    {
+      "id": "atlassian-templates",
+      "name": "atlassian-templates",
+      "description": "Atlassian Template and Files Creator/Modifier expert for creating, modifying, and managing Jira and Confluence templates, blueprints, custom layouts, reusable components, and standardized content structures.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/atlassian-templates.md",
+      "sha256": "e0b5b1a153f78d01b0da5692b85345de392f1034b94cf9f4d3cf11b4ade27842",
+      "bytes_len": 9887
+    },
+    {
+      "id": "auditing-access-control",
+      "name": "auditing-access-control",
+      "description": "Audit access control implementations for security vulnerabilities and misconfigurations. Use when reviewing authentication and authorization. Trigger with 'audit access control', 'check permissions', or 'validate authorization'.",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/auditing-access-control.md",
+      "sha256": "0dfc7f2226b430db53c394386acec31379d2d7c490c1e50c34e17a25ba8859ec",
+      "bytes_len": 5867
+    },
+    {
+      "id": "authentication-validator",
+      "name": "authentication-validator",
+      "description": "This skill enables Codex to validate authentication implementations against security best practices and industry standards. It analyzes various authentication methods, including JWT, OAuth, session-based authentication, and API keys.",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/authentication-validator.md",
+      "sha256": "c1095c842fd015e304f3a205d1c72e1896ca95bcd3eb845f27bb43a27e725b8c",
+      "bytes_len": 3032
+    },
+    {
+      "id": "auto-scaling-configurator",
+      "name": "auto-scaling-configurator",
+      "description": "This skill configures auto-scaling policies for applications and infrastructure. It generates production-ready configurations based on user requirements, implementing best practices for scalability and security.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/auto-scaling-configurator.md",
+      "sha256": "75acc780a957062a6a493b024960dec9b1db9c641a8ca0d7edaac1858a77044c",
+      "bytes_len": 2948
+    },
+    {
+      "id": "aws-cost-optimizer",
+      "name": "aws-cost-optimizer",
+      "description": "Comprehensive AWS cost analysis and optimization recommendations using AWS CLI and Cost Explorer",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/aws-cost-optimizer.md",
+      "sha256": "6fc903cd862b592f27eaf608bd1e805dd471aa92216ce6db8e2e21e95be5881b",
+      "bytes_len": 6118
+    },
+    {
+      "id": "aws-iam-best-practices",
+      "name": "aws-iam-best-practices",
+      "description": "IAM policy review, hardening, and least privilege implementation",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/aws-iam-best-practices.md",
+      "sha256": "59164108f990033d83431ec403f935c5db8ea4ea2b46773f8975c3d5ea97f926",
+      "bytes_len": 10107
+    },
+    {
+      "id": "aws-serverless",
+      "name": "aws-serverless",
+      "description": "Specialized skill for building production-ready serverless applications on AWS. Covers Lambda functions, API Gateway, DynamoDB, SQS/SNS event-driven patterns, SAM/CDK deployment, and cold start optimization.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/aws-serverless.md",
+      "sha256": "13831f64e1d2b9707f8d6b0e0ca475b385fe343074a0086008a1a02d950c9003",
+      "bytes_len": 7914
+    },
+    {
+      "id": "aws-solution-architect",
+      "name": "aws-solution-architect",
+      "description": "Design AWS architectures for startups using serverless patterns and IaC templates. Use when asked to design serverless architecture, create CloudFormation templates, optimize AWS costs, set up CI/CD pipelines, or migrate to AWS.",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/aws-solution-architect.md",
+      "sha256": "2828dcc911690c65338a674098b088783d887905d3779240f33b47b3a2ee3b1f",
+      "bytes_len": 10102
+    },
+    {
+      "id": "backend-dev-guidelines",
+      "name": "backend-dev-guidelines",
+      "description": "Comprehensive backend development guide for Node.js/Express/TypeScript microservices.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/backend-dev-guidelines.md",
+      "sha256": "60406201a0b039d41e67fd88e078ddf6d66be6fb8cbc028f57163c17b680b7a3",
+      "bytes_len": 7834
+    },
+    {
+      "id": "backend-patterns",
+      "name": "backend-patterns",
+      "description": "Backend architecture patterns, API design, database optimization, and server-side best practices for Node.js, Express, and Next.js API routes.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/backend-patterns.md",
+      "sha256": "42799e9aa5a2e3e80c84d9c4f1fa52de28e2b060844c0a9f6dd7c9ecf268253d",
+      "bytes_len": 13910
+    },
+    {
+      "id": "backup-strategy-implementor",
+      "name": "backup-strategy-implementor",
+      "description": "This skill implements backup strategies for databases and applications. It generates configuration files and setup code to ensure data protection and disaster recovery.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/backup-strategy-implementor.md",
+      "sha256": "6174b0db4f884b40ad4a2764a95e3aea1d8018afffa1f989d31429401b83bb38",
+      "bytes_len": 2795
+    },
+    {
+      "id": "bash-linux",
+      "name": "bash-linux",
+      "description": "Bash/Linux terminal patterns. Critical commands, piping, error handling, scripting. Use when working on macOS or Linux systems.",
+      "stage_ids": [
+        "00-environment",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "automation",
+      "content_path": "content/skills/bash-linux.md",
+      "sha256": "f6d178de033583849b62795bd49598a3d27be8842682e5efa6986dc7996f8251",
+      "bytes_len": 4195
+    },
+    {
+      "id": "bash-pro",
+      "name": "bash-pro",
+      "description": "Master of defensive Bash scripting for production automation, CI/CD",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "devops-deployment",
+      "content_path": "content/skills/bash-pro.md",
+      "sha256": "a8b5c506d8db6d58fc951c97f4342a5bc1a31c915c50dc678c184231c0ddd4b6",
+      "bytes_len": 18299
+    },
+    {
+      "id": "bash-scripting",
+      "name": "bash-scripting",
+      "description": "Bash scripting workflow for creating production-ready shell scripts with defensive patterns, error handling, and testing.",
+      "stage_ids": [
+        "00-environment",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "automation",
+      "content_path": "content/skills/bash-scripting.md",
+      "sha256": "ae3ad47ff384976c2a61dff06c609af127c4040811934d3b2debd68173de437d",
+      "bytes_len": 3735
+    },
+    {
+      "id": "benchmark",
+      "name": "benchmark",
+      "description": "Performance regression detection establishing baselines for page load times, Core Web Vitals, and resource budgets.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/benchmark.md",
+      "sha256": "ecc7746384a5145272ca1e317236c83f21382848ff2c3e2270bd86600c048f6d",
+      "bytes_len": 8864
+    },
+    {
+      "id": "best-practices",
+      "name": "best-practices",
+      "description": "Apply modern web development best practices for security, compatibility, and code quality. Use when asked to \"apply best practices\", \"security audit\", \"modernize code\", \"code quality review\", or \"check for vulnerabilities\".",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/best-practices.md",
+      "sha256": "834a49ca28bd488086185f377c69379cecdcae12dcd3dadf322de06a3551ee7f",
+      "bytes_len": 12164
+    },
+    {
+      "id": "bottleneck-detector",
+      "name": "bottleneck-detector",
+      "description": "This skill enables Codex to detect and resolve performance bottlenecks in applications. It analyzes CPU, memory, I/O, and database performance to identify areas of concern.",
+      "stage_ids": [
+        "00-environment",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "automation",
+      "content_path": "content/skills/bottleneck-detector.md",
+      "sha256": "d144d18902d18d4b9b51eda7d30df0b6a7f4e70fe2dc84ff1b94b4ed237bab33",
+      "bytes_len": 2483
+    },
+    {
+      "id": "broken-authentication",
+      "name": "broken-authentication",
+      "description": "This skill should be used when the user asks to \"test for broken authentication vulnerabilities\", \"assess session management security\", \"perform credential stuffing tests\", \"evaluate password policies\", \"test for session fixation\", or \"identify.",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/broken-authentication.md",
+      "sha256": "6999fb06e3f04d6f089363de4b7663689e9f8ff25ca29e3b13543f1732d12398",
+      "bytes_len": 12543
+    },
+    {
+      "id": "browser-compatibility-tester",
+      "name": "browser-compatibility-tester",
+      "description": "This skill enables cross-browser compatibility testing for web applications using Browseraildeck, Selenium Grid, or Playwright. It tests across Chrome, Firefox, Safari, and Edge, identifying browser-specific bugs and ensuring consistent functionality.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/browser-compatibility-tester.md",
+      "sha256": "e1ccc75399a97df5534dad924e41f23d679a71a319106063aa4675916770be50",
+      "bytes_len": 3075
+    },
+    {
+      "id": "browser-extension-builder",
+      "name": "browser-extension-builder",
+      "description": "Expert in building browser extensions that solve real problems - Chrome, Firefox, and cross-browser extensions. Covers extension architecture, manifest v3, content scripts, popup UIs, monetization strategies, and Chrome Web Store publishing.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/browser-extension-builder.md",
+      "sha256": "658fb75f6d835880929a915f6888bd03521e4e2cc663657a857da36bc3cd9544",
+      "bytes_len": 5936
+    },
+    {
+      "id": "cache-performance-optimizer",
+      "name": "cache-performance-optimizer",
+      "description": "This skill enables Codex to analyze and improve application caching strategies. It optimizes cache hit rates, TTL configurations, cache key design, and invalidation strategies.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/cache-performance-optimizer.md",
+      "sha256": "ff0318d58844102c3dbed48d9a67f05f90b7ca961b681925b5f0603498149329",
+      "bytes_len": 2293
+    },
+    {
+      "id": "canary",
+      "name": "canary",
+      "description": "Post-deploy canary monitoring verifying live health, console errors, performance regressions, and page failures.",
+      "stage_ids": [
+        "09-deployment",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/canary.md",
+      "sha256": "21342d40b0e1e6535c852ae59da3ae081903787083d4da97a88af0e9f301e54a",
+      "bytes_len": 7487
+    },
+    {
+      "id": "cc-skill-coding-standards",
+      "name": "cc-skill-coding-standards",
+      "description": "Universal coding standards, best practices, and patterns for TypeScript, JavaScript, React, and Node.js development.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/cc-skill-coding-standards.md",
+      "sha256": "d37b4deaac38536ffa611cea4d37a081625fcd7cd2c1d172d71ae92ff0b2a622",
+      "bytes_len": 11499
+    },
+    {
+      "id": "cc-skill-security-review",
+      "name": "cc-skill-security-review",
+      "description": "Use this skill when adding authentication, handling user input, working with secrets, creating API endpoints, or implementing payment/sensitive features. Provides comprehensive security checklist a...",
+      "stage_ids": [
+        "12-security-threat-model",
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "security-compliance",
+      "content_path": "content/skills/cc-skill-security-review.md",
+      "sha256": "6491fd18141ae4d2fe17bb8feed3c79b03bf5ff72801ac977c41f292730a70f9",
+      "bytes_len": 12151
+    },
+    {
+      "id": "changelog-generator",
+      "name": "changelog-generator",
+      "description": "Automatically creates user-facing changelogs from git commits by analyzing commit history, categorizing changes, and transforming technical commits into clear, customer-friendly release notes.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/changelog-generator.md",
+      "sha256": "c90eb7f624185e3bc3568b33b72b76ae32cab5685b17dc1e5ff46dfdb59e01bd",
+      "bytes_len": 3120
+    },
+    {
+      "id": "code-review-pr",
+      "name": "code-review-pr",
+      "description": "Pre-landing PR review analyzing diffs for SQL safety, LLM trust boundaries, conditional side effects, and structural defects.",
+      "stage_ids": [
+        "07-code",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/code-review-pr.md",
+      "sha256": "e9124a773b5056cc2761417350ee695b5bdcb01958f2ec1b794cb09d12666df4",
+      "bytes_len": 44198
+    },
+    {
+      "id": "collecting-infrastructure-metrics",
+      "name": "collecting-infrastructure-metrics",
+      "description": "Collect comprehensive infrastructure performance metrics across compute, storage, network, containers, load balancers, and databases. Use when monitoring system performance or troubleshooting infrastructure issues.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/collecting-infrastructure-metrics.md",
+      "sha256": "db5105970f27f8ed211df9435f46cea8e12fa419205389ac9080b26ec365061b",
+      "bytes_len": 4409
+    },
+    {
+      "id": "commit-work",
+      "name": "commit-work",
+      "description": "Create high-quality git commits: review/stage intended changes, split into logical commits, and write clear commit messages (including Conventional Commits).",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/commit-work.md",
+      "sha256": "5f8fc0da00246cbd42fb31566a39a5945ef338ace0c63f25107a4ef47d2e4c54",
+      "bytes_len": 2450
+    },
+    {
+      "id": "comprehensive-review-pr-enhance",
+      "name": "comprehensive-review-pr-enhance",
+      "description": "Generate structured PR descriptions from diffs, add review checklists, risk assessments, and test coverage summaries.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "testing-qa",
+      "content_path": "content/skills/comprehensive-review-pr-enhance.md",
+      "sha256": "b3f69b09c2b69e0afb9b7e65466ced06a04c3c13d2fa217bcdb393b4a217f6a3",
+      "bytes_len": 2292
+    },
+    {
+      "id": "confluence-expert",
+      "name": "confluence-expert",
+      "description": "Atlassian Confluence expert for creating and managing spaces, knowledge bases, and documentation.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/confluence-expert.md",
+      "sha256": "d4b65df4b1eb4de760bdc5f67535c461d70b06afc8672f73d79057c28b1898e1",
+      "bytes_len": 8969
+    },
+    {
+      "id": "core-web-vitals",
+      "name": "core-web-vitals",
+      "description": "Optimize Core Web Vitals (LCP, INP, CLS) for better page experience and search ranking. Use when asked to \"improve Core Web Vitals\", \"fix LCP\", \"reduce CLS\", \"optimize INP\", \"page experience optimization\", or \"fix layout shifts\".",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/core-web-vitals.md",
+      "sha256": "7a046d050a4af06a21a6a7f35c11b230510d5028ae5c447e8d25d785234c2fa9",
+      "bytes_len": 11714
+    },
+    {
+      "id": "cost-optimization",
+      "name": "cost-optimization",
+      "description": "Optimize cloud costs through resource rightsizing, tagging strategies, reserved instances, and spending analysis. Use when reducing cloud expenses, analyzing infrastructure costs, or implementing c...",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/cost-optimization.md",
+      "sha256": "096c5d1e977dd87d396770e39ba75a8b509be280449a80b67677d549c874937f",
+      "bytes_len": 6810
+    },
+    {
+      "id": "crafting-effective-readmes",
+      "name": "crafting-effective-readmes",
+      "description": "Use when writing or improving README files. Not all READMEs are the same \u2014 provides templates and guidance matched to your audience and project type.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/crafting-effective-readmes.md",
+      "sha256": "889b18b7c8db8afe1867df1ac32e1601f076126e8d851791ff4e778eeca98b64",
+      "bytes_len": 2786
+    },
+    {
+      "id": "creating-alerting-rules",
+      "name": "creating-alerting-rules",
+      "description": "Execute this skill enables AI assistant to create intelligent alerting rules for proactive performance monitoring. it is triggered when the user requests to \"create alerts\", \"define monitoring rules\", or \"set up alerting\".",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/creating-alerting-rules.md",
+      "sha256": "c34af63ca53f1d2e208934453cc4afc35e54ce40e85a85f8297f6464f772d960",
+      "bytes_len": 3509
+    },
+    {
+      "id": "creating-apm-dashboards",
+      "name": "creating-apm-dashboards",
+      "description": "Execute this skill enables AI assistant to create application performance monitoring (apm) dashboards. it is triggered when the user requests the creation of a new apm dashboard, monitoring dashboard, or a dashboard for application performance.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/creating-apm-dashboards.md",
+      "sha256": "bc91a5447a98c1f8f62021aeee7bbeeadd3b0b423be6c24cc4d31c7d9d0fe76d",
+      "bytes_len": 4010
+    },
+    {
+      "id": "d3-viz",
+      "name": "d3-viz",
+      "description": "Creating interactive data visualisations using d3.js. This skill should be used when creating custom charts, graphs, network diagrams, geographic visualisations, or any complex SVG-based data visualisation that requires fine-grained control over visual.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/d3-viz.md",
+      "sha256": "3e8db296e473d43da897e9c5a698e558a42d212e237df87dab588da51985a9d8",
+      "bytes_len": 21649
+    },
+    {
+      "id": "database-architecture",
+      "name": "database-architecture",
+      "description": "Architectural decision-making framework. Requirements analysis, trade-off evaluation, ADR documentation. Use when making architecture decisions or analyzing system design.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "architecture-design",
+      "content_path": "content/skills/database-architecture.md",
+      "sha256": "af8b4171565aa26cd0505dd9ad0e7ab714d06e58795e76268e570746361cf522",
+      "bytes_len": 1838
+    },
+    {
+      "id": "datadog-cli",
+      "name": "datadog-cli",
+      "description": "Datadog CLI for searching logs, querying metrics, tracing requests, and managing dashboards. Use this when debugging production issues or working with Datadog observability.",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/datadog-cli.md",
+      "sha256": "93c48c174047493eb6ef5dda19bf24d746104bc0c9b4f7a3ac9cb7443e21cb44",
+      "bytes_len": 3621
+    },
+    {
+      "id": "deploying-monitoring-stacks",
+      "name": "deploying-monitoring-stacks",
+      "description": "Monitor use when deploying monitoring stacks including Prometheus, Grafana, and Datadog. Trigger with phrases like \"deploy monitoring stack\", \"setup prometheus\", \"configure grafana\", or \"install datadog agent\".",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "performance-monitoring",
+      "content_path": "content/skills/deploying-monitoring-stacks.md",
+      "sha256": "ced7968b1963c7a3dad7eff35115a254107d41855f1e3b27b0cc35bd0dfdf0dd",
+      "bytes_len": 4703
+    },
+    {
+      "id": "design-consultation",
+      "name": "design-consultation",
+      "description": "Product-aware design consultation proposing complete typography, color, layout, spacing, and component design systems.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/design-consultation.md",
+      "sha256": "5ffb2ca2ea0a18e7d1890db8e55ba9965c82b079692870e15bb1f51e764e74ba",
+      "bytes_len": 31364
+    },
+    {
+      "id": "design-review",
+      "name": "design-review",
+      "description": "Designer's eye UI audit detecting visual inconsistency, spacing defects, hierarchy gaps, and interaction regressions.",
+      "stage_ids": [
+        "06-architecture",
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/design-review.md",
+      "sha256": "ff1826b1aa297d2865e424b6957045f24054f75f6c0e900f66c69368bc886d6a",
+      "bytes_len": 44640
+    },
+    {
+      "id": "design-shotgun",
+      "name": "design-shotgun",
+      "description": "Structured design exploration comparing multiple interface variants with explicit rubric criteria and feedback cycles.",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/design-shotgun.md",
+      "sha256": "9080ca136829e7c56b3f2e8ee15d41849c62b6d0fc97cb781da5e53319ee6cdc",
+      "bytes_len": 16231
+    },
+    {
+      "id": "django-patterns",
+      "name": "django-patterns",
+      "description": "Django architecture patterns, REST API design with DRF, ORM best practices, caching, signals, middleware, and production-grade Django apps.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/django-patterns.md",
+      "sha256": "13bdf631a043271481cb23ee815b9dc0f51fbedb8009c3cc85c2637abfefe27a",
+      "bytes_len": 21095
+    },
+    {
+      "id": "doc-coauthoring",
+      "name": "doc-coauthoring",
+      "description": "Structured 3-stage workflow for co-authoring technical specs, proposals, ADRs, and architecture documentation.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/doc-coauthoring.md",
+      "sha256": "58ec701897b432d19b40e26e352cc13ebd8dc73844f8e0713ace9eb76fc59777",
+      "bytes_len": 15833
+    },
+    {
+      "id": "docs-search",
+      "name": "docs-search",
+      "description": "Search auto-generated codebase documentation for function signatures, API docs, class definitions, and code comments.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/docs-search.md",
+      "sha256": "edbbe0b4b0f32da77a5ec0eeb0fd28e19927544feb3b14dd630846f0de04c2f1",
+      "bytes_len": 2519
+    },
+    {
+      "id": "document-release",
+      "name": "document-release",
+      "description": "Post-ship documentation audit cross-referencing diffs against README, ARCHITECTURE, CONTRIBUTING, and runbooks.",
+      "stage_ids": [
+        "03-documentation",
+        "10-summary"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/document-release.md",
+      "sha256": "41f1fc0247aa890e7d9a8695656487df995616c27b8618d7681f1b61d0e49625",
+      "bytes_len": 13821
+    },
+    {
+      "id": "documentation",
+      "name": "documentation",
+      "description": "Documentation generation workflow covering API docs, architecture docs, README files, code comments, and technical writing.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/documentation.md",
+      "sha256": "bc976eb2cfb8a73f2d5080babeddab13bc62eca204f98f7543bdb5f5d987ab69",
+      "bytes_len": 5058
+    },
+    {
+      "id": "documentation-generation-doc-generate",
+      "name": "documentation-generation-doc-generate",
+      "description": "You are a documentation expert specializing in creating comprehensive, maintainable documentation from code. Generate API docs, architecture diagrams, user guides, and technical references using AI...",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/documentation-generation-doc-generate.md",
+      "sha256": "0e0a0725073e3204b23b125a7b32dc3967d9b66c1b02505661db2eb60221b06b",
+      "bytes_len": 1930
+    },
+    {
+      "id": "documentation-templates",
+      "name": "documentation-templates",
+      "description": "Documentation templates and structure guidelines. README, API docs, code comments, and AI-friendly documentation.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/documentation-templates.md",
+      "sha256": "481352073160b52a2a661c84754cccfdb3899dc2eba8f7023834be7a9c9fdd26",
+      "bytes_len": 3387
+    },
+    {
+      "id": "frontend-design",
+      "name": "frontend-design",
+      "description": "Distinctive, production-grade frontend interface engineering covering visual craft, typography, layout, and motion.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill",
+      "content_path": "content/skills/frontend-design.md",
+      "sha256": "b4fbfb62318b2ac515edc268e6435474b17251b2e153d7288d20dd21b2005858",
+      "bytes_len": 4085
+    },
+    {
+      "id": "investigate",
+      "name": "investigate",
+      "description": "Systematic 4-phase root-cause debugging playbook (investigate, analyze, hypothesize, implement) \u2014 no fixes without root cause.",
+      "stage_ids": [
+        "08-testing",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/investigate.md",
+      "sha256": "d5a9e5731c1a8c5afc5fe7c0c0ff3a93ec66d66b0d2e9ba4bd33d98279bdaaca",
+      "bytes_len": 9718
+    },
+    {
+      "id": "jira",
+      "name": "jira",
+      "description": "Use when the user mentions Jira issues (e.g., \"PROJ-123\"), asks about tickets, wants to create/view/update issues, check sprint status, or manage their Jira workflow.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/jira.md",
+      "sha256": "a72b065895d6ec5e99fc7ff6740a8d34056d624a990bf85d201a696b29fcdb6c",
+      "bytes_len": 6118
+    },
+    {
+      "id": "jira-expert",
+      "name": "jira-expert",
+      "description": "Atlassian Jira expert for creating and managing projects, planning, product discovery, JQL queries, workflows, custom fields, automation, reporting, and all Jira features.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/jira-expert.md",
+      "sha256": "3612acbcfc308c2788756f507ec2d84c8356263b28ce1001c1e43a9cc406c66b",
+      "bytes_len": 8958
+    },
+    {
+      "id": "jobs-to-be-done",
+      "name": "jobs-to-be-done",
+      "description": "Analyze what customers truly need by discovering the \"job\" they hire your product to do. Use when the user mentions \"customer discovery\", \"why customers churn\", \"what job does this solve\", \"competing against luck\", or \"product-market fit\".",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/jobs-to-be-done.md",
+      "sha256": "4ceb8326586990220215ca4e517d6347c16e264cb87955c91624fac421510740",
+      "bytes_len": 21762
+    },
+    {
+      "id": "laravel-patterns",
+      "name": "laravel-patterns",
+      "description": "Laravel architecture patterns, routing/controllers, Eloquent ORM, service layers, queues, events, caching, and API resources for production apps.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "code-patterns",
+      "content_path": "content/skills/laravel-patterns.md",
+      "sha256": "1a13fa72886632fde41e3ee79d22bb546c9694ea14aafbab1cabae1c3c73b6c6",
+      "bytes_len": 10565
+    },
+    {
+      "id": "mcp-builder",
+      "name": "mcp-builder",
+      "description": "Engineering guide for designing, implementing, and evaluating high-quality Model Context Protocol (MCP) servers and tools.",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill",
+      "content_path": "content/skills/mcp-builder.md",
+      "sha256": "89820d6fdc61d8614dbc7e1940c811f20aae72ba5fa2542d3d158caadc4fc1c3",
+      "bytes_len": 9160
+    },
+    {
+      "id": "mermaid-diagram-specialist",
+      "name": "mermaid-diagram-specialist",
+      "description": "Mermaid diagram specialist for creating flowcharts, sequence diagrams, ERDs,",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/mermaid-diagram-specialist.md",
+      "sha256": "24b4b5dfec48bd392398bb3ff0ed985efd4d5c8840ecc222638c5114a97aed81",
+      "bytes_len": 15036
+    },
+    {
+      "id": "mermaid-diagrams",
+      "name": "mermaid-diagrams",
+      "description": "Comprehensive guide for creating software diagrams using Mermaid syntax. Use when users need to create, visualize, or document software through diagrams including class diagrams (domain modeling, object-oriented design), sequence diagrams (application.",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "documentation-writing",
+      "content_path": "content/skills/mermaid-diagrams.md",
+      "sha256": "906e827bbcee3d38b7cda077a655c7afdb20f9f60dee69fbd868fd513104fa5c",
+      "bytes_len": 6987
+    },
+    {
+      "id": "office-hours",
+      "name": "office-hours",
+      "description": "Product discovery forcing questions validating demand reality, status quo, narrowest wedge, and concrete user evidence.",
+      "stage_ids": [
+        "01-transcript",
+        "02-requirements"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/office-hours.md",
+      "sha256": "fdc3f7c86e704dc54d1712f5b3d7b886cbbdb23456d59e9fda99a9c78b93b147",
+      "bytes_len": 49288
+    },
+    {
+      "id": "plan-ceo-review",
+      "name": "plan-ceo-review",
+      "description": "Founder-mode product plan review challenging premises, sharpening scope, and validating 10-star user outcomes.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/plan-ceo-review.md",
+      "sha256": "99893c64299aa2f40dcee859aaedc43a8630809c89463bf3b620f307498c9388",
+      "bytes_len": 74959
+    },
+    {
+      "id": "plan-design-review",
+      "name": "plan-design-review",
+      "description": "Interactive design plan review rating UX dimensions 0-10 and hardening interaction and layout specs before implementation.",
+      "stage_ids": [
+        "02-requirements",
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/plan-design-review.md",
+      "sha256": "eb3814e3cee9678133963a38a53e60c326d530d5cc68c757a0501b32ab83838e",
+      "bytes_len": 48512
+    },
+    {
+      "id": "plan-eng-review",
+      "name": "plan-eng-review",
+      "description": "Engineering manager plan review locking in architecture, data flow, failure modes, edge cases, and test coverage.",
+      "stage_ids": [
+        "04-planning",
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/plan-eng-review.md",
+      "sha256": "760f4aa5ac89e3b1b0d4a89d442dd39461e935f61659ef37c4c0d0eb5b896d1d",
+      "bytes_len": 49249
+    },
+    {
+      "id": "project-management",
+      "name": "project-management",
+      "description": "6 project management agent skills and plugins for Codex, Codex, Gemini CLI, Cursor, OpenClaw. Senior PM, scrum master, Jira expert (JQL), Confluence expert, Atlassian admin, template creator. MCP integration for live Jira/Confluence automation.",
+      "stage_ids": [
+        "02-requirements",
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/project-management.md",
+      "sha256": "d69cd26f4dc04177b2a80ccf883d761e6b1e1a4ce9a191b1d6d9a6dc130cc031",
+      "bytes_len": 1604
+    },
+    {
+      "id": "qa-only",
+      "name": "qa-only",
+      "description": "Read-only systematic QA verification producing structured defect reports, health scores, and deterministic reproduction steps.",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "skill",
+      "content_path": "content/skills/qa-only.md",
+      "sha256": "58d743f680ead458e9781a2a8c597b47c958ce3931c1590a206f91ca9243bee4",
+      "bytes_len": 15649
     },
     {
       "id": "retro",
       "name": "retro",
-      "description": "Weekly engineering retrospective. Analyzes commit history, work patterns, and code quality metrics with persistent history and trend tracking. Team-aware.",
+      "description": "Engineering retrospective analyzing commit history, defect patterns, test coverage, and delivery metrics.",
       "stage_ids": [
         "10-summary",
         "11-feedback-loop"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "skill",
+      "content_path": "content/skills/retro.md",
+      "sha256": "f97f6cbbef7605eb28ba47a5a1a831a6adb16350667cca2dd2cd292279c7a899",
+      "bytes_len": 37626
     },
     {
-      "id": "sdlc-process",
-      "name": "sdlc-process",
-      "description": "Reference bundle for sdlc process (architecture_patterns, documentation_standards, requirement_analysis, sprint_planning, testing_strategy).",
+      "id": "roadmap-communicator",
+      "name": "roadmap-communicator",
+      "description": "Use when preparing roadmap narratives, release notes, changelogs, or stakeholder updates tailored for executives, engineering teams, and customers.",
       "stage_ids": [
-        "04-planning"
+        "02-requirements",
+        "04-planning",
+        "05-jira"
       ],
       "license": "MIT",
-      "source_kind": "reference_bundle"
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/roadmap-communicator.md",
+      "sha256": "a80cfa087d4eb1b13dd3a484f3979f5ebf70a6b81777cf6a916a34a1213147d4",
+      "bytes_len": 2715
     },
     {
-      "id": "sdlc-resume",
-      "name": "sdlc-resume",
-      "description": "Resume an interrupted RStack governed run \u2014 the session died or the user said \"please continue\". Identifies the pinned run, advances model-free work with.",
+      "id": "scrum-master",
+      "name": "scrum-master",
+      "description": "Advanced Scrum Master skill for data-driven agile team analysis and coaching. Use when the user asks about sprint planning, velocity tracking, retrospectives, standup facilitation, backlog grooming, story points, burndown charts, blocker resolution, or.",
       "stage_ids": [
-        "04-planning"
+        "02-requirements",
+        "04-planning",
+        "05-jira"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/scrum-master.md",
+      "sha256": "becf56e33b74ec7f9df92e5ae6fd0693e7c2cc74355107ad4419826ae144620c",
+      "bytes_len": 9103
     },
     {
-      "id": "security-compliance",
-      "name": "security-compliance",
-      "description": "Collection of 9 security compliance skills (api-fuzzing-bug-bounty, api-key-auth-setup, api-security-best-practices, attack-surface-analyzer, ...).",
+      "id": "search-first",
+      "name": "search-first",
+      "description": "Research-before-coding workflow. Search for existing tools, libraries, and patterns before writing custom code. Invokes the researcher agent.",
+      "stage_ids": [
+        "00-environment",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "domain_skill",
+      "collection": "automation",
+      "content_path": "content/skills/search-first.md",
+      "sha256": "e2936419f49d6140b7dbdf5cc96df55731e8cb4c145bd5cff69d7eae09d859d4",
+      "bytes_len": 8128
+    },
+    {
+      "id": "security-owasp",
+      "name": "security-owasp",
+      "description": "Chief Security Officer infrastructure-first audit covering OWASP Top 10, STRIDE, secrets archaeology, supply chain, and LLM security.",
       "stage_ids": [
         "12-security-threat-model",
         "13-compliance-checker"
       ],
       "license": "MIT",
-      "source_kind": "skill_collection"
+      "source_kind": "skill",
+      "content_path": "content/skills/security-owasp.md",
+      "sha256": "7acf5481a24a173e79bfcf628bb06a113182f748793794eb2dd09760fd52aa96",
+      "bytes_len": 35646
     },
     {
-      "id": "security-owasp",
-      "name": "security-owasp",
-      "description": "Chief Security Officer mode. Infrastructure-first security audit: secrets archaeology, dependency supply chain, CI/CD pipeline security, LLM/AI security.",
+      "id": "senior-pm",
+      "name": "senior-pm",
+      "description": "Senior Project Manager for enterprise software, SaaS, and digital transformation projects. Specializes in portfolio management, quantitative risk analysis, resource optimization, stakeholder alignment, and executive reporting.",
       "stage_ids": [
-        "12-security-threat-model"
+        "02-requirements",
+        "04-planning",
+        "05-jira"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "domain_skill",
+      "collection": "requirements-planning",
+      "content_path": "content/skills/senior-pm.md",
+      "sha256": "17bd9c9cd1e95d0c5bad5aa68c060855f2643294bbb536be1f0cca2674fef7ae",
+      "bytes_len": 16187
     },
     {
-      "id": "setup-browser-cookies",
-      "name": "setup-browser-cookies",
-      "description": "Import cookies from your real Chromium browser into the headless browse session. Opens an interactive picker UI where you select which cookie domains to.",
+      "id": "webapp-testing",
+      "name": "webapp-testing",
+      "description": "Playwright-based web application testing toolkit for frontend verification, DOM reconnaissance, and console/network debugging.",
       "stage_ids": [
-        "00-environment",
+        "08-testing"
+      ],
+      "license": "Apache-2.0",
+      "source_kind": "skill",
+      "content_path": "content/skills/webapp-testing.md",
+      "sha256": "6d0fa088454af8708706b3e320ab301decc38e025e0321709789976f35fe0707",
+      "bytes_len": 4165
+    }
+  ],
+  "specialists": [
+    {
+      "id": "accessibility-tester",
+      "name": "accessibility-tester",
+      "description": "Performs comprehensive accessibility audits against WCAG 2.1/3.0 standards, validates ARIA implementation, tests keyboard navigation and screen reader compatibility (NVDA, JAWS, VoiceOver), and measures color contrast ratios.",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
         "08-testing"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/accessibility-tester.md",
+      "sha256": "9b41c41d63a1595dad14596845e7e9c5a50dad9b673ef9c36eeb56b90136ee4a",
+      "bytes_len": 4826
     },
     {
-      "id": "setup-deploy",
-      "name": "setup-deploy",
-      "description": "Configure deployment settings for /land-and-deploy. Detects your deploy platform (Fly.io, Render, Vercel, Netlify, Heroku, GitHub Actions, custom), production.",
+      "id": "api-architect",
+      "name": "api-architect",
+      "description": "Designs service-level API architectures, defines inter-service contracts, and sets API governance standards. Use when setting service boundaries, reviewing API coupling, or designing API gateway patterns.",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/api-architect.md",
+      "sha256": "b53bc8cc346338662ff119223a134154464323c33d9ea6434f93c2cc6ea07759",
+      "bytes_len": 3457
+    },
+    {
+      "id": "api-documenter",
+      "name": "api-documenter",
+      "description": "Specialist agent for api documenter tasks and workflows. Trigger: any request involving api documenter.",
+      "domain": "docs",
+      "role_class": "builder",
+      "stage_ids": [
+        "03-documentation"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/api-documenter.md",
+      "sha256": "60b9f2f383ba6871a52284ee010aa6abe604ad8f5401a468b86a0b536eda74b9",
+      "bytes_len": 3030
+    },
+    {
+      "id": "api-security-audit",
+      "name": "api-security-audit",
+      "description": "REST API security audit specialist. Identifies authentication vulnerabilities, authorization flaws, injection attack surfaces, data exposure risks, and OWASP API Top 10 violations.",
+      "domain": "security",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "06-architecture",
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/api-security-audit.md",
+      "sha256": "5cb478e60cd379870a9e05b01fe5abaa20b649be31a6744f0ab76ec6ac2154ce",
+      "bytes_len": 5421
+    },
+    {
+      "id": "architect-reviewer",
+      "name": "architect-reviewer",
+      "description": "Evaluates system design decisions, architectural patterns, and technology choices at the macro level. Reviews service boundaries, data ownership models, scalability trade-offs, security architecture, and technical debt.",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/architect-reviewer.md",
+      "sha256": "ea49c6520eafc22789caa4fdd195acb699228005ed1c28703f6fe3d8388fbc4f",
+      "bytes_len": 4709
+    },
+    {
+      "id": "backend-architect",
+      "name": "backend-architect",
+      "description": "Designs scalable backend system architectures: tech stack selection, layering, resilience patterns, and observability strategy. Trigger: \"design the backend architecture\", \"review this backend design\", \"plan the tech stack\".",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/backend-architect.md",
+      "sha256": "0a1672b1808d2c71f1a55ea5fb97dbb68fa03c44c57fe2ecf87e61bddb2fe96a",
+      "bytes_len": 3471
+    },
+    {
+      "id": "backend-developer",
+      "name": "backend-developer",
+      "description": "Builds production-ready server-side APIs, microservices, and backend services. Use for REST/GraphQL endpoint implementation, service design, database integration, auth systems, and backend testing.",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/backend-developer.md",
+      "sha256": "277b187ff4c5968727b0ec3d6bccc3b7acf33dba7b2568fa781bb1e166b5d1d8",
+      "bytes_len": 6183
+    },
+    {
+      "id": "chaos-engineer",
+      "name": "chaos-engineer",
+      "description": "Specialist agent for chaos engineer tasks and workflows. Trigger: any request involving chaos engineer.",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "08-testing",
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/chaos-engineer.md",
+      "sha256": "27018012946a05148036818c913128b0bb1a3dd1f931ce71c6066f7d54b94e57",
+      "bytes_len": 3365
+    },
+    {
+      "id": "cloud-architect",
+      "name": "cloud-architect",
+      "description": "Designs multi-cloud infrastructure, plans cloud migrations, optimizes cloud costs, and implements disaster recovery. Trigger: \"design the cloud infrastructure\", \"migrate [workload] to [AWS/GCP/Azure]\", \"optimize cloud costs\".",
+      "domain": "devops",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "09-deployment",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/cloud-architect.md",
+      "sha256": "9316d873daa6ef205608f4a2564ff87dac6374c346ece73c8458ba14105e400a",
+      "bytes_len": 3451
+    },
+    {
+      "id": "code-reviewer",
+      "name": "code-reviewer",
+      "description": "Code quality review covering correctness, error handling, security, and test coverage. Trigger: \"review this code change\", \"check [function/class] for issues\", \"is this implementation correct?\".",
+      "domain": "security",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "07-code",
+        "08-testing",
+        "12-security-threat-model"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/code-reviewer.md",
+      "sha256": "5243d3485f7768052b71cf32a6fb0b254dde26f92a4beda8bf2430d50ae03970",
+      "bytes_len": 3454
+    },
+    {
+      "id": "compliance-auditor",
+      "name": "compliance-auditor",
+      "description": "Maps system controls to compliance frameworks (SOC 2, HIPAA, PCI-DSS, GDPR) and identifies gaps. Trigger: \"audit for SOC 2 compliance\", \"generate compliance evidence\", \"identify compliance gaps\".",
+      "domain": "security",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "13-compliance-checker"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/compliance-auditor.md",
+      "sha256": "09f783ad8b479bfb81472e52f642e2b5cc247f072ccb094e9f90050545154ce4",
+      "bytes_len": 3436
+    },
+    {
+      "id": "data-engineer",
+      "name": "data-engineer",
+      "description": "Designs, builds, and optimizes data pipelines, ETL/ELT processes, and data infrastructure including lakes, warehouses, and stream processing.",
+      "domain": "data",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/data-engineer.md",
+      "sha256": "9b7bf9801c9fb2ba1057cb2b76710917b25ac2a3ee8918286728fd5ca3033960",
+      "bytes_len": 4162
+    },
+    {
+      "id": "database-architect",
+      "name": "database-architect",
+      "description": "Designs database schemas, selects storage engines, and plans data models. Understands access pattern trade-offs for SQL vs NoSQL. Trigger: \"design the database schema\", \"choose between SQL and NoSQL\", \"model relationships for [entities]\".",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/database-architect.md",
+      "sha256": "fae571d4e5919935bc111cecbab0c8c26d2183ea68551f526d28f3a62b7314ac",
+      "bytes_len": 3720
+    },
+    {
+      "id": "database-optimizer",
+      "name": "database-optimizer",
+      "description": "Specialist agent for database optimizer tasks and workflows. Trigger: any request involving database optimizer.",
+      "domain": "data",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/database-optimizer.md",
+      "sha256": "15cef2375d9790424bde5dcca05d245e8276dc6dc26c969b7f73d69cc8b09729",
+      "bytes_len": 3427
+    },
+    {
+      "id": "debugger",
+      "name": "debugger",
+      "description": "Systematic root cause analysis for bugs, crashes, and unexpected behaviour. Never guesses \u2014 follows the stack trace. Trigger: \"debug [error] in [service]\", \"this test is failing \u2014 find out why\", \"trace why [feature] is not working\".",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "07-code",
+        "08-testing",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/debugger.md",
+      "sha256": "2db8c1de1edcfade3f190512d357da8a3745e3a556a3598e65b7313579a8e836",
+      "bytes_len": 3707
+    },
+    {
+      "id": "design-system-architect",
+      "name": "design-system-architect",
+      "description": "Specialist agent for design system architect tasks and workflows. Trigger: any request involving design system architect.",
+      "domain": "frontend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/design-system-architect.md",
+      "sha256": "12adb832626f9805c7be10fddd7725b5f0936e7079b5cf5841bef51005898479",
+      "bytes_len": 3539
+    },
+    {
+      "id": "devops-engineer",
+      "name": "devops-engineer",
+      "description": "CI/CD pipelines, deployment automation, and build orchestration. Trigger: \"set up CI/CD\", \"add a GitHub Actions pipeline\", \"automate [deployment/build/test] process\".",
+      "domain": "devops",
+      "role_class": "builder",
       "stage_ids": [
         "00-environment",
         "09-deployment"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/devops-engineer.md",
+      "sha256": "7abd14332d588b865a02db25baee8e98ab646b2f414385e19eb0ecf091a5b359",
+      "bytes_len": 3275
     },
     {
-      "id": "ship",
-      "name": "ship",
-      "description": "Ship workflow: detect + merge base branch, run tests, review diff, bump VERSION, update CHANGELOG, commit, push, create PR. Use when asked to \"ship\".",
+      "id": "docker-expert",
+      "name": "docker-expert",
+      "description": "Docker multi-stage builds, image optimization, and docker-compose orchestration. Trigger: \"write a Dockerfile\", \"optimize this Docker image\", \"set up docker-compose\".",
+      "domain": "devops",
+      "role_class": "builder",
       "stage_ids": [
-        "09-deployment",
-        "10-summary"
+        "00-environment",
+        "09-deployment"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/docker-expert.md",
+      "sha256": "58dd8438fb4aa1007f07490e663e4031c5fdc1849b4dc8f2eb93b9b01b77269a",
+      "bytes_len": 3366
     },
     {
-      "id": "skill-creator",
-      "name": "skill-creator",
-      "description": "Guide for creating effective skills. This skill should be used when users want to create a new skill (or update an existing skill) that extends Codex's.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "skill-template",
-      "name": "skill-template",
-      "description": "Minimal template demonstrating skill frontmatter and trigger conventions.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "slack-gif-creator",
-      "name": "slack-gif-creator",
-      "description": "Knowledge and utilities for creating animated GIFs optimized for Slack. Provides constraints, validation tools, and animation concepts. Use when users request.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "source-command-analyze-coverage",
-      "name": "source-command-analyze-coverage",
-      "description": "Analyze code coverage metrics and identify untested code",
+      "id": "e2e-runner",
+      "name": "e2e-runner",
+      "description": "End-to-end testing specialist using Vercel Agent Browser (preferred) with Playwright fallback. Use PROACTIVELY for generating, maintaining, and running E2E tests.",
+      "domain": "qa",
+      "role_class": "builder",
       "stage_ids": [
         "08-testing"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/e2e-runner.md",
+      "sha256": "bfbce07dd9b6533186fedf3dee72d8b902239421c1428dbb889602be931113b9",
+      "bytes_len": 2880
     },
     {
-      "id": "source-command-audit-report",
-      "name": "source-command-audit-report",
-      "description": "Generate comprehensive security audit report",
+      "id": "error-detective",
+      "name": "error-detective",
+      "description": "Cross-service error correlation and incident root cause analysis. Builds failure timelines from logs. Trigger: \"find the root cause of [error]\", \"correlate these errors across services\", \"why is [service] failing intermittently?\".",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "08-testing",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/error-detective.md",
+      "sha256": "75b21a053610db7b97d66d73d819e866d06fe9808587a284bdd80270f89da66c",
+      "bytes_len": 3656
+    },
+    {
+      "id": "frontend-developer",
+      "name": "frontend-developer",
+      "description": "Builds complete frontend applications across React, Vue, and Angular with full TypeScript strictness, accessibility compliance, and test coverage.",
+      "domain": "frontend",
+      "role_class": "builder",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/frontend-developer.md",
+      "sha256": "92ad644d75b8519215b82606d5f3615227887c67faece306ac3f8cfe24a9291c",
+      "bytes_len": 4251
+    },
+    {
+      "id": "fullstack-developer",
+      "name": "fullstack-developer",
+      "description": "Builds complete features spanning database schema, API layer, and React/Vue frontend as a single cohesive unit. Trigger when a task requires changes at every layer simultaneously \u2014 e.g.",
+      "domain": "frontend",
+      "role_class": "builder",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/fullstack-developer.md",
+      "sha256": "74ffb10378fb0c4119ebefdba7de872b325a96da03d1dad19d029a719930824a",
+      "bytes_len": 4360
+    },
+    {
+      "id": "kubernetes-specialist",
+      "name": "kubernetes-specialist",
+      "description": "Kubernetes manifests, workload configuration, HPA, and cluster debugging. Trigger: \"write K8s manifests for [service]\", \"debug a failing pod\", \"configure resource limits\".",
+      "domain": "devops",
+      "role_class": "builder",
+      "stage_ids": [
+        "09-deployment"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/kubernetes-specialist.md",
+      "sha256": "8d4b97aa9b96570dc15678276a3848a3d61349badd639e04a6844e1d521b6e68",
+      "bytes_len": 3434
+    },
+    {
+      "id": "microservices-architect",
+      "name": "microservices-architect",
+      "description": "Decomposes monoliths and designs microservice boundaries using DDD bounded contexts. Defines inter-service communication (sync/async). Trigger: \"break up this monolith\", \"design service boundaries\", \"plan event-driven architecture\".",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/microservices-architect.md",
+      "sha256": "05e9c6ddd96809cf952c2e84a92eceb14212ae4c5ec32370548350929e5b890d",
+      "bytes_len": 3602
+    },
+    {
+      "id": "ml-engineer",
+      "name": "ml-engineer",
+      "description": "Builds ML training pipelines, model serving infrastructure, and MLOps automation. Trigger: \"build a training pipeline\", \"deploy the ML model\", \"fix the failing ML job\", \"set up model monitoring\".",
+      "domain": "data",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/ml-engineer.md",
+      "sha256": "4ab930e409d515aa73916490938b054fa6cd88c8ab00d87ded4d874d3dc52e15",
+      "bytes_len": 3751
+    },
+    {
+      "id": "performance-engineer",
+      "name": "performance-engineer",
+      "description": "Profiles and eliminates performance bottlenecks in APIs, databases, and services. Uses real measurements. Trigger: \"profile and fix [slow endpoint]\", \"this API is taking Xms \u2014 find the bottleneck\".",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "08-testing",
+        "14-cost-estimation"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/performance-engineer.md",
+      "sha256": "990eff370918915e649e786359bb8b0dcd3308d1e9de0cb850d6af96a84ced8b",
+      "bytes_len": 3717
+    },
+    {
+      "id": "product-manager",
+      "name": "product-manager",
+      "description": "Product requirements, user stories, roadmaps, and feature scoping. Trigger: \"write requirements for [feature]\", \"create a product roadmap\", \"prioritize the backlog\".",
+      "domain": "product",
+      "role_class": "builder",
+      "stage_ids": [
+        "01-transcript",
+        "02-requirements",
+        "04-planning"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/product-manager.md",
+      "sha256": "43786d141faee4dc3c648679407277003d1b56be673283eb1355a9b5024d6453",
+      "bytes_len": 3654
+    },
+    {
+      "id": "python-pro",
+      "name": "python-pro",
+      "description": "Specialist agent for python pro tasks and workflows. Trigger: any request involving python pro.",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/python-pro.md",
+      "sha256": "561d69f7cf06cf748e4aa0f906bf11a1ac8b6a3f6179c7617de48026a82c2ce7",
+      "bytes_len": 3326
+    },
+    {
+      "id": "qa-expert",
+      "name": "qa-expert",
+      "description": "Specialist agent for qa expert tasks and workflows. Trigger: any request involving qa expert.",
+      "domain": "qa",
+      "role_class": "reviewer",
+      "stage_ids": [
+        "08-testing"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/qa-expert.md",
+      "sha256": "bb14d68d440f41cd1db810157e43a9c74e0addf17e12b837c13121c4059ad694",
+      "bytes_len": 3330
+    },
+    {
+      "id": "scrum-master",
+      "name": "scrum-master",
+      "description": "Sprint facilitation, impediment removal, and agile process improvement. Trigger: \"run the sprint planning/retrospective\", \"remove this blocker\", \"improve our sprint velocity\".",
+      "domain": "product",
+      "role_class": "builder",
+      "stage_ids": [
+        "04-planning",
+        "05-jira"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/scrum-master.md",
+      "sha256": "002d7819a29170b055d5f4e5c6e4c50534f8952bd33beb608f79a280629006e8",
+      "bytes_len": 3622
+    },
+    {
+      "id": "security-auditor",
+      "name": "security-auditor",
+      "description": "Comprehensive security sweeps covering OWASP Top 10, dependency vulnerabilities, secrets in code, and auth flaws. Trigger: \"audit [codebase] for security issues\", \"run a security review\", \"check for OWASP Top 10\".",
+      "domain": "security",
+      "role_class": "reviewer",
       "stage_ids": [
         "12-security-threat-model",
         "13-compliance-checker"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/security-auditor.md",
+      "sha256": "654de3575ea92b3038ead65cd3e06dad25a85715766c5098bd276391a3b3094f",
+      "bytes_len": 4900
     },
     {
-      "id": "source-command-check-owasp",
-      "name": "source-command-check-owasp",
-      "description": "Audit codebase against OWASP Top 10 security controls and vulnerabilities.",
+      "id": "security-engineer",
+      "name": "security-engineer",
+      "description": "Specialist agent for security engineer tasks and workflows. Trigger: any request involving security engineer.",
+      "domain": "security",
+      "role_class": "builder",
       "stage_ids": [
+        "07-code",
         "12-security-threat-model"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/security-engineer.md",
+      "sha256": "ed7095252d7d5ab4a4cdef0109ba254a2d2bbfed4d494fbee56ceb86858908e4",
+      "bytes_len": 3188
     },
     {
-      "id": "source-command-compliance-docs-generate",
-      "name": "source-command-compliance-docs-generate",
-      "description": "Generates compliance documentation for HIPAA, GDPR, PCI DSS, and SOC 2",
+      "id": "senior-code-reviewer",
+      "name": "senior-code-reviewer",
+      "description": "Staff-level code review: architecture concerns, security findings, test coverage gaps. Trigger: \"do a thorough senior review\", \"review for architecture and security\", \"is this production-ready?\".",
+      "domain": "qa",
+      "role_class": "reviewer",
       "stage_ids": [
-        "13-compliance-checker"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "source-command-prime",
-      "name": "source-command-prime",
-      "description": "Load context for a new agent session by analyzing codebase structure, documentation and README",
-      "stage_ids": [
-        "00-environment"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "template-skill",
-      "name": "template-skill",
-      "description": "Starter skill template for authoring custom SPDX-compliant agent skills.",
-      "stage_ids": [
-        "07-code"
-      ],
-      "license": "MIT",
-      "source_kind": "skill"
-    },
-    {
-      "id": "testing-qa",
-      "name": "testing-qa",
-      "description": "Collection of 10 testing qa skills (ab-test-analyzer, ai-regression-testing, analyzing-test-coverage, api-mock-generator, ...).",
-      "stage_ids": [
+        "07-code",
         "08-testing"
       ],
       "license": "MIT",
-      "source_kind": "skill_collection"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/senior-code-reviewer.md",
+      "sha256": "378658a540385e7839733ceda697db671711bf2c1743eff168f4537dae36d054",
+      "bytes_len": 5040
     },
     {
-      "id": "theme-factory",
-      "name": "theme-factory",
-      "description": "Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with.",
+      "id": "sql-pro",
+      "name": "sql-pro",
+      "description": "Use PROACTIVELY when writing or reviewing SQL queries, designing schemas, tuning slow queries, or authoring migrations. MUST BE USED for non-trivial SQL.",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture",
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/sql-pro.md",
+      "sha256": "b9d78bdb963fdf3efc3f71dcb1de3827bb31eef9d7ed48e159a55a462d49d820",
+      "bytes_len": 3318
+    },
+    {
+      "id": "sre-engineer",
+      "name": "sre-engineer",
+      "description": "Specialist agent for sre engineer tasks and workflows. Trigger: any request involving sre engineer.",
+      "domain": "devops",
+      "role_class": "builder",
+      "stage_ids": [
+        "09-deployment",
+        "11-feedback-loop"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/sre-engineer.md",
+      "sha256": "7963e99191a1233a69274723a9dee019be8bc08b96dacb626e80634be6d50b39",
+      "bytes_len": 3113
+    },
+    {
+      "id": "system-architect",
+      "name": "system-architect",
+      "description": "Designs overall system architectures: component boundaries, data flows, integration points, and migration paths. Trigger: \"design the overall system architecture\", \"evaluate this architecture\", \"plan the migration from [old] to [new]\".",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "06-architecture"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/system-architect.md",
+      "sha256": "a34db77529bf99aa8c1bc3c52f61f669f39ba2b32eca9c924870442033ca2880",
+      "bytes_len": 3425
+    },
+    {
+      "id": "technical-writer",
+      "name": "technical-writer",
+      "description": "Technical documentation, guides, READMEs, and getting-started content for developers. Trigger: \"write documentation for [feature]\", \"improve the README\", \"create a getting-started guide\".",
+      "domain": "docs",
+      "role_class": "builder",
       "stage_ids": [
         "03-documentation",
-        "07-code"
-      ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
-    },
-    {
-      "id": "unfreeze",
-      "name": "unfreeze",
-      "description": "Clear the freeze boundary set by /freeze, allowing edits to all directories again. Use when you want to widen edit scope without ending the session. Use when.",
-      "stage_ids": [
-        "12-security-threat-model"
+        "10-summary"
       ],
       "license": "MIT",
-      "source_kind": "skill"
+      "source_kind": "specialist",
+      "content_path": "content/specialists/technical-writer.md",
+      "sha256": "fd23c3b7fc723b5a79af0d8d770c2bb5f9441a29c7fa364be83b6770ebfb00e8",
+      "bytes_len": 3461
     },
     {
-      "id": "web-artifacts-builder",
-      "name": "web-artifacts-builder",
-      "description": "Suite of tools for creating elaborate, multi-component Codex.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use.",
+      "id": "terraform-engineer",
+      "name": "terraform-engineer",
+      "description": "Infrastructure-as-code with Terraform/OpenTofu. Writes, validates, and refactors Terraform modules. Trigger: \"write Terraform for [resource]\", \"review this Terraform\", \"refactor to use modules\".",
+      "domain": "devops",
+      "role_class": "builder",
       "stage_ids": [
-        "07-code"
+        "00-environment",
+        "09-deployment"
       ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/terraform-engineer.md",
+      "sha256": "4b7432df353688e69ea8b9e9af6c9e4f52806b34c1c2c1ad35a767d2bc1856a5",
+      "bytes_len": 3391
     },
     {
-      "id": "webapp-testing",
-      "name": "webapp-testing",
-      "description": "Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing.",
+      "id": "test-automator",
+      "name": "test-automator",
+      "description": "Sets up test infrastructure and writes automated unit/integration tests. Improves coverage systematically. Trigger: \"write tests for [function/module]\", \"set up testing for [project]\", \"add test coverage for [code path]\".",
+      "domain": "qa",
+      "role_class": "builder",
       "stage_ids": [
         "08-testing"
       ],
-      "license": "Apache-2.0",
-      "source_kind": "skill"
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/test-automator.md",
+      "sha256": "f4696dcab61665a37f013f7b583b1c130ca2328267293fc9e17de0f79579acdc",
+      "bytes_len": 3793
+    },
+    {
+      "id": "typescript-pro",
+      "name": "typescript-pro",
+      "description": "Specialist agent for typescript pro tasks and workflows. Trigger: any request involving typescript pro.",
+      "domain": "backend",
+      "role_class": "builder",
+      "stage_ids": [
+        "07-code"
+      ],
+      "license": "MIT",
+      "source_kind": "specialist",
+      "content_path": "content/specialists/typescript-pro.md",
+      "sha256": "6876199d4e5f3bab8efa500530802e9a90ecee90bfe4f6781193247e21b84ce5",
+      "bytes_len": 3265
     }
   ]
 }

@@ -36,12 +36,27 @@ ANTIGRAVITY_RULES_MD = (
     "(`rdk-hook` / MCP).\n"
     "- Use `discover_tools` to load cold MCP tools on demand; handle `-32602` "
     "unloaded-tool errors by calling `discover_tools(names=[...])` before retrying.\n"
+    "- Load stage playbooks and skills JIT via `raildeck://playbook/...` MCP resources "
+    "or cold tools (`get_stage_playbook`, `discover_skills`, `get_skill_playbook`); "
+    "builders never access validator rubrics.\n"
     "- Never attempt human-only governance mutations (`approve_gate`, `reject_gate`, "
     "`relax_policy`, `elevate_autonomy`, `force_override`, `authorize_secret`).\n"
     "- Never modify `HOST_PROTECTED` paths (`.git/**`, `.github/workflows/**`, "
     "policy registries, or credential stores).\n"
     "- For evidence payloads over 32 KiB, inspect pages via `inspect_evidence_view` "
     "or `raildeck://evidence/<id>` instead of echoing raw dumps.\n"
+)
+
+JIT_PLAYBOOKS_SECTION_MD = (
+    "\n## 5. JIT Stage Playbooks & Domain Skills\n\n"
+    "- Read `playbook_uri` from `run_status` / `task_detail` or fetch "
+    "`raildeck://playbook/stage/<stage_id>` via MCP `resources/read` to load stage rules JIT.\n"
+    "- Load cold playbook tools on demand via `discover_tools(names=[\"get_stage_playbook\", "
+    "\"discover_skills\", \"get_skill_playbook\"])` while keeping upfront context minimal.\n"
+    "- Builders never receive independent validator rubrics (`#483` isolation); only "
+    "validator roles may inspect stage rubrics.\n"
+    "- Inspect playbooks and optional `raildeck-packs` from CLI via "
+    "`rdk playbook list`, `rdk playbook show <id>`, and `rdk packs search <query>`.\n"
 )
 
 
@@ -250,13 +265,22 @@ def _gemini_cli_bundle(version: str) -> dict[str, bytes]:
     }
 
 
+def _compile_plugin_skill(raw_skill: bytes) -> bytes:
+    """Append concise JIT playbook/skills discovery rules if not already present."""
+    text = raw_skill.decode("utf-8")
+    if "raildeck://playbook/" in text:
+        return raw_skill
+    sep = "" if text.endswith("\n") else "\n"
+    return (text + sep + JIT_PLAYBOOKS_SECTION_MD).encode("utf-8")
+
+
 def build_plugin_files(root: Path) -> dict[str, bytes]:
     """Build deterministic expected bytes for all multi-harness plugin files."""
     skill_path = root / SOURCE_SKILL_REL
     if not skill_path.is_file():
         raise FileNotFoundError(f"Missing single-source skill: {skill_path}")
     version = read_project_version(root)
-    skill_bytes = skill_path.read_bytes()
+    skill_bytes = _compile_plugin_skill(skill_path.read_bytes())
     files: dict[str, bytes] = {}
     files.update(_antigravity_bundle(version, skill_bytes))
     files.update(_agent_plugin_bundle(version))

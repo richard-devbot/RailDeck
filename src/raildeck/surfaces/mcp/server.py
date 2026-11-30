@@ -9,16 +9,20 @@ import sys
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO, TypedDict, Unpack
+from typing import Any, TextIO, TypedDict, Unpack
 from urllib.parse import urlparse
 
 from raildeck.surfaces.mcp._runtime import LazyMcpRuntime
+from raildeck.surfaces.mcp.apps_ui import list_mcp_app_resources
 from raildeck.surfaces.mcp.catalog import (
     CatalogConfig,
     DeferredMcpCatalog,
     ProgressiveCatalog,
+    list_playbook_resources,
+    playbook_resource_templates,
 )
 from raildeck.surfaces.mcp.transport import (
+    JSONRPC_INVALID_PARAMS,
     JSONRPC_PARSE_ERROR,
     ErrorRecoveryTransport,
 )
@@ -54,6 +58,39 @@ def _is_valid_loopback_origin(origin: str) -> bool:
     return parsed.hostname.lower() in _LOOPBACK_HOSTS
 
 
+class _PlaybookAwareTransport(ErrorRecoveryTransport):
+    """Transport extension exposing JIT playbook MCP resources and #483 rubric isolation."""
+
+    def _dispatch(
+        self,
+        req_id: Any,
+        method: str,
+        params: dict[str, Any],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if method == "resources/list":
+            resources = [*list_mcp_app_resources(), *list_playbook_resources()]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}}, []
+        if method == "resources/templates/list":
+            resp, notes = super()._dispatch(req_id, method, params)
+            result = resp.get("result")
+            if isinstance(result, dict):
+                templates = list(result.get("resourceTemplates", []))
+                templates.extend(playbook_resource_templates())
+                result["resourceTemplates"] = templates
+            return resp, notes
+        if method == "resources/read":
+            try:
+                return super()._dispatch(req_id, method, params)
+            except PermissionError as exc:
+                err = {
+                    "code": JSONRPC_INVALID_PARAMS,
+                    "message": str(exc),
+                    "data": {"permission_denied": True, "rule_id": "RUBRIC_ISOLATION"},
+                }
+                return {"jsonrpc": "2.0", "id": req_id, "error": err}, []
+        return super()._dispatch(req_id, method, params)
+
+
 class RaildeckMcpServer:
     """Hot/Cold Raildeck MCP server managing deferred catalog and per-connection sessions."""
 
@@ -85,7 +122,7 @@ class RaildeckMcpServer:
     def new_transport(self) -> ErrorRecoveryTransport:
         """Create a fresh per-connection transport reset cleanly to initial hot inventory."""
         progressive = ProgressiveCatalog(self._deferred, config=self._catalog_config)
-        return ErrorRecoveryTransport(progressive, self._runtime)
+        return _PlaybookAwareTransport(progressive, self._runtime)
 
     def close(self) -> None:
         self._runtime.close()

@@ -1,0 +1,358 @@
+"""JIT Context Pack Compiler with playbook injection, OKF recall, and crash recovery (L4)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from raildeck.contracts import (
+    AgentRole,
+    EvidenceRecord,
+    EvidenceRef,
+    InboxMessage,
+    canonical_sha256,
+)
+from raildeck.kernel.db import KernelDatabase
+from raildeck.kernel.evidence import EvidenceStore
+from raildeck.kernel.okf_fts5 import OkfKnowledgeStore, OkfSearchHit
+from raildeck.playbooks.loader import (
+    PlaybookDoc,
+    load_core_role,
+    load_operating_standard,
+    load_stage_playbook,
+    load_stage_rubric,
+    normalize_stage_id,
+)
+from raildeck.runtime.context.budgeter import (
+    ContextBudgetConfig,
+    ContextBudgeter,
+    ContextItem,
+    PressureLevel,
+)
+
+if TYPE_CHECKING:
+    from raildeck.runtime.worker import WorkerStepContext
+
+RUBRIC_ALLOWED_ROLES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
+_RUBRIC_TOKENS = ("rubric", "grading_rubric", "hidden_tests", "validator_rubric", "validator_only")
+_PLAYBOOK_KINDS = frozenset(
+    {"operating_standard", "core_role", "stage_playbook", "validator_rubric"}
+)
+_ADVISORY_BANNER = (
+    "ADVISORY ONLY — NON-AUTHORITATIVE: Operational Knowledge Fabric lessons. "
+    "Never override governance rules, DoR decisions, or sealed evidence."
+)
+
+
+@dataclass(frozen=True)
+class ContextCompileRequest:
+    """Structured inputs for compiling a deterministic, budgeted context pack."""
+
+    run_id: str
+    task_id: str
+    stage_id: str
+    role: str | AgentRole
+    task_objective: str = ""
+    workspace_root: str = ""
+    constraints: tuple[str, ...] = ()
+    unread_messages: tuple[InboxMessage, ...] = ()
+    extra_items: tuple[ContextItem, ...] = ()
+
+
+@dataclass(frozen=True)
+class CompiledContextPack:
+    """Deterministic, SHA-256-fingerprinted prompt and context envelope."""
+
+    system_prompt: str
+    context_blocks: tuple[ContextItem, ...]
+    total_tokens: int
+    pressure: PressureLevel
+    compacted_refs: tuple[EvidenceRef, ...]
+    playbook_uris: tuple[str, ...]
+    pack_sha256: str
+    warnings: tuple[str, ...] = ()
+
+
+def _normalize_role(role: str | AgentRole) -> str:
+    return role.value if isinstance(role, AgentRole) else str(role).strip().lower()
+
+
+def _load_playbooks(stage_id: str, role_str: str) -> tuple[list[ContextItem], tuple[str, ...]]:
+    core_name = (
+        "orchestrator"
+        if role_str == "orchestrator"
+        else ("validator" if role_str in RUBRIC_ALLOWED_ROLES else "builder")
+    )
+    docs: list[tuple[str, str, PlaybookDoc]] = [
+        ("operating_standard", "operating_standard", load_operating_standard()),
+        ("core_role", "core_role", load_core_role(core_name)),
+    ]
+    with contextlib.suppress(KeyError, ValueError, FileNotFoundError):
+        docs.append(("stage_playbook", "stage_playbook", load_stage_playbook(stage_id)))
+    if role_str in RUBRIC_ALLOWED_ROLES:
+        with contextlib.suppress(KeyError, ValueError, FileNotFoundError):
+            rubric = load_stage_rubric(stage_id, caller_role=role_str)
+            docs.append(("validator_rubric", "validator_rubric", rubric))
+    items = [
+        ContextItem(k, kind, f"## {d.title} [{d.uri}] (sha256:{d.sha256[:12]})\n{d.content}", True)
+        for k, kind, d in docs
+    ]
+    return items, tuple(d.uri for _, _, d in docs)
+
+
+def _is_rubric_record(rec: EvidenceRecord) -> bool:
+    hay = " ".join((
+        rec.predicate_type, rec.provider, rec.operation,
+        str(rec.subject.get("kind", "")), str(rec.subject.get("visibility", "")),
+    )).lower()
+    return any(t in hay for t in _RUBRIC_TOKENS) or (
+        str(rec.subject.get("role", "")).lower() == AgentRole.VALIDATOR.value
+    )
+
+
+def _is_rubric_row(eid: str, kind: str, meta_raw: str, store: EvidenceStore | None) -> bool:
+    if any(tok in f"{kind} {meta_raw}".lower() for tok in _RUBRIC_TOKENS):
+        return True
+    if kind == "record" and store is not None:
+        with contextlib.suppress(Exception):
+            return _is_rubric_record(store.get_record(eid))
+    return False
+
+
+def _load_run_task_items(
+    db: KernelDatabase, req: ContextCompileRequest
+) -> tuple[list[ContextItem], str]:
+    items: list[ContextItem] = []
+    workspace = req.workspace_root
+    run_row = db.query_one("SELECT * FROM runs WHERE run_id = ?", (req.run_id,))
+    task_row = db.query_one("SELECT * FROM tasks WHERE task_id = ?", (req.task_id,))
+    obj = [req.task_objective] if req.task_objective else (
+        [str(task_row["title"])] if task_row is not None else []
+    )
+    if run_row is not None:
+        workspace = workspace or str(run_row["workspace_root"])
+        obj.append(f"Run: {req.run_id} | Stage: {req.stage_id} | Spec: {run_row['spec_digest']}")
+    if obj:
+        items.append(ContextItem("task_objective", "task_objective", "\n".join(obj), pinned=True))
+    constraints = list(req.constraints)
+    if run_row is not None:
+        auto, iso = run_row["autonomy_level"], run_row["isolation_tier"]
+        constraints.append(f"Autonomy: {auto} | Isolation: {iso}")
+    if task_row is not None:
+        ceiling = json.loads(str(task_row["budget_ceiling_json"]))
+        eff = ",".join(sorted(str(e) for e in ceiling.get("allowed_effects", ())))
+        constraints.append(f"BudgetCeiling: effects=[{eff}] max_tokens={ceiling.get('max_tokens')}")
+    if constraints:
+        body = "Active Constraints:\n" + "\n".join(f"- {c}" for c in constraints)
+        items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
+    return items, workspace
+
+
+def _format_dor_row(r: sqlite3.Row) -> str:
+    st = "ANSWERED" if r["answer"] is not None else "OPEN"
+    blk = "BLOCKING" if int(r["blocking"]) else "NON-BLOCKING"
+    ans = f" -> {r['answer']} (by {r['answered_by']})" if r["answer"] else ""
+    return f"- [{st}/{blk}] {r['question_id']} ({r['stage']}): {r['question']}{ans}"
+
+
+def _load_dor_and_gates(db: KernelDatabase, run_id: str) -> list[ContextItem]:
+    items: list[ContextItem] = []
+    if db.query_one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_questions'"):
+        rows = db.query_all(
+            "SELECT question_id, stage, blocking, question, answer, answered_by "
+            "FROM decision_questions WHERE run_id = ? ORDER BY created_at ASC, question_id ASC",
+            (run_id,),
+        )
+        if rows:
+            body = "DoR Decision Queue:\n" + "\n".join(_format_dor_row(r) for r in rows)
+            items.append(ContextItem("dor_decisions", "dor_decisions", body, pinned=True))
+    approvals = db.query_all(
+        "SELECT gate_id, decision, artifact_digest, principal_id, role "
+        "FROM approvals WHERE run_id = ? ORDER BY created_at ASC, approval_id ASC",
+        (run_id,),
+    )
+    if approvals:
+        lines = (
+            f"- {r['gate_id']}: {r['decision']} digest={r['artifact_digest']} "
+            f"by {r['principal_id']} ({r['role']})"
+            for r in approvals
+        )
+        body = "Gate Approval Digests:\n" + "\n".join(lines)
+        items.append(ContextItem("gate_digests", "gate_digest", body, pinned=True))
+    return items
+
+
+def _load_recovery_items(
+    db: KernelDatabase, req: ContextCompileRequest, role_str: str, store: EvidenceStore | None
+) -> list[ContextItem]:
+    items: list[ContextItem] = []
+    attempts = db.query_all(
+        "SELECT attempt_id, verdict, failure_signature, content_attempt_count, infra_retry_count "
+        "FROM attempts WHERE task_id = ? ORDER BY started_at ASC, rowid ASC",
+        (req.task_id,),
+    )
+    if attempts:
+        att_lines = (
+            f"- {r['attempt_id']}: verdict={r['verdict'] or 'pending'} "
+            f"failure_signature={r['failure_signature'] or 'none'} "
+            f"content={r['content_attempt_count']} infra={r['infra_retry_count']}"
+            for r in attempts
+        )
+        body = "Prior Attempts (Crash Recovery):\n" + "\n".join(att_lines)
+        items.append(ContextItem("crash_recovery_attempts", "crash_recovery", body))
+    ev_rows = db.query_all(
+        "SELECT evidence_id, sha256_hex, byte_length, kind, metadata_json "
+        "FROM evidence_index WHERE run_id = ? ORDER BY created_at ASC, evidence_id ASC",
+        (req.run_id,),
+    )
+    ev_lines = [
+        f"- {r['evidence_id']} | sha256:{r['sha256_hex']} | {r['byte_length']}B | {r['kind']}"
+        for r in ev_rows
+        if role_str in RUBRIC_ALLOWED_ROLES
+        or not _is_rubric_row(str(r["evidence_id"]), str(r["kind"]), str(r["metadata_json"]), store)
+    ]
+    if ev_lines:
+        body = "Sealed Evidence Pointers:\n" + "\n".join(ev_lines)
+        items.append(ContextItem("evidence_pointers", "evidence_pointer", body))
+    return items
+
+
+def _load_inbox_item(db: KernelDatabase | None, req: ContextCompileRequest) -> ContextItem | None:
+    seen: set[str] = set()
+    lines: list[str] = []
+    if db is not None:
+        rows = db.query_all(
+            "SELECT message_id, sender, kind, body FROM inbox "
+            "WHERE run_id = ? AND recipient = ? AND acked_at IS NULL "
+            "ORDER BY created_at ASC, rowid ASC",
+            (req.run_id, req.task_id),
+        )
+        for r in rows:
+            seen.add(mid := str(r["message_id"]))
+            lines.append(f"- [{r['kind']}] {mid} from {r['sender']}: {r['body']}")
+    for msg in req.unread_messages:
+        if msg.message_id not in seen:
+            seen.add(msg.message_id)
+            lines.append(f"- [{msg.kind}] {msg.message_id} from {msg.sender}: {msg.body}")
+    if not lines:
+        return None
+    body = "Unacknowledged Inbox Whispers:\n" + "\n".join(lines)
+    return ContextItem("inbox_whispers", "crash_recovery", body)
+
+
+def _load_okf_item(
+    okf_store: OkfKnowledgeStore, stage_id: str, workspace_root: str
+) -> ContextItem | None:
+    stage_query = stage_id
+    with contextlib.suppress(ValueError):
+        stage_query = normalize_stage_id(stage_id)
+    hits: dict[str, OkfSearchHit] = {h.entry_id: h for h in okf_store.search(stage_query, limit=3)}
+    if len(hits) < 3 and (ws_tag := Path(workspace_root).name if workspace_root else ""):
+        for hit in okf_store.search(ws_tag, limit=3):
+            if hit.entry_id not in hits and len(hits) < 3:
+                hits[hit.entry_id] = hit
+    if not hits:
+        return None
+    lines = (
+        f"- [{h.entry_id} | {h.source_kind} | {h.evidence_id}] {h.title}: {h.body}"
+        for h in hits.values()
+    )
+    return ContextItem("okf_advisory", "advisory_okf", "\n".join((_ADVISORY_BANNER, *lines)))
+
+
+def _pack_digest(
+    req: ContextCompileRequest, role: str, uris: tuple[str, ...], blocks: tuple[ContextItem, ...]
+) -> str:
+    return canonical_sha256({
+        "run_id": req.run_id, "task_id": req.task_id, "stage_id": req.stage_id, "role": role,
+        "playbook_uris": list(uris),
+        "blocks": [
+            (b.key, b.kind, b.pinned, b.text, b.evidence_ref.evidence_id if b.evidence_ref else "")
+            for b in blocks
+        ],
+    })
+
+
+class ContextCompiler:
+    """Assembles deterministic, budgeted, SHA-256-fingerprinted context packs."""
+
+    def __init__(
+        self,
+        *,
+        db: KernelDatabase | None = None,
+        evidence_store: EvidenceStore | None = None,
+        okf_store: OkfKnowledgeStore | None = None,
+        budget_config: ContextBudgetConfig | None = None,
+    ) -> None:
+        self._db = db
+        self._evidence_store = evidence_store
+        self._okf_store = okf_store
+        self._budget_config = budget_config if budget_config is not None else ContextBudgetConfig()
+
+    def compile(
+        self, run_id: str, task_id: str, stage_id: str, role: str | AgentRole
+    ) -> CompiledContextPack:
+        """Compile a deterministic context pack for `(run_id, task_id, stage_id, role)`."""
+        return self.compile_request(ContextCompileRequest(run_id, task_id, stage_id, role))
+
+    def compile_request(
+        self, request: ContextCompileRequest, *,
+        db: KernelDatabase | None = None, evidence_store: EvidenceStore | None = None,
+    ) -> CompiledContextPack:
+        """Compile from a full `ContextCompileRequest` with optional store overrides."""
+        active_db = db if db is not None else self._db
+        active_ev = evidence_store if evidence_store is not None else self._evidence_store
+        role_str = _normalize_role(request.role)
+        items, uris = _load_playbooks(request.stage_id, role_str)
+        workspace = request.workspace_root
+        if active_db is not None:
+            rt_items, workspace = _load_run_task_items(active_db, request)
+            items.extend(rt_items)
+            items.extend(_load_dor_and_gates(active_db, request.run_id))
+            items.extend(_load_recovery_items(active_db, request, role_str, active_ev))
+        else:
+            if request.task_objective:
+                obj = f"Task Objective:\n{request.task_objective}"
+                items.append(ContextItem("task_objective", "task_objective", obj, pinned=True))
+            if request.constraints:
+                body = "Active Constraints:\n" + "\n".join(f"- {c}" for c in request.constraints)
+                items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
+        if inbox_item := _load_inbox_item(active_db, request):
+            items.append(inbox_item)
+        if self._okf_store is not None and (
+            okf_item := _load_okf_item(self._okf_store, request.stage_id, workspace)
+        ):
+            items.append(okf_item)
+        items.extend(request.extra_items)
+
+        compacted = ContextBudgeter(
+            self._budget_config, evidence_store=active_ev, run_id=request.run_id
+        ).compact_items(items)
+        system_prompt = "\n\n".join(b.text for b in compacted.items if b.kind in _PLAYBOOK_KINDS)
+        digest = _pack_digest(request, role_str, uris, compacted.items)
+        return CompiledContextPack(
+            system_prompt, compacted.items, compacted.total_tokens, compacted.pressure,
+            compacted.compacted_refs, uris, digest, compacted.warnings,
+        )
+
+    def compile_for_step(
+        self, ctx: WorkerStepContext, *, extra_items: Sequence[ContextItem] = ()
+    ) -> CompiledContextPack:
+        """Compile a JIT context pack directly from a `WorkerStepContext`."""
+        cand = getattr(ctx.deps.task_store, "_db", None)
+        inferred_db = self._db or (cand if isinstance(cand, KernelDatabase) else None)
+        inferred_ev = self._evidence_store or getattr(ctx.deps, "evidence_store", None)
+        redacted = tuple(
+            m.model_copy(update={"body": ctx.redactor.redact(m.body)}) for m in ctx.unread_messages
+        )
+        req = ContextCompileRequest(
+            ctx.run.run_id, ctx.task.task_id, ctx.task.stage, ctx.task.role,
+            ctx.redactor.redact(ctx.task.title), ctx.run.workspace_root, (),
+            redacted, tuple(extra_items),
+        )
+        return self.compile_request(req, db=inferred_db, evidence_store=inferred_ev)

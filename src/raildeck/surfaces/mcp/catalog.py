@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import importlib
 import json
 import os
 from collections.abc import Mapping
@@ -448,3 +449,140 @@ class ProgressiveCatalog:
             return (-(ratio + overlap), name)
 
         return sorted(advertised, key=score)[:_TYPO_SUGGESTION_COUNT]
+
+
+def load_optional_packs_catalog() -> Any | None:
+    """Dynamically load optional `raildeck_packs.catalog` without a hard core dependency."""
+    try:
+        return importlib.import_module("raildeck_packs.catalog")
+    except ImportError:
+        return None
+
+
+def playbook_resource_templates() -> list[dict[str, Any]]:
+    """Return URI templates for Raildeck core playbooks, skills, and optional packs."""
+    specs = (
+        ("raildeck://playbook/stage/{stage_id}", "Stage Playbook"),
+        ("raildeck://playbook/core/{role}", "Core Role Playbook"),
+        ("raildeck://skill/{skill_id}", "Skill Playbook"),
+        ("raildeck://playbook/specialist/{specialist_id}", "Specialist Playbook"),
+        ("raildeck://playbook/compliance/{pack_id}", "Compliance Mapping"),
+    )
+    return [{"uriTemplate": u, "name": n, "mimeType": "text/markdown"} for u, n in specs]
+
+
+def _md_res(uri: str, name: str, description: str) -> dict[str, Any]:
+    return {"uri": uri, "name": name, "description": description, "mimeType": "text/markdown"}
+
+
+def _pack_resources(packs_mod: Any, seen_uris: set[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for sk in packs_mod.list_skills():
+        uri = f"raildeck://skill/{sk['id']}"
+        if uri not in seen_uris:
+            seen_uris.add(uri)
+            desc = _abbreviate(str(sk.get("description") or ""))
+            out.append(_md_res(uri, str(sk.get("name") or sk["id"]), desc))
+    for sp in packs_mod.list_specialists():
+        uri = f"raildeck://playbook/specialist/{sp['id']}"
+        desc = _abbreviate(str(sp.get("description") or ""))
+        out.append(_md_res(uri, str(sp.get("name") or sp["id"]), desc))
+    for pk in packs_mod.list_packs():
+        pid = str(pk.get("id") or "")
+        if pid.startswith("compliance-"):
+            desc = _abbreviate(str(pk.get("description") or ""))
+            uri = f"raildeck://playbook/compliance/{pid}"
+            out.append(_md_res(uri, str(pk.get("name") or pid), desc))
+    return out
+
+
+def list_playbook_resources() -> list[dict[str, Any]]:
+    """Build lightweight MCP resources/list metadata for core playbooks + optional packs."""
+    from raildeck.playbooks.loader import list_playbooks
+
+    resources: list[dict[str, Any]] = []
+    seen_uris: set[str] = set()
+    for item in list_playbooks(include_rubrics=False, caller_role="builder"):
+        uri = str(item["uri"])
+        seen_uris.add(uri)
+        desc = f"Raildeck {item['kind']} ({item['id']}, sha256={str(item['sha256'])[:12]})."
+        resources.append(_md_res(uri, str(item["title"]), desc))
+    packs_mod = load_optional_packs_catalog()
+    if packs_mod is not None:
+        resources.extend(_pack_resources(packs_mod, seen_uris))
+    return resources
+
+
+_CORE_SKILL_STAGES: dict[str, tuple[str, ...]] = {
+    "plan-eng-review": ("04-planning", "06-architecture"),
+    "code-review-pr": ("07-code",),
+    "investigate": ("07-code", "08-testing", "11-feedback-loop"),
+    "security-owasp": ("07-code", "12-security-threat-model", "13-compliance-checker"),
+    "qa-only": ("08-testing",),
+    "document-release": ("03-documentation", "09-deployment", "10-summary"),
+}
+
+
+def _append_pack_hits(
+    packs_mod: Any,
+    query: str,
+    stage: str | None,
+    state: tuple[list[dict[str, Any]], set[tuple[str, str]], int],
+) -> None:
+    results, seen, cap = state
+    for hit in packs_mod.search_catalog(query, stage=stage, limit=cap + len(seen) + 8):
+        raw_kind = str(hit.get("kind") or "skill")
+        hid = str(hit.get("id") or "")
+        if raw_kind == "pack" and not hid.startswith("compliance-"):
+            continue
+        kind = "compliance" if raw_kind == "pack" else raw_kind
+        if (kind, hid) in seen:
+            continue
+        seen.add((kind, hid))
+        uri = f"raildeck://skill/{hid}" if kind == "skill" else f"raildeck://playbook/{kind}/{hid}"
+        results.append({
+            "id": hid, "kind": kind, "source": "raildeck-packs", "uri": uri,
+            "name": str(hit.get("name") or hid),
+            "description": _abbreviate(str(hit.get("description") or "")),
+            "stage_ids": list(hit.get("stage_ids") or []),
+        })
+        if len(results) >= cap:
+            break
+
+
+def search_skills_and_packs(
+    query: str = "",
+    *,
+    stage: str | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Search core playbooks skills plus optional raildeck-packs without dumping bodies."""
+    from raildeck.playbooks.loader import CORE_SKILL_IDS, load_core_skill
+
+    cleaned = query.strip()
+    stage_key = stage.strip().lower() if isinstance(stage, str) and stage.strip() else None
+    tokens = [tok for tok in cleaned.lower().split() if tok]
+    cap = max(1, min(int(limit), 50))
+    results: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for skill_id in CORE_SKILL_IDS:
+        stages = _CORE_SKILL_STAGES.get(skill_id, ())
+        if stage_key is not None and stage_key not in stages:
+            continue
+        doc = load_core_skill(skill_id)
+        haystack = f"{doc.id} {doc.title} {doc.content[:400]}".lower()
+        if tokens and not all(tok in haystack for tok in tokens):
+            continue
+        seen.add(("skill", doc.id))
+        results.append({
+            "id": doc.id, "kind": "skill", "source": "core", "uri": doc.uri,
+            "name": doc.title, "sha256": doc.sha256, "stage_ids": list(stages),
+        })
+    packs_mod = load_optional_packs_catalog()
+    if packs_mod is not None and len(results) < cap:
+        _append_pack_hits(packs_mod, cleaned, stage_key, (results, seen, cap))
+    trimmed = results[:cap]
+    return {
+        "query": cleaned, "stage": stage_key,
+        "packs_installed": packs_mod is not None, "count": len(trimmed), "skills": trimmed,
+    }

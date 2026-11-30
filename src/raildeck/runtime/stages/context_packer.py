@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,12 @@ from raildeck.contracts import (
 )
 from raildeck.kernel.delivery import DeliveryBudgeter
 from raildeck.kernel.evidence import EvidenceStore
+from raildeck.runtime.context.budgeter import ContextItem
+from raildeck.runtime.context.compiler import (
+    CompiledContextPack,
+    ContextCompiler,
+    ContextCompileRequest,
+)
 
 _RUBRIC_TOKENS = ("rubric", "grading_rubric", "hidden_tests", "validator_rubric")
 _RUBRIC_KEYS = frozenset(
@@ -40,6 +47,7 @@ class StageContext:
     delivery_page: DeliveryPage
     total_bytes: int
     truncated: bool
+    compiled_pack: CompiledContextPack | None = None
 
 
 def _is_validator_rubric_record(record: EvidenceRecord) -> bool:
@@ -89,12 +97,47 @@ def _record_summary(record: EvidenceRecord, role: AgentRole) -> dict[str, Any]:
     }
 
 
+def _artifacts_to_context_items(artifacts: Sequence[dict[str, Any]]) -> tuple[ContextItem, ...]:
+    return tuple(
+        ContextItem(
+            key=f"ancestor:{art['evidence_id']}",
+            kind="prior_turn",
+            text=json.dumps(art, sort_keys=True),
+            pinned=False,
+        )
+        for art in artifacts
+    )
+
+
 class StageContextPacker:
     """Packs bounded ancestor evidence for a stage and enforces scoped paged reads (#90)."""
 
-    def __init__(self, evidence_store: EvidenceStore, delivery: DeliveryBudgeter) -> None:
+    def __init__(
+        self,
+        evidence_store: EvidenceStore,
+        delivery: DeliveryBudgeter,
+        *,
+        compiler: ContextCompiler | None = None,
+    ) -> None:
         self._store = evidence_store
         self._delivery = delivery
+        self._compiler = compiler
+
+    def _compile_pack(
+        self,
+        task: Task,
+        artifacts: Sequence[dict[str, Any]],
+        compiler: ContextCompiler,
+    ) -> CompiledContextPack:
+        req = ContextCompileRequest(
+            run_id=task.run_id,
+            task_id=task.task_id,
+            stage_id=task.stage,
+            role=task.role,
+            task_objective=task.title,
+            extra_items=_artifacts_to_context_items(artifacts),
+        )
+        return compiler.compile_request(req, evidence_store=self._store)
 
     def pack(
         self,
@@ -134,6 +177,11 @@ class StageContextPacker:
         }
         page = self._delivery.deliver(payload, budget_bytes=effective_budget, run_id=task.run_id)
         wire_bytes = len(canonical_json_bytes(page.model_dump(mode="json")))
+        compiled = (
+            self._compile_pack(task, artifacts, self._compiler)
+            if self._compiler is not None
+            else None
+        )
         return StageContext(
             run_id=task.run_id,
             stage=task.stage,
@@ -144,6 +192,26 @@ class StageContextPacker:
             delivery_page=page,
             total_bytes=wire_bytes,
             truncated=page.truncated,
+            compiled_pack=compiled,
+        )
+
+    def pack_compiled(
+        self,
+        task: Task,
+        ancestor_evidence_ids: Sequence[str],
+        *,
+        ancestor_stages: Sequence[str] = (),
+        compiler: ContextCompiler | None = None,
+    ) -> StageContext:
+        """Pack bounded `StageContext` with a JIT `CompiledContextPack` attached."""
+        base = self.pack(task, ancestor_evidence_ids, ancestor_stages=ancestor_stages)
+        if base.compiled_pack is not None and compiler is None:
+            return base
+        active = compiler or self._compiler or ContextCompiler(evidence_store=self._store)
+        compiled = self._compile_pack(task, base.artifacts, active)
+        return StageContext(
+            base.run_id, base.stage, base.role, base.ancestor_stages, base.allowed_evidence_ids,
+            base.artifacts, base.delivery_page, base.total_bytes, base.truncated, compiled,
         )
 
     def read_evidence(

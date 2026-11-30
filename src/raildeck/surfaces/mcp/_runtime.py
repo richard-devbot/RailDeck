@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from pathlib import Path
 from typing import Any
 
+from raildeck.surfaces.mcp.catalog import (
+    load_optional_packs_catalog,
+    search_skills_and_packs,
+)
 from raildeck.surfaces.mcp.registry import HUMAN_ONLY_FORBIDDEN_TOOLS, TOOL_REGISTRY
 
 GATE_REVIEW_UI_URI = "ui://raildeck/gate-review"
@@ -15,6 +20,53 @@ _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) |
 )
 _MCP_ENVELOPE_RESERVE = 1024
 _MIN_DELIVERY_BUDGET = 4096
+
+
+def _stage_playbook_uri(stage: str | None) -> str | None:
+    if not isinstance(stage, str) or not stage.strip():
+        return None
+    from raildeck.playbooks.loader import PlaybookNotFoundError, normalize_stage_id
+
+    try:
+        canonical = normalize_stage_id(stage)
+    except PlaybookNotFoundError:
+        canonical = stage.strip().lower()
+    return f"raildeck://playbook/stage/{canonical}"
+
+
+def _fetch_pack_markdown(entry_id: str, kind: str) -> dict[str, Any]:
+    packs_mod = load_optional_packs_catalog()
+    if packs_mod is None:
+        raise ValueError(
+            f"Optional package raildeck-packs is required for {kind} {entry_id!r} "
+            "(install with: pip install raildeck[packs])."
+        )
+    if kind == "skill":
+        meta = packs_mod.get_skill(entry_id)
+        eid, title = str(meta["id"]), str(meta.get("name") or meta["id"])
+        body, uri = str(packs_mod.get_skill_body(entry_id)), f"raildeck://skill/{eid}"
+    elif kind == "specialist":
+        meta = packs_mod.get_specialist(entry_id)
+        eid, title = str(meta["id"]), str(meta.get("name") or meta["id"])
+        body = str(packs_mod.get_specialist_body(entry_id))
+        uri = f"raildeck://playbook/specialist/{eid}"
+    elif kind == "compliance":
+        eid = title = entry_id.strip()
+        body = str(packs_mod.get_compliance_map(entry_id))
+        uri = f"raildeck://playbook/compliance/{eid}"
+    else:
+        raise ValueError(f"Unsupported skill playbook kind: {kind!r}")
+    raw = body.encode("utf-8")
+    return {
+        "id": eid,
+        "kind": kind,
+        "source": "raildeck-packs",
+        "uri": uri,
+        "title": title,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "bytes_len": len(raw),
+        "content": body,
+    }
 
 
 def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
@@ -71,27 +123,18 @@ class LazyMcpRuntime:
     def ensure(self) -> LazyMcpRuntime:
         if self.is_initialized:
             return self
-        from raildeck.kernel import (
-            ApprovalStore,
-            BudgetLedger,
-            DeliveryBudgeter,
-            EvidenceStore,
-            InboxStore,
-            KernelDatabase,
-            OutboxStore,
-            TaskStore,
-        )
+        import raildeck.kernel as rk
         from raildeck.surfaces.mcp.tasks import McpTaskManager
 
         self.ensure_broker()
-        self._db = KernelDatabase(self._db_path)
-        self._evidence = EvidenceStore(self._db_path.parent / "evidence", db=self._db)
-        self._delivery = DeliveryBudgeter(self._evidence)
-        self._outbox = OutboxStore(self._db)
-        self._tasks = TaskStore(self._db, outbox=self._outbox)
-        self._approvals = ApprovalStore(self._db, outbox=self._outbox)
-        self._budgets = BudgetLedger(self._db)
-        self._inbox = InboxStore(self._db, outbox=self._outbox)
+        self._db = rk.KernelDatabase(self._db_path)
+        self._evidence = rk.EvidenceStore(self._db_path.parent / "evidence", db=self._db)
+        self._delivery = rk.DeliveryBudgeter(self._evidence)
+        self._outbox = rk.OutboxStore(self._db)
+        self._tasks = rk.TaskStore(self._db, outbox=self._outbox)
+        self._approvals = rk.ApprovalStore(self._db, outbox=self._outbox)
+        self._budgets = rk.BudgetLedger(self._db)
+        self._inbox = rk.InboxStore(self._db, outbox=self._outbox)
         self._mcp_tasks = McpTaskManager(self._db, self._tasks, str(self.workspace_root))
         self.is_initialized = True
         return self
@@ -109,33 +152,28 @@ class LazyMcpRuntime:
         arguments: dict[str, Any],
         registered_tools: frozenset[str],
     ) -> Any:
-        from raildeck.contracts import (
-            AgentRole,
-            AutonomyLevel,
-            BudgetCeiling,
-            PolicyContext,
-            ToolAction,
-            ToolEffect,
-        )
+        import raildeck.contracts as rc
 
         paths = [str(p) for p in (arguments.get("target_paths") or []) if isinstance(p, str) and p]
         caller_path = arguments.get("caller_input_path")
         if isinstance(caller_path, str) and caller_path.strip():
             paths.append(caller_path)
-        action = ToolAction(
+        action = rc.ToolAction(
             tool_name=tool_name,
-            effect=ToolEffect(effect_str),
+            effect=rc.ToolEffect(effect_str),
             arguments=arguments,
             target_paths=tuple(paths),
         )
-        ctx = PolicyContext(
+        ctx = rc.PolicyContext(
             run_id=str(arguments.get("run_id") or "mcp-session"),
             stage="mcp",
             actor_id="mcp-agent",
-            role=AgentRole.BUILDER,
-            autonomy_level=AutonomyLevel.AUTO_PILOT,
-            budget_ceiling=BudgetCeiling(
-                allowed_effects=frozenset({ToolEffect.READ, ToolEffect.WRITE, ToolEffect.META})
+            role=rc.AgentRole.BUILDER,
+            autonomy_level=rc.AutonomyLevel.AUTO_PILOT,
+            budget_ceiling=rc.BudgetCeiling(
+                allowed_effects=frozenset(
+                    {rc.ToolEffect.READ, rc.ToolEffect.WRITE, rc.ToolEffect.META}
+                )
             ),
             workspace_root=str(self.workspace_root),
             registered_tools=registered_tools,
@@ -171,6 +209,8 @@ class LazyMcpRuntime:
     def _dispatch_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name in {"run_status", "run_summary", "list_tasks", "task_detail", "list_attempts"}:
             return self._workflow_tool(name, args)
+        if name in {"get_stage_playbook", "discover_skills", "get_skill_playbook"}:
+            return self._playbook_tool(name, args)
         if name in {"dag_readiness", "arena_readiness", "task_status", "task_cancel"}:
             return self._dag_or_task_tool(name, args)
         if name in {"propose_action", "check_policy", "breaker_status", "budget_summary"}:
@@ -183,12 +223,57 @@ class LazyMcpRuntime:
             return self._inbox_tool(name, args)
         raise KeyError(f"No handler registered for tool {name}")
 
+    def _playbook_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        import raildeck.playbooks.loader as pl
+
+        if name == "get_stage_playbook":
+            role = str(args.get("role") or "builder").strip().lower()
+            doc, std = pl.load_stage_playbook(str(args["stage_id"])), pl.load_operating_standard()
+            out: dict[str, Any] = {
+                "stage_id": doc.id,
+                "role": role,
+                "playbook_uri": doc.uri,
+                "title": doc.title,
+                "sha256": doc.sha256,
+                "bytes_len": doc.bytes_len,
+                "content": doc.content,
+                "operating_standard": {"uri": std.uri, "title": std.title, "sha256": std.sha256},
+                "rubric_included": False,
+            }
+            if role in pl.VALIDATOR_ROLES:
+                rub = pl.load_stage_rubric(doc.id, caller_role=role)
+                out["rubric_included"] = True
+                out["rubric"] = {
+                    "uri": rub.uri, "title": rub.title,
+                    "sha256": rub.sha256, "content": rub.content,
+                }
+            return out
+        if name == "discover_skills":
+            raw_st = args.get("stage")
+            stage = raw_st.strip() if isinstance(raw_st, str) and raw_st.strip() else None
+            return search_skills_and_packs(
+                str(args.get("query") or ""), stage=stage, limit=int(args.get("limit") or 10)
+            )
+        skill_id = str(args["skill_id"]).strip()
+        kind = str(args.get("kind") or "skill").strip().lower()
+        if kind == "skill" and skill_id.lower() in pl.CORE_SKILL_IDS:
+            sdoc = pl.load_core_skill(skill_id)
+            return {
+                "id": sdoc.id, "kind": "skill", "source": "core", "uri": sdoc.uri,
+                "title": sdoc.title, "sha256": sdoc.sha256,
+                "bytes_len": sdoc.bytes_len, "content": sdoc.content,
+            }
+        return _fetch_pack_markdown(skill_id, kind)
+
     def _workflow_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import TaskState
 
         if name == "task_detail":
             task = self._tasks.get_task(str(args["task_id"]))
-            out: dict[str, Any] = {"task": task.model_dump(mode="json")}
+            out: dict[str, Any] = {
+                "task": task.model_dump(mode="json"),
+                "playbook_uri": _stage_playbook_uri(task.stage),
+            }
             if args.get("include_attempts"):
                 out["attempts"] = [
                     a.model_dump(mode="json") for a in self._tasks.list_attempts(task.task_id)
@@ -220,6 +305,7 @@ class LazyMcpRuntime:
             "run_id": run.run_id,
             "state": run.state.value,
             "stage": run.stage,
+            "playbook_uri": _stage_playbook_uri(run.stage),
             "revision": run.revision,
             "autonomy_level": run.autonomy_level.value,
             "task_counts": counts,
@@ -256,45 +342,34 @@ class LazyMcpRuntime:
         return {"run_id": run_id, "ready_task_ids": [t.task_id for t in ready], "blocked": blocked}
 
     def _governance_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        from raildeck.contracts import (
-            AgentRole,
-            AutonomyLevel,
-            BudgetCeiling,
-            PolicyContext,
-            ToolAction,
-            ToolEffect,
-        )
+        import raildeck.contracts as rc
         from raildeck.governance import normalize_failure_signature
 
         if name in {"propose_action", "check_policy"}:
             raw_scope = args.get("policy_scope")
             scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
-            action = ToolAction(
+            action = rc.ToolAction(
                 tool_name=str(args["tool_name"]),
-                effect=ToolEffect(str(args["effect"])),
+                effect=rc.ToolEffect(str(args["effect"])),
                 arguments=dict(args.get("arguments") or {}),
                 target_paths=tuple(str(p) for p in (args.get("target_paths") or ())),
                 target_hosts=tuple(str(h) for h in (args.get("target_hosts") or ())),
                 is_third_party=bool(args.get("is_third_party", False)),
             )
-            ctx = PolicyContext(
+            allowed = frozenset({
+                rc.ToolEffect.READ, rc.ToolEffect.WRITE, rc.ToolEffect.EXEC,
+                rc.ToolEffect.NETWORK, rc.ToolEffect.META,
+            })
+            ctx = rc.PolicyContext(
                 run_id=str(args.get("run_id") or "mcp-policy-check"),
                 stage=str(scope.get("stage", "build")),
                 actor_id="mcp-agent",
-                role=AgentRole(str(scope.get("role", AgentRole.BUILDER.value))),
-                autonomy_level=AutonomyLevel(
-                    str(scope.get("autonomy_level", AutonomyLevel.SUPERVISED_WRITES.value))
+                role=rc.AgentRole(str(scope.get("role", rc.AgentRole.BUILDER.value))),
+                autonomy_level=rc.AutonomyLevel(
+                    str(scope.get("autonomy_level", rc.AutonomyLevel.SUPERVISED_WRITES.value))
                 ),
-                budget_ceiling=BudgetCeiling(
-                    allowed_effects=frozenset(
-                        {
-                            ToolEffect.READ,
-                            ToolEffect.WRITE,
-                            ToolEffect.EXEC,
-                            ToolEffect.NETWORK,
-                            ToolEffect.META,
-                        }
-                    ),
+                budget_ceiling=rc.BudgetCeiling(
+                    allowed_effects=allowed,
                     allowed_paths=tuple(str(p) for p in scope.get("allowed_paths", ())),
                     allowed_hosts=tuple(str(h) for h in scope.get("allowed_hosts", ())),
                 ),
@@ -443,6 +518,31 @@ class LazyMcpRuntime:
         row = self._db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC LIMIT 1")
         return None if row is None else str(row["run_id"])
 
+    def _read_playbook_resource(self, uri: str) -> dict[str, Any]:
+        from raildeck.playbooks.loader import PlaybookNotFoundError, resolve_playbook_uri
+
+        def _md(res_uri: str, text: str, meta: dict[str, Any]) -> dict[str, Any]:
+            item = {"uri": res_uri, "mimeType": "text/markdown", "text": text, "_meta": meta}
+            return {"contents": [item]}
+
+        for prefix, kind in (
+            ("raildeck://playbook/specialist/", "specialist"),
+            ("raildeck://playbook/compliance/", "compliance"),
+        ):
+            if uri.startswith(prefix):
+                item = _fetch_pack_markdown(uri.removeprefix(prefix), kind)
+                meta = {"sha256": item["sha256"], "kind": kind, "source": "raildeck-packs"}
+                return _md(uri, item["content"], meta)
+        try:
+            doc = resolve_playbook_uri(uri, caller_role="builder")
+            return _md(doc.uri, doc.content, {"sha256": doc.sha256, "kind": doc.kind, "id": doc.id})
+        except PlaybookNotFoundError:
+            if not uri.startswith("raildeck://skill/"):
+                raise
+            item = _fetch_pack_markdown(uri.removeprefix("raildeck://skill/"), "skill")
+            meta = {"sha256": item["sha256"], "kind": "skill", "source": "raildeck-packs"}
+            return _md(uri, item["content"], meta)
+
     def read_resource(self, uri: str) -> dict[str, Any]:
         if uri == GATE_REVIEW_UI_URI:
             html = (
@@ -454,6 +554,8 @@ class LazyMcpRuntime:
             return {
                 "contents": [{"uri": uri, "mimeType": "text/html+mcp", "text": html, "_meta": meta}]
             }
+        if uri.startswith(("raildeck://playbook/", "raildeck://skill/")):
+            return self._read_playbook_resource(uri)
         self.ensure()
         if uri.startswith("raildeck://evidence/"):
             raw = self._evidence.get_bytes(uri.removeprefix("raildeck://evidence/"))
