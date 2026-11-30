@@ -78,7 +78,7 @@ LIGHT_THEME_TOKENS: dict[str, str] = {
     "--teal": "#0f766e",
 }
 
-# 22 load-bearing foreground/background pairs enforced mathematically in CI (#548).
+# 22 load-bearing foreground/background pairs enforced mathematically in CI.
 # 4.5 = WCAG 1.4.3 AA normal text; 3.0 = WCAG 1.4.11 non-text UI / large text.
 WCAG_CONTRAST_PAIRS: tuple[tuple[str, str, float, str], ...] = (
     ("--f", "--bg", 4.5, "primary text on page background"),
@@ -149,7 +149,15 @@ def _chrome_css() -> str:
             "color:var(--m)}.rdk-seg .active{background:var(--cy-bg);color:var(--cy)}",
             ".rdk-kpi-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}",
             ".rdk-kpi-card{background:var(--c);border:1px solid var(--b);border-radius:8px;",
-            "padding:10px 12px;display:grid;gap:4px}.rdk-cmdk{width:min(560px,92vw);padding:0;",
+            "padding:10px 12px;display:grid;gap:4px}.rdk-subbar{display:flex;align-items:center;",
+            "justify-content:space-between;gap:8px;flex-wrap:wrap}.rdk-sublinks{display:flex;",
+            "align-items:center;gap:6px;flex-wrap:wrap}.rdk-sublink{display:inline-flex;",
+            "align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:12px;",
+            "font-weight:500;color:var(--m);border:1px solid var(--b);background:var(--c2)}",
+            ".rdk-sublink:hover{color:var(--f);background:var(--hover)}.sdot{display:inline-flex;",
+            "align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--f2)}",
+            ".sdot-b{width:6px;height:6px;border-radius:50%;flex-shrink:0}.t-num{",
+            "font-variant-numeric:tabular-nums}.rdk-cmdk{width:min(560px,92vw);padding:0;",
             "overflow:hidden}.rdk-cmdk::backdrop,dialog::backdrop{background:rgba(4,8,15,.62)}",
             ".rdk-cmdk-in{width:100%;border:0;border-bottom:1px solid var(--b);border-radius:0;",
             "padding:12px 14px;background:var(--s);color:var(--f);font-size:14px}.rdk-cmdk-list{",
@@ -252,9 +260,10 @@ def build_deck_css() -> str:
             "border:1px solid #0000}.ws-tab.active,[aria-selected=true]{color:var(--f);",
             "border-color:var(--bh)}:focus-visible{outline:2px solid var(--cy);outline-offset:1px}",
             "main,.workspace-grid,.sub-grid,.workspace-main,aside,.steer-grid,.receipt-grid,ul,",
-            "form,article,.ops-stack,.rdk-kpi-grid{display:grid;gap:8px}main{max-width:1360px;",
-            "margin:0 auto;padding:14px}.workspace-grid{align-items:start;",
-            "grid-template-columns:1.55fr 340px}.sub-grid{grid-template-columns:1fr 1fr}",
+            "form,article,.ops-stack,.rdk-kpi-grid{display:grid;gap:10px}main{width:100%;",
+            "max-width:1680px;margin:0 auto;padding:14px 18px}.rdk-main-wide{max-width:none}",
+            ".workspace-grid{align-items:start;grid-template-columns:1.55fr 340px}",
+            ".sub-grid{grid-template-columns:1fr 1fr}",
         )
     )
     return base + _chrome_css() + _studio_components_css()
@@ -310,8 +319,8 @@ def build_deck_js() -> str:
             "appendEvent({seq:o.seq??'ack',event_type:ep,actor:o.actor||'manager'});});});",
             "qa('[data-verify-run]').forEach(b=>b.onclick=()=>appendEvent({seq:'verify',",
             "event_type:'rdk attest verify',actor:b.dataset.verifyRun||''}));",
-            "const nv={'1':'/','2':'/agents','3':'/decisions','4':'/workspace',",
-            "'5':'/timeline','6':'/arena','7':'/pip','8':'/security','9':'/ops'};",
+            "const nv={'1':'/','2':'/inbox','3':'/agents','4':'/workspace',",
+            "'5':'/audit','6':'/spend'};",
             "document.addEventListener('keydown',e=>{const t=e.target;",
             "if(e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey)return;",
             "if(t&&(['INPUT','TEXTAREA','SELECT'].includes(t.tagName)||t.isContentEditable))return;",

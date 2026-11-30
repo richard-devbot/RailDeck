@@ -9,25 +9,29 @@ import json
 import os
 import re
 import sqlite3
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from raildeck.contracts import Approval, Run, Task, utc_now
+from raildeck.contracts import Approval, Task, utc_now
 from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.budgets import BudgetLedger
 from raildeck.kernel.db import KernelDatabase, db_to_decimal
-from raildeck.kernel.drift import TraceabilityDriftScanner
+from raildeck.kernel.entitlements import load_public_key_bytes, verify_entitlement_token
 from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
 from raildeck.kernel.os_compat import SecurityPathError
-from raildeck.kernel.outbox import OutboxStore
-from raildeck.kernel.tasks import RunNotFoundError, TaskNotFoundError, TaskStore
+from raildeck.kernel.tasks import TaskNotFoundError, TaskStore
 from raildeck.profiles.loader import load_governance_packs
 from raildeck.runtime.telemetry.otel_exporter import OutboxOtelExporter
 from raildeck.surfaces.hub.projection import load_attestations, resolve_latest_run_id
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, json_response
-from raildeck.surfaces.hub.ui.stage_meta import CANONICAL_GATE_SPECS, GATE_BY_ID, resolve_stage_info
+from raildeck.surfaces.hub.routes.live_metrics import (
+    collect_pending_gates,
+    read_metering_summary,
+    read_okf_counts,
+    scan_drift_dict,
+    summarize_budget_entries,
+)
+from raildeck.surfaces.hub.ui.stage_meta import CANONICAL_GATE_SPECS, resolve_stage_info
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _SHA256_RE = re.compile(r"^(?:ev_)?([0-9a-f]{64})$")
@@ -44,6 +48,14 @@ def _state_dir(hub: Any) -> Path:
 def _evidence_store(hub: Any) -> EvidenceStore:
     ex = getattr(hub, "evidence_store", None)
     return ex if isinstance(ex, EvidenceStore) else EvidenceStore(_state_dir(hub) / "evidence", db=hub.db)  # noqa: E501
+
+
+def _safe_scalar(db: KernelDatabase, sql: str, params: tuple[Any, ...] = ()) -> int:
+    try:
+        row = db.query_one(sql, params)
+    except sqlite3.OperationalError:
+        return 0
+    return 0 if row is None or row[0] is None else int(row[0])
 
 
 def _resolve_run(db: KernelDatabase, requested: str | None) -> tuple[str | None, bool]:
@@ -78,34 +90,6 @@ def _sod_conflicts(approvals: list[Approval]) -> list[dict[str, Any]]:
     ]
 
 
-def _pending_gates_with_facts(db: KernelDatabase, run: Run, resolved: set[str]) -> list[dict[str, Any]]:  # noqa: E501
-    events = OutboxStore(db).list_events(run.run_id, after_seq=0, limit=5_000)
-    pending, seen = [], set()
-    facts = {
-        "run_id": run.run_id, "revision": run.revision, "stage": run.stage,
-        "spec_digest": run.spec_digest, "isolation_tier": run.isolation_tier.value,
-        "autonomy_level": run.autonomy_level.value,
-    }
-    for ev in events:
-        gate = ev.payload.get("gate_id")
-        if ev.event_type != "approval.input_required" or not isinstance(gate, str) or not gate:
-            continue
-        if gate in resolved or gate in seen:
-            continue
-        seen.add(gate)
-        spec = GATE_BY_ID.get(gate) or GATE_BY_ID.get(gate.split("_", 1)[0])
-        pending.append({
-            "gate_id": gate, "title": spec.title if spec else gate,
-            "stage_id": spec.stage_id if spec else run.stage,
-            "reason": str(ev.payload.get("reason") or ""), "task_id": ev.task_id,
-            "artifact_digest": str(ev.payload.get("artifact_digest") or run.spec_digest),
-            "requested_by": ev.actor, "requested_at": ev.occurred_at.isoformat(),
-            "sod_rule": spec.sod_rule if spec else "Digest-bound human approval required.",
-            "bound_facts": facts,
-        })
-    return pending
-
-
 def _build_gate_board(approvals: list[Approval], pending: list[dict[str, Any]]) -> list[dict[str, Any]]:  # noqa: E501
     latest, board = {a.gate_id: a for a in approvals}, []
     for spec in CANONICAL_GATE_SPECS:
@@ -132,11 +116,11 @@ def _route_approvals(hub: Any, req: HttpRequest) -> HttpResponse:
             "run_id": None, "principals": principals, "approvals": [], "pending_gates": [],
             "gate_board": empty_b, "sod_status": {"enforced": True, "clean": True, "conflicts": []},
         }, headers=_NO_STORE)
-    run, now = TaskStore(hub.db).get_run(run_id), utc_now()
+    now = utc_now()
     apps = ApprovalStore(hub.db).list_approvals(run_id)
-    pend, conflicts = _pending_gates_with_facts(hub.db, run, {a.gate_id for a in apps}), _sod_conflicts(apps)  # noqa: E501
+    pend, conflicts = collect_pending_gates(hub.db, run_id), _sod_conflicts(apps)
     return json_response({
-        "run_id": run.run_id, "principals": principals,
+        "run_id": run_id, "principals": principals,
         "approvals": [{**a.model_dump(mode="json"), "expired": a.expires_at <= now} for a in apps],
         "pending_gates": pend, "gate_board": _build_gate_board(apps, pend),
         "sod_status": {"enforced": True, "clean": not conflicts, "conflicts": conflicts},
@@ -154,7 +138,9 @@ def _review_evidence(hub: Any, run_id: str) -> list[dict[str, Any]]:
     for er in rows:
         ev_id, preview = str(er["evidence_id"]), ""
         if ev_store is not None:
-            with contextlib.suppress(EvidenceNotFoundError, EvidenceTamperError, SecurityPathError, OSError):  # noqa: E501
+            with contextlib.suppress(
+                ValueError, EvidenceNotFoundError, EvidenceTamperError, SecurityPathError, OSError
+            ):
                 preview = redactor.redact(ev_store.get_bytes(ev_id)[:2048].decode("utf-8", errors="replace"))  # noqa: E501
         items.append({"evidence_id": ev_id, "sha256_hex": str(er["sha256_hex"]), "byte_length": int(er["byte_length"]), "kind": str(er["kind"]), "created_at": str(er["created_at"]), "preview": preview})  # noqa: E501
     return items
@@ -268,24 +254,61 @@ def _optional_skill_packs() -> dict[str, Any]:
     }
 
 
+def _read_hook_dedup_count(state_dir: Path) -> tuple[bool, int]:
+    path = state_dir / "hook_dedup.sqlite3"
+    if not path.is_file() or path.is_symlink():
+        return False, 0
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM hook_dedup").fetchone()
+            return True, int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True, 0
+
+
 def _route_security(hub: Any, req: HttpRequest) -> HttpResponse:
     run_id, missing = _resolve_run(hub.db, req.query_one("run_id"))
     if missing:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
+    state_dir = _state_dir(hub)
     atts = load_attestations(hub.workspace_root)
     verified = sum(1 for a in atts if a.get("verified") or a.get("ok"))
-    drift: dict[str, Any] = {"run_id": run_id, "clean": True, "drift_score": 0.0, "finding_count": 0, "findings": []}  # noqa: E501
-    if run_id is not None:
-        with contextlib.suppress(RunNotFoundError, sqlite3.OperationalError, OSError):
-            drift = TraceabilityDriftScanner(hub.db, _evidence_store(hub)).scan(run_id).to_dict()
+    drift = scan_drift_dict(hub, run_id)
     packs = [{"pack_id": k, **v} for k, v in sorted(load_governance_packs()["packs"].items())]
+    okf_n, cryst_n = read_okf_counts(state_dir)
+    hook_present, hook_n = _read_hook_dedup_count(state_dir)
+    ev_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM evidence_index WHERE run_id=?", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM evidence_index")  # noqa: E501
+    cmd_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM commands WHERE run_id=?", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM commands")  # noqa: E501
+    rt_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM outbox WHERE run_id=? AND event_type LIKE 'redteam.%'", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM outbox WHERE event_type LIKE 'redteam.%'")  # noqa: E501
+    drift_n = int(drift.get("finding_count", 0))
     return json_response({
         "run_id": run_id, "attestations": {"total": len(atts), "verified": verified, "items": atts},
         "drift": drift, "governance_packs": packs, "skill_packs": _optional_skill_packs(),
+        "counts": {
+            "evidence_count": ev_n, "attestations_total": len(atts),
+            "attestations_verified": verified, "drift_findings_count": drift_n,
+            "okf_entries_count": okf_n, "crystallized_rules_count": cryst_n,
+            "commands_count": cmd_n, "hook_dedup_count": hook_n, "redteam_audit_records": rt_n,
+        },
+        "subsystems": {
+            "evidence_vault": {"configured": (state_dir / "evidence").is_dir(), "records_count": ev_n},  # noqa: E501
+            "dsse_attestations": {"configured": len(atts) > 0, "records_count": len(atts), "verified_count": verified},  # noqa: E501
+            "drift_scanner": {"configured": True, "records_count": drift_n, "clean": bool(drift.get("clean", True))},  # noqa: E501
+            "okf_memory": {"configured": (state_dir / "okf.sqlite3").is_file(), "records_count": okf_n},  # noqa: E501
+            "crystallized_guardrails": {"configured": cryst_n > 0, "records_count": cryst_n},
+            "steering_commands": {"configured": True, "records_count": cmd_n},
+            "hook_broker_dedup": {"configured": hook_present, "records_count": hook_n},
+            "redteam_shadow_audit": {"status": "active" if rt_n > 0 else "idle", "records_count": rt_n},  # noqa: E501
+        },
         "broker_posture": {
             "default_deny": True, "rules": ["R6_EGRESS_ALLOWLIST", "R8_DEFAULT_DENY_BROKER"],
             "host_protected_paths": True, "blast_door_secret_scrubbing": True,
-            "zero_url_secret_auth": True, "redteam_shadow_audit": "enabled",
+            "zero_url_secret_auth": True, "hook_dedup_records": hook_n,
+            "commands_recorded": cmd_n,
+            "redteam_shadow_audit": {"status": "active" if rt_n > 0 else "idle", "records_count": rt_n},  # noqa: E501
         },
     }, headers=_NO_STORE)
 
@@ -316,34 +339,96 @@ def _spend_by_stage(db: KernelDatabase, run_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def _read_metering(db: KernelDatabase, run_id: str | None) -> dict[str, Any]:
-    try:
-        sql = "SELECT input_tokens, output_tokens, cost_usd FROM metering_events"
-        rows = db.query_all(f"{sql} WHERE run_id = ?", (run_id,)) if run_id else db.query_all(sql)
-        hw = db.query_one("SELECT high_water_utc FROM metering_clock WHERE clock_id = 1")
-    except sqlite3.OperationalError:
+def _inspect_entitlements(hub: Any) -> dict[str, Any]:
+    mode = os.environ.get("RDK_ENTITLEMENT_MODE", "observe").strip().lower() or "observe"
+    state_dir = _state_dir(hub)
+    token = os.environ.get("RDK_ENTITLEMENT_TOKEN", "").strip()
+    if not token:
+        tp_raw = os.environ.get("RDK_ENTITLEMENT_TOKEN_PATH", "").strip()
+        tp = Path(tp_raw) if tp_raw else state_dir / "entitlement.token"
+        if tp.is_file() and not tp.is_symlink():
+            with contextlib.suppress(OSError):
+                token = tp.read_text(encoding="utf-8").strip()
+    if not token:
         return {
-            "initialized": False, "total_events": 0, "priced_events": 0, "unpriced_events": 0,
-            "priced_cost_usd": None, "cost_display": "unpriced", "total_input_tokens": 0,
-            "total_output_tokens": 0, "high_water_utc": None, "trigger_immutable": True,
+            "configured": False, "mode": mode, "algorithm": "EdDSA (RFC 8032)",
+            "offline_verified": False, "reason": "no_token_configured",
         }
-    p_n = u_n = in_t = out_t = 0
-    total_c: Decimal | None = None
-    for r in rows:
-        in_t, out_t = in_t + int(r["input_tokens"]), out_t + int(r["output_tokens"])
-        c = db_to_decimal(r["cost_usd"])
-        if c is None:
-            u_n += 1
-        else:
-            p_n += 1
-            total_c = c if total_c is None else total_c + c
-    disp = "unpriced" if total_c is None else (f"${total_c:.4f} (+unpriced)" if u_n else f"${total_c:.4f}")  # noqa: E501
+    pub_raw = os.environ.get("RDK_ENTITLEMENT_PUBLIC_KEY", "").strip()
+    pub_val: bytes | str | None = pub_raw or None
+    if pub_val is None:
+        kp_raw = os.environ.get("RDK_ENTITLEMENT_PUBLIC_KEY_PATH", "").strip()
+        kp = Path(kp_raw) if kp_raw else state_dir / "entitlement.pub"
+        if kp.is_file() and not kp.is_symlink():
+            with contextlib.suppress(OSError, ValueError):
+                pub_val = load_public_key_bytes(kp)
+    if pub_val is None:
+        return {
+            "configured": True, "mode": mode, "algorithm": "EdDSA (RFC 8032)",
+            "offline_verified": False, "reason": "missing_public_key",
+        }
+    res = verify_entitlement_token(token, pub_val)
     return {
-        "initialized": True, "total_events": p_n + u_n, "priced_events": p_n,
-        "unpriced_events": u_n, "priced_cost_usd": None if total_c is None else str(total_c),
-        "cost_display": disp, "total_input_tokens": in_t, "total_output_tokens": out_t,
-        "high_water_utc": None if hw is None else str(hw["high_water_utc"]),
-        "trigger_immutable": True,
+        "configured": True, "mode": mode, "algorithm": "EdDSA (RFC 8032)",
+        "offline_verified": bool(res.valid), "reason": res.reason, "in_grace": bool(res.in_grace),
+    }
+
+
+def _inspect_legacy_shadow(hub: Any) -> dict[str, Any]:
+    candidates = (_state_dir(hub) / "legacy" / "rstack.db", Path(hub.workspace_root) / "legacy" / "rstack.db")  # noqa: E501
+    db_path = next((p for p in candidates if p.is_file() and not p.is_symlink()), None)
+    if db_path is None:
+        return {
+            "imported": False, "mode": "shadow", "runs_imported": 0, "stages_imported": 0,
+            "approvals_imported": 0, "quarantined": 0, "live_rows": 0,
+            "live_invariant_enforced": True, "isolated": True, "db_path": None,
+        }
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            def _cnt(sql: str) -> int:
+                row = conn.execute(sql).fetchone()
+                return int(row[0]) if row and row[0] is not None else 0
+            runs_n = _cnt("SELECT COUNT(*) FROM legacy_runs")
+            stages_n = _cnt("SELECT COUNT(*) FROM legacy_stages")
+            apps_n = _cnt("SELECT COUNT(*) FROM legacy_approvals")
+            quar_n = _cnt("SELECT COUNT(*) FROM legacy_quarantine")
+            live_n = _cnt("SELECT COUNT(*) FROM legacy_runs WHERE live != 0")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {
+            "imported": False, "mode": "shadow", "runs_imported": 0, "stages_imported": 0,
+            "approvals_imported": 0, "quarantined": 0, "live_rows": 0,
+            "live_invariant_enforced": True, "isolated": True, "db_path": str(db_path),
+        }
+    return {
+        "imported": (runs_n + quar_n) > 0, "mode": "shadow", "runs_imported": runs_n,
+        "stages_imported": stages_n, "approvals_imported": apps_n, "quarantined": quar_n,
+        "live_rows": live_n, "live_invariant_enforced": live_n == 0,
+        "isolated": True, "db_path": str(db_path),
+    }
+
+
+def _inspect_otel(hub: Any, run_id: str | None) -> dict[str, Any]:
+    cursor_path = _state_dir(hub) / "otel_cursor.json"
+    cursor_exists = cursor_path.is_file() and not cursor_path.is_symlink()
+    env_cfg = bool(
+        os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+        or os.environ.get("RDK_OTEL_ENDPOINT", "").strip()
+    )
+    try:
+        status = OutboxOtelExporter(hub.db).status(run_id=run_id).to_dict()
+    except (OSError, ValueError, sqlite3.Error):
+        status = {
+            "db_path": str(getattr(hub.db, "path", "")), "cursor_path": str(cursor_path),
+            "last_seq": 0, "latest_outbox_seq": 0, "pending_events": 0,
+            "spans_exported_total": 0, "events_by_type": {}, "updated_at": None,
+            "sdk_available": False,
+        }
+    return {
+        **status, "configured": cursor_exists or env_cfg, "cursor_exists": cursor_exists,
+        "scalar_only_filter": True, "content_leaves_host": False,
     }
 
 
@@ -353,30 +438,32 @@ def _route_ops(hub: Any, req: HttpRequest) -> HttpResponse:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
     totals: dict[str, Any] = {
         "priced_cost_usd": None, "cost_display": "unpriced", "has_unpriced": False,
-        "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
-        "agent_exec_ms": 0, "human_wait_ms": 0,
+        "unpriced_entries": 0, "entry_count": 0, "input_tokens": 0, "output_tokens": 0,
+        "total_tokens": 0, "agent_exec_ms": 0, "human_wait_ms": 0,
     }
     ceiling, stages = None, []
     if run_id is not None:
         ceiling = TaskStore(hub.db).get_run(run_id).budget_ceiling.model_dump(mode="json")
-        bs = BudgetLedger(hub.db).summarize(run_id)
-        totals = {
-            "priced_cost_usd": None if bs.total_cost_usd is None else str(bs.total_cost_usd),
-            "cost_display": bs.cost_display, "has_unpriced": bs.has_unpriced,
-            "input_tokens": bs.total_input_tokens, "output_tokens": bs.total_output_tokens,
-            "total_tokens": bs.total_tokens, "agent_exec_ms": bs.agent_exec_ms,
-            "human_wait_ms": bs.human_wait_ms,
-        }
         stages = _spend_by_stage(hub.db, run_id)
-    otel = OutboxOtelExporter(hub.db).status(run_id=run_id).to_dict()
+        bud = summarize_budget_entries(hub.db, run_id)
+        unpriced_n = sum(int(s["unpriced_entries"]) for s in stages)
+        totals = {
+            "priced_cost_usd": bud["priced_cost_usd"], "cost_display": bud["cost_display"],
+            "has_unpriced": unpriced_n > 0, "unpriced_entries": unpriced_n,
+            "entry_count": bud["entry_count"], "input_tokens": bud["input_tokens"],
+            "output_tokens": bud["output_tokens"], "total_tokens": bud["total_tokens"],
+            "agent_exec_ms": bud["agent_exec_ms"], "human_wait_ms": bud["human_wait_ms"],
+        }
+    metering = read_metering_summary(hub.db, run_id)
     configured = [type(c).__name__ for c in getattr(getattr(hub, "notification_pump", None), "channels", ())]  # noqa: E501
     return json_response({
-        "run_id": run_id, "totals": totals, "budget_ceiling": ceiling, "spend_by_stage": stages,
-        "metering": _read_metering(hub.db, run_id),
-        "otel": {**otel, "scalar_only_filter": True, "content_leaves_host": False},
+        "run_id": run_id, "totals": totals, "budget_entries": totals,
+        "budget_ceiling": ceiling, "spend_by_stage": stages,
+        "metering": metering, "metering_ledger": metering,
+        "otel": _inspect_otel(hub, run_id),
         "notifications": {"supported_channels": list(_CHANNELS), "configured_channels": configured, "configured_count": len(configured)},  # noqa: E501
-        "entitlements": {"mode": os.environ.get("RDK_ENTITLEMENT_MODE", "observe"), "algorithm": "EdDSA (RFC 8032)", "offline_verified": True},  # noqa: E501
-        "legacy_shadow": {"mode": "shadow", "live_writes": 0, "isolated": True},
+        "entitlements": _inspect_entitlements(hub),
+        "legacy_shadow": _inspect_legacy_shadow(hub),
     }, headers=_NO_STORE)
 
 

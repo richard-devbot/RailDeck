@@ -22,6 +22,10 @@ from raildeck.surfaces.hub.routes import (
     json_response,
     text_response,
 )
+from raildeck.surfaces.hub.routes.live_metrics import (
+    collect_pending_gates,
+    summarize_budget_entries,
+)
 
 _CANONICAL_GLB_SLOTS: Final[frozenset[str]] = frozenset(
     {"manager", "worker", "librarian", "human-approver", "manager-desk", "manager-chair"}
@@ -37,7 +41,7 @@ _STUDIO3D_HTML_HEADERS: Final[dict[str, str]] = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:* ws: wss: blob:; "
+        "connect-src 'self' ws: wss: blob:; "
         "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -156,17 +160,42 @@ def _enrich_projection(hub: Any, req: HttpRequest, proj: dict[str, Any]) -> dict
         if isinstance(desk, dict) and str(desk.get("task_id", "")) in traces:
             desk["trace"] = traces[str(desk["task_id"])]
     ev_count, drift_count, drift_status = _query_evidence_and_drift(hub, run_id)
-    attest_count = len(load_attestations(hub.workspace_root))
+    atts = load_attestations(hub.workspace_root)
+    attest_count = sum(1 for a in atts if a.get("verified") or a.get("ok"))
     raw_budget = proj.get("budget")
     budget: dict[str, Any] = raw_budget if isinstance(raw_budget, dict) else {}
+    total_tokens = int(budget.get("total_tokens", 0))
+    priced_cost_usd: Any = budget.get("cost_usd")
+    unpriced_entries = int(budget.get("unpriced_entries", 0) or 0)
+    cost_display = str(budget.get("cost_display", "unpriced"))
+    open_gates = len(proj.get("pending_approvals") or ())
+    if run_id and run_id != "none":
+        try:
+            pending_gates = collect_pending_gates(hub.db, run_id)
+            proj["pending_approvals"] = [str(g["gate_id"]) for g in pending_gates]
+            open_gates = len(pending_gates)
+        except (RunNotFoundError, sqlite3.OperationalError):
+            pass
+        try:
+            bsum = summarize_budget_entries(hub.db, run_id)
+            total_tokens = int(bsum["total_tokens"])
+            priced_cost_usd = bsum["priced_cost_usd"]
+            unpriced_entries = int(bsum["unpriced_entries"])
+            cost_display = str(bsum["cost_display"])
+            if isinstance(proj.get("budget"), dict):
+                proj["budget"]["unpriced_entries"] = unpriced_entries
+        except (RunNotFoundError, sqlite3.OperationalError):
+            pass
     proj["evidence_count"] = ev_count
     proj["drift_findings"] = drift_count
     proj["drift_status"] = drift_status
     proj["metrics"] = {
-        "total_tokens": int(budget.get("total_tokens", 0)),
-        "cost_usd": budget.get("cost_usd"),
-        "cost_display": str(budget.get("cost_display", "unpriced")),
-        "open_gates": len(proj.get("pending_approvals") or ()),
+        "total_tokens": total_tokens,
+        "cost_usd": priced_cost_usd,
+        "priced_cost_usd": priced_cost_usd,
+        "unpriced_entries": unpriced_entries,
+        "cost_display": cost_display,
+        "open_gates": open_gates,
         "drift_findings": drift_count,
         "attestation_count": attest_count,
     }

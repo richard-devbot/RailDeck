@@ -1,4 +1,4 @@
-"""Dedicated Trust & Security (/security) sub-page: Evidence, Broker, Compliance & Packs."""
+"""Dedicated Evidence & Audit (/audit, /security) view: Sealed Vault, DSSE, Drift & Guardrails."""
 
 from __future__ import annotations
 
@@ -92,15 +92,15 @@ def _render_kpi_strip(projection: Mapping[str, Any], data: Mapping[str, Any]) ->
     ev_cnt = len(_as_list(data.get("evidence")))
     return el(
         "section",
-        {"class_": "rdk-kpi-grid", "aria-label": "Trust & Security Summary"},
+        {"class_": "rdk-kpi-grid", "aria-label": "Evidence and Audit Summary"},
         _kpi_card("Sealed 0400 Evidence", "sec-kpi-evidence", str(ev_cnt),
                   "SHA-256 immutable vault"),
         _kpi_card("DSSE Ed25519 Seals", "sec-kpi-attest", f"{verified}/{len(atts)}",
                   "Gold Seal verified"),
         _kpi_card("Traceability Drift", "sec-kpi-drift", str(drift_cnt),
                   "Clean" if drift_cnt == 0 else "Findings active"),
-        _kpi_card("OKF FTS5 Memory", "sec-kpi-okf", "0", "Advisory-only recall"),
-        _kpi_card("Policy Broker", "sec-kpi-broker", "R6 / R8", "Default-deny active"),
+        _kpi_card("OKF Advisory Memory", "sec-kpi-okf", "0", "Advisory-only recall"),
+        _kpi_card("Cedar Guardrails", "sec-kpi-cryst", "0", "Compiled forbid rules"),
     )
 
 
@@ -174,13 +174,13 @@ def _render_evidence_tab(attestations: list[Mapping[str, Any]]) -> Node:
     return el("div", {"class_": "sec-grid"}, left, right)
 
 
-def _posture_card(title: str, badge: str, detail: str, cls: str = "pill pill-ok") -> Node:
+def _posture_card(key: str, title: str, badge: str, detail: str) -> Node:
     return el(
         "div",
-        {"class_": "posture-card"},
+        {"class_": "posture-card", "data-posture-card": key},
         el("div", {"class_": "panel-head"}, el("strong", None, title),
-           el("span", {"class_": cls}, badge)),
-        el("span", {"class_": "muted t-xs"}, detail),
+           el("span", {"class_": "pill t-xs", "data-posture-badge": key}, badge)),
+        el("span", {"class_": "muted t-xs", "data-posture-detail": key}, detail),
     )
 
 
@@ -188,21 +188,21 @@ def _render_broker_tab(projection: Mapping[str, Any]) -> Node:
     posture = el(
         "section",
         {"class_": "panel", "aria-label": "Policy Broker Posture"},
-        el("div", {"class_": "panel-head"}, el("h2", None, "Default-Deny R6 / R8 Policy Broker"),
-           el("span", {"class_": "pill pill-ok"}, "Fail-Closed")),
+        el("div", {"class_": "panel-head"}, el("h2", None, "Policy Broker & Guardrails Posture"),
+           el("span", {"id": "sec-broker-badge", "class_": "pill"}, "Checking...")),
         el(
             "div",
             {"id": "sec-posture-grid", "class_": "posture-grid"},
-            _posture_card("R8 Default-Deny Broker", "ENFORCED",
+            _posture_card("default_deny", "R8 Default-Deny Broker", "Checking...",
                           "Every tool action requires explicit policy allow."),
-            _posture_card("R6 Egress Allowlist", "ENFORCED",
+            _posture_card("egress", "R6 Egress Allowlist", "Checking...",
                           "Blocks unlisted external hosts & metadata IPs."),
-            _posture_card("HOST_PROTECTED Paths", "SHIELDED",
+            _posture_card("host_protected", "HOST_PROTECTED Paths", "Checking...",
                           "Protects .raildeck, .git, keys & host secrets."),
-            _posture_card("Blast-Door Scrubbing", "ACTIVE",
-                          "SecretRedactor strips tokens before UI/logs."),
-            _posture_card("Red-Team Shadow Audit", "ENABLED",
-                          "Continuous adversarial probe & breach checks.", "pill pill-purple"),
+            _posture_card("secret_redactor", "Secret Redactor", "Checking...",
+                          "Scrubs credentials before UI or evidence preview."),
+            _posture_card("redteam", "Red-Team Audit", "Not configured",
+                          "Persisted adversarial audit records."),
         ),
     )
     cryst_form = el(
@@ -248,7 +248,7 @@ def _render_compliance_tab() -> Node:
             el("td", {"class_": "mono"}, pid),
             el("td", None, name),
             el("td", {"class_": "muted"}, desc),
-            el("td", None, el("span", {"class_": "pill pill-ok"}, "Active")),
+            el("td", None, el("span", {"class_": "pill", "data-pack-status": pid}, "Available")),
         )
         for pid, name, desc in DEFAULT_GOVERNANCE_PACKS
     ]
@@ -256,8 +256,8 @@ def _render_compliance_tab() -> Node:
         "section",
         {"class_": "panel", "aria-label": "Declarative Governance Packs"},
         el("div", {"class_": "panel-head"},
-           el("h2", None, "8 Declarative Governance Packs"),
-           el("span", {"id": "sec-gov-pack-count", "class_": "pill pill-tier"}, "8 packs")),
+           el("h2", None, "Declarative Governance Packs"),
+           el("span", {"id": "sec-gov-pack-count", "class_": "pill"}, "8 available")),
         el(
             "table",
             None,
@@ -271,7 +271,7 @@ def _render_compliance_tab() -> Node:
             "tr",
             {"data-excluded-skill": sid},
             el("td", {"class_": "mono"}, sid),
-            el("td", None, el("span", {"class_": "pill pill-critical"}, "EXCLUDED (ARR)")),
+            el("td", None, el("span", {"class_": "pill pill-critical"}, "Excluded (ARR)")),
             el("td", {"class_": "muted"}, reason),
         )
         for sid, reason in EXCLUDED_ARR_SKILLS
@@ -282,11 +282,11 @@ def _render_compliance_tab() -> Node:
         el(
             "div",
             {"class_": "panel-head"},
-            el("h2", None, "Optional raildeck-packs Catalog (65 SPDX-Clean Skills)"),
-            el("span", {"id": "sec-skill-pack-badge", "class_": "pill pill-ok"}, "SPDX Verified"),
+            el("h2", None, "Optional Skill Packs Catalog"),
+            el("span", {"id": "sec-skill-pack-badge", "class_": "pill"}, "Checking..."),
         ),
         el("p", {"id": "sec-skill-pack-summary", "class_": "muted t-sm"},
-           "Optional extra `raildeck[packs]`: 65 SPDX-clean skills, 0 non-allowlisted licenses."),
+           "Checking whether optional extra raildeck[packs] is installed..."),
         el("h3", None, "Explicit Anthropic ARR Exclusion Audit (4 Excluded)"),
         el(
             "table",
@@ -306,12 +306,12 @@ def render_security_html(
     data: Mapping[str, Any] | None = None,
     csrf_hint: str = "",
 ) -> str:
-    """Render the dedicated Trust & Security (/security) sub-page with 3 accessible tabs."""
+    """Render the Evidence & Audit (/audit, /security) view with 3 accessible tabs."""
     opts = data if isinstance(data, Mapping) else {}
     attestations = _as_list(opts.get("attestations"))
     config = chrome_config_from_projection(
-        "/security",
-        "Trust & Security",
+        "/audit",
+        "Evidence & Audit",
         projection,
         extra={
             "runs": runs,

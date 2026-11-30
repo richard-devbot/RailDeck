@@ -10,11 +10,21 @@ const mk = (tag, cls, text) => {
   if (text != null) n.textContent = String(text);
   return n;
 };
-const STATE_COLOR = {
-  running: "var(--cy,#38bdf8)", leased: "var(--cy,#38bdf8)", validating: "var(--wn,#fbbf24)",
-  input_required: "var(--hi,#fb923c)", failed: "var(--cr,#f87171)", succeeded: "var(--ok,#34d399)",
-  queued: "var(--m,#94a6be)", cancelled: "var(--m,#94a6be)",
+const STATE_META = {
+  running: ["Working", "var(--cy,#38bdf8)"], leased: ["Working", "var(--cy,#38bdf8)"],
+  validating: ["Verifying", "var(--wn,#fbbf24)"], input_required: ["Needs Manager", "var(--hi,#fb923c)"],
+  failed: ["Failed", "var(--cr,#f87171)"], succeeded: ["Complete", "var(--ok,#34d399)"],
+  queued: ["Queued", "var(--m,#94a6be)"], cancelled: ["Cancelled", "var(--m,#94a6be)"],
 };
+
+function statusDot(state) {
+  const [lbl, col] = STATE_META[String(state || "queued").toLowerCase()] || [String(state || "queued"), "var(--m,#94a6be)"];
+  const wrap = mk("span", "sdot"), dot = mk("span", "sdot-b");
+  dot.style.background = col;
+  dot.setAttribute("aria-hidden", "true");
+  wrap.append(dot, document.createTextNode(lbl));
+  return wrap;
+}
 
 export function formatMs(ms) {
   const n = Number(ms || 0);
@@ -90,33 +100,64 @@ function buildAttemptCard(att) {
   return card;
 }
 
+async function sendSteerAction(endpoint, payload, statusEl, ctx) {
+  if (statusEl) statusEl.textContent = "Sending...";
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      run_id: ctx.runId,
+      command_id: `cmd-ag-${Date.now()}`,
+      expected_revision: Number(document.body?.dataset?.revision || 0),
+      ...payload,
+    }),
+  });
+  if (res.status === 401 || res.status === 403) {
+    if (statusEl) statusEl.textContent = "Approver unlock required";
+    $("approver-modal")?.showModal?.();
+    return false;
+  }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (statusEl) statusEl.textContent = `Err ${res.status}: ${out.error || "failed"}`;
+    return false;
+  }
+  if (out.revision != null && document.body) document.body.dataset.revision = String(out.revision);
+  if (statusEl) statusEl.textContent = "Applied";
+  void ctx.refresh();
+  return true;
+}
+
+function openSteerDrawer(agent) {
+  const drawer = $("agents-steer-drawer");
+  if (!drawer) return;
+  drawer.hidden = false;
+  if ($("agents-steer-title")) $("agents-steer-title").textContent = `Steer ${agent.task_id} (${agent.stage_title || agent.stage || ""})`;
+  if ($("agents-steer-task-id")) $("agents-steer-task-id").value = String(agent.task_id || "");
+  if ($("agents-steer-status")) $("agents-steer-status").textContent = "";
+  $("agents-steer-whisper-msg")?.focus();
+}
+
 function buildWhisperForm(agent, ctx) {
   const form = mk("form", "trace-whisper-form");
+  const pauseBtn = mk("button", "btn btn-warn", "Pause");
+  pauseBtn.type = "button";
+  const resumeBtn = mk("button", "btn btn-ok", "Resume");
+  resumeBtn.type = "button";
   const input = document.createElement("input");
   Object.assign(input, { type: "text", name: "message", required: true, placeholder: `Whisper directly to ${agent.task_id}...` });
   input.setAttribute("aria-label", `Whisper to ${agent.task_id}`);
-  const btn = mk("button", "btn btn-ok", "Send Whisper");
+  const btn = mk("button", "btn", "Whisper");
   btn.type = "submit";
   const status = mk("span", "muted t-xs", "");
-  form.append(input, btn, status);
+  pauseBtn.addEventListener("click", () => void sendSteerAction("/api/steer/pause", { task_id: agent.task_id, reason: "Operator pause from Agents" }, status, ctx));
+  resumeBtn.addEventListener("click", () => void sendSteerAction("/api/steer/resume", { task_id: agent.task_id, reason: "Operator resume from Agents" }, status, ctx));
+  form.append(pauseBtn, resumeBtn, input, btn, status);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const message = input.value.trim();
     if (!message) return;
-    const res = await fetch("/api/steer/whisper", {
-      method: "POST",
-      headers: getAuthHeaders(),
-      body: JSON.stringify({
-        run_id: ctx.runId, task_id: agent.task_id, message,
-        command_id: `cmd-ag-${Date.now()}`, expected_revision: Number(document.body?.dataset?.revision || 0),
-      }),
-    });
-    if (res.status === 401 || res.status === 403) { status.textContent = "Approver unlock required"; $("approver-modal")?.showModal?.(); return; }
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { status.textContent = `Err ${res.status}: ${out.error || "failed"}`; return; }
-    if (out.revision != null && document.body) document.body.dataset.revision = String(out.revision);
-    input.value = ""; status.textContent = "Whisper queued";
-    void ctx.refresh();
+    if (await sendSteerAction("/api/steer/whisper", { task_id: agent.task_id, message }, status, ctx)) input.value = "";
   });
   return form;
 }
@@ -166,25 +207,25 @@ function renderTable(ctx) {
   for (const ag of visible) {
     const open = ctx.expanded.has(ag.task_id), tr = mk("tr", "trace-row"), b = ag.budget || {};
     Object.assign(tr.dataset, { taskId: ag.task_id || "", stage: ag.stage || "", role: ag.role || "", state: ag.state || "", expanded: String(open) });
-    const stageTd = document.createElement("td"), taskTd = document.createElement("td"), roleTd = document.createElement("td"), stateTd = document.createElement("td"), actTd = document.createElement("td");
+    const stageTd = document.createElement("td"), taskTd = document.createElement("td"), roleTd = mk("td", "mono muted", ag.role || "builder"), stateTd = document.createElement("td"), actTd = document.createElement("td");
     stageTd.append(mk("strong", "", ag.stage_title || ag.stage || ""), mk("span", "muted", ` · ${ag.persona || ""}`));
     taskTd.append(mk("span", "mono", ag.task_id || ""), mk("span", "muted", ag.title ? ` ${ag.title}` : ""));
-    roleTd.append(mk("span", "pill pill-tier", ag.role || "builder"));
-    const badge = mk("span", "pill", ag.state || "queued");
-    badge.style.borderColor = badge.style.color = STATE_COLOR[String(ag.state || "").toLowerCase()] || "var(--m)";
-    stateTd.append(badge);
+    stateTd.append(statusDot(ag.state));
     const toggle = mk("button", "btn btn-ghost", open ? "Hide" : "Inspect");
     toggle.type = "button"; toggle.setAttribute("aria-expanded", String(open));
+    const steerBtn = mk("button", "btn btn-ghost", "Steer");
+    steerBtn.type = "button";
+    steerBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openSteerDrawer(ag); });
     const onToggle = () => { if (ctx.expanded.has(ag.task_id)) ctx.expanded.delete(ag.task_id); else ctx.expanded.add(ag.task_id); renderTable(ctx); };
     toggle.addEventListener("click", (ev) => { ev.stopPropagation(); onToggle(); });
     tr.addEventListener("click", onToggle);
-    actTd.append(toggle);
+    actTd.append(toggle, steerBtn);
     tr.append(
       stageTd, taskTd, roleTd, stateTd,
-      mk("td", "mono", `${Number(ag.attempt_count || 0)} · ${ag.latest_verdict || "—"}`),
-      mk("td", "mono", `${Number(b.input_tokens || 0).toLocaleString()} / ${Number(b.output_tokens || 0).toLocaleString()}`),
-      mk("td", "mono", String(b.cost_display || "unpriced")),
-      mk("td", "mono", `${formatMs(b.agent_exec_ms)} / ${formatMs(b.human_wait_ms)}`),
+      mk("td", "mono t-num", `${Number(ag.attempt_count || 0)} · ${ag.latest_verdict || "—"}`),
+      mk("td", "mono t-num", `${Number(b.input_tokens || 0).toLocaleString()} / ${Number(b.output_tokens || 0).toLocaleString()}`),
+      mk("td", "mono t-num", String(b.cost_display || "unpriced")),
+      mk("td", "mono t-num", `${formatMs(b.agent_exec_ms)} / ${formatMs(b.human_wait_ms)}`),
       actTd,
     );
     tbody.append(tr);
@@ -216,6 +257,22 @@ export function initAgentsPanel() {
   });
   $("agents-refresh-btn")?.addEventListener("click", () => void ctx.refresh());
   $("agents-evidence-close")?.addEventListener("click", () => { if ($("agents-evidence-panel")) $("agents-evidence-panel").hidden = true; });
+  $("agents-steer-close")?.addEventListener("click", () => { if ($("agents-steer-drawer")) $("agents-steer-drawer").hidden = true; });
+  $("agents-steer-pause")?.addEventListener("click", () => {
+    const tid = $("agents-steer-task-id")?.value || "";
+    if (tid) void sendSteerAction("/api/steer/pause", { task_id: tid, reason: "Operator pause" }, $("agents-steer-status"), ctx);
+  });
+  $("agents-steer-resume")?.addEventListener("click", () => {
+    const tid = $("agents-steer-task-id")?.value || "";
+    if (tid) void sendSteerAction("/api/steer/resume", { task_id: tid, reason: "Operator resume" }, $("agents-steer-status"), ctx);
+  });
+  $("agents-steer-whisper-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const tid = $("agents-steer-task-id")?.value || "", msgEl = $("agents-steer-whisper-msg");
+    const msg = String(msgEl?.value || "").trim();
+    if (!tid || !msg) return;
+    if (await sendSteerAction("/api/steer/whisper", { task_id: tid, message: msg }, $("agents-steer-status"), ctx) && msgEl) msgEl.value = "";
+  });
   void ctx.refresh();
 }
 

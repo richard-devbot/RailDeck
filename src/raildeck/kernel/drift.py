@@ -18,11 +18,7 @@ from raildeck.contracts import (
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc
 from raildeck.kernel.decisions import DecisionQueueStore
-from raildeck.kernel.evidence import (
-    EvidenceNotFoundError,
-    EvidenceStore,
-    EvidenceTamperError,
-)
+from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
 from raildeck.kernel.os_compat import SecurityPathError
 from raildeck.kernel.outbox import OutboxStore
 from raildeck.kernel.tasks import TaskStore
@@ -31,20 +27,12 @@ DriftSeverity = Literal["critical", "high", "medium", "low"]
 
 _SEVERITY_RANK: dict[DriftSeverity, int] = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 _SEVERITY_WEIGHTS: dict[DriftSeverity, float] = {
-    "critical": 40.0,
-    "high": 25.0,
-    "medium": 12.0,
-    "low": 5.0,
+    "critical": 40.0, "high": 25.0, "medium": 12.0, "low": 5.0,
 }
-_ACTIVE_OR_PAST_STATES = frozenset(
-    {
-        TaskState.LEASED,
-        TaskState.RUNNING,
-        TaskState.VALIDATING,
-        TaskState.SUCCEEDED,
-        TaskState.FAILED,
-    }
-)
+_ACTIVE_OR_PAST_STATES = frozenset({
+    TaskState.LEASED, TaskState.RUNNING, TaskState.VALIDATING,
+    TaskState.SUCCEEDED, TaskState.FAILED,
+})
 _FAIL_VERDICTS = frozenset({ValidationVerdict.FAIL, ValidationVerdict.UNAVAILABLE})
 _SOD_GATE_GROUPS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
     (frozenset({"G2", "G2_REVIEW"}), frozenset({"G3", "G3_RELEASE"})),
@@ -195,6 +183,23 @@ class TraceabilityDriftScanner:
             ev_id = str(row["evidence_id"])
             try:
                 data = self._evidence.get_bytes(ev_id)
+            except ValueError as exc:
+                findings.append(
+                    DriftFinding(
+                        finding_id=_make_finding_id(run_id, "invalid_evidence_id", ev_id),
+                        severity="high",
+                        category="invalid_evidence_id",
+                        task_id=None,
+                        message=(
+                            f"Evidence index row has non-canonical evidence_id '{ev_id}': {exc}"
+                        ),
+                        remediation=(
+                            "Re-seal affected artifact via EvidenceStore to obtain a canonical "
+                            "ev_<sha256> identifier."
+                        ),
+                    )
+                )
+                continue
             except (EvidenceTamperError, EvidenceNotFoundError, SecurityPathError, OSError) as exc:
                 findings.append(
                     DriftFinding(
@@ -392,9 +397,4 @@ class TraceabilityDriftScanner:
         return findings
 
 
-__all__ = [
-    "DriftFinding",
-    "DriftReport",
-    "DriftSeverity",
-    "TraceabilityDriftScanner",
-]
+__all__ = ["DriftFinding", "DriftReport", "DriftSeverity", "TraceabilityDriftScanner"]

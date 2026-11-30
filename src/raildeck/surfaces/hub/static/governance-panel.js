@@ -1,6 +1,6 @@
-// Raildeck /decisions Governance ESM Island (Zero-Node, DOM-only textContent, <=320L).
-// Hydrates /api/approvals, /api/decisions, /api/review (#141), POST /api/approvals/decide,
-// and POST /api/decisions/answer using native modal dialog (zero browser prompt dialogs).
+// Raildeck /inbox (/decisions) Approvals & Alerts ESM Island (Zero-Node, DOM-only textContent).
+// Hydrates /api/approvals, /api/decisions, /api/inbox, /api/metrics/overview & /api/review,
+// plus POST /api/approvals/decide, /api/decisions/answer, and /api/inbox/ack.
 import { getAuthHeaders } from "/static/ui-behaviors.js";
 
 const byId = (id) => document.getElementById(id);
@@ -56,7 +56,7 @@ function renderReviewMaterial(data, label) {
   const panel = byId("inline-review-panel"), titleEl = byId("review-drawer-title"), bodyEl = byId("review-drawer-body");
   if (!panel || !bodyEl) return;
   panel.hidden = false;
-  if (titleEl) titleEl.textContent = `Inline Review Material (#141) — ${label}`;
+  if (titleEl) titleEl.textContent = `Review Evidence — ${label}`;
   bodyEl.replaceChildren();
   if (data.task) {
     bodyEl.append(node("div", { className: "pill-row" },
@@ -194,10 +194,89 @@ function renderDorQueue(data) {
   }
 }
 
+async function ackEscalation(messageId) {
+  if (!messageId) return;
+  const res = await fetch("/api/inbox/ack", {
+    method: "POST", headers: getAuthHeaders(), body: JSON.stringify({ message_id: messageId }),
+  });
+  if (res.status === 401 || res.status === 403) { setGovStatus("Unlock approver session first.", true); return openApproverModal(); }
+  if (!res.ok) { setGovStatus(`Ack failed (${res.status})`, true); return; }
+  setGovStatus("Escalation acknowledged");
+  await hydrateGovernance();
+}
+
+function renderActionInbox(appData, dorData, inboxData, overview) {
+  const list = byId("gov-inbox-list");
+  const items = [];
+  const seenGates = new Set();
+  const pendingGates = Array.isArray(appData?.pending_gates) ? appData.pending_gates : [];
+  for (const g of pendingGates) {
+    const gid = String(g.gate_id || "G2");
+    seenGates.add(gid);
+    items.push({ kind: "gate", severity: "warn", id: gid, title: `Gate ${gid}: ${g.title || "Human sign-off required"}`, detail: String(g.reason || g.artifact_digest || "Digest-bound approval required"), task_id: String(g.task_id || ""), digest: String(g.artifact_digest || "") });
+  }
+  const ovGates = Array.isArray(overview?.governance?.pending_gates) ? overview.governance.pending_gates : [];
+  for (const g of ovGates) {
+    const gid = String(typeof g === "string" ? g : g.gate_id || "");
+    if (gid && !seenGates.has(gid)) {
+      seenGates.add(gid);
+      items.push({ kind: "gate", severity: "warn", id: gid, title: `Gate ${gid} awaiting human decision`, detail: "Digest-bound approval required", task_id: "", digest: "" });
+    }
+  }
+  const rawMsgs = Array.isArray(inboxData?.escalations) ? inboxData.escalations : (Array.isArray(inboxData?.messages) ? inboxData.messages : []);
+  for (const m of rawMsgs) {
+    if (m.direction === "agent_to_manager" && !m.acked_at) {
+      items.push({ kind: "escalation", severity: "warn", id: String(m.message_id || ""), title: `Escalation from ${m.sender || "agent"}`, detail: String(m.body || "Requires manager response"), task_id: String(m.sender || "") });
+    }
+  }
+  const qs = Array.isArray(dorData?.questions) ? dorData.questions : [];
+  for (const q of qs) {
+    const answered = q.answer !== null && q.answer !== undefined && String(q.answer).trim() !== "";
+    if (!answered && q.blocking !== false) {
+      items.push({ kind: "dor", severity: "warn", id: String(q.question_id || ""), title: `Blocking DoR (${q.stage || "plan"}): ${q.question || ""}`, detail: `Asked by ${q.asked_by || "agent"}`, task_id: "" });
+    }
+  }
+  const inboxCount = Number(overview?.governance?.action_inbox_count ?? items.length);
+  const gateCount = Number(overview?.governance?.pending_gates_count ?? seenGates.size);
+  const openDor = Number(overview?.governance?.open_decisions ?? dorData?.open_count ?? 0);
+  const sodClean = overview?.governance?.sod_clean !== false;
+  if (byId("gov-kpi-inbox")) byId("gov-kpi-inbox").textContent = String(inboxCount);
+  if (byId("gov-kpi-inbox-sub")) {
+    byId("gov-kpi-inbox-sub").textContent = inboxCount ? "Needs intervention" : "Inbox clear";
+    byId("gov-kpi-inbox-sub").className = inboxCount ? "pill pill-warn t-xs" : "pill pill-ok t-xs";
+  }
+  if (byId("gov-kpi-gates")) byId("gov-kpi-gates").textContent = String(gateCount);
+  if (byId("gov-kpi-gates-sub")) byId("gov-kpi-gates-sub").className = gateCount ? "pill pill-warn t-xs" : "pill pill-ok t-xs";
+  if (byId("gov-kpi-dor")) byId("gov-kpi-dor").textContent = String(openDor);
+  if (byId("gov-kpi-dor-sub")) byId("gov-kpi-dor-sub").className = openDor ? "pill pill-warn t-xs" : "pill pill-ok t-xs";
+  if (byId("gov-kpi-sod")) byId("gov-kpi-sod").textContent = sodClean ? "Clean" : "Conflict";
+  if (byId("gov-kpi-sod-sub")) byId("gov-kpi-sod-sub").className = sodClean ? "pill pill-ok t-xs" : "pill pill-critical t-xs";
+  if (!list) return;
+  list.replaceChildren();
+  if (!items.length) return list.append(node("li", { className: "muted", text: "No pending gates, escalations, or blocking questions." }));
+  for (const it of items) {
+    const pCls = it.severity === "critical" ? "pill pill-critical" : "pill pill-warn";
+    const lbl = it.kind === "escalation" ? "Acknowledge" : it.kind === "dor" ? "Answer" : "Decide";
+    list.append(node("li", { className: "inbox-item", "data-inbox-kind": it.kind },
+      node("div", {},
+        node("div", { className: "pill-row" }, node("span", { className: pCls, text: it.kind }), node("strong", { text: it.title })),
+        node("div", { className: "muted t-xs", text: it.detail })),
+      node("button", { type: "button", className: "btn btn-ghost", "data-inbox-kind": it.kind, "data-inbox-id": it.id, "data-review-task": it.task_id, "data-select-digest": it.digest || "", text: lbl })));
+  }
+}
+
 async function hydrateGovernance() {
-  const [appRes, dorRes] = await Promise.all([fetch(withRun("/api/approvals")), fetch(withRun("/api/decisions"))]);
-  if (appRes.ok) renderApprovalsHistory(await appRes.json().catch(() => ({})));
-  if (dorRes.ok) renderDorQueue(await dorRes.json().catch(() => ({})));
+  const [appRes, dorRes, inboxRes, ovRes] = await Promise.all([
+    fetch(withRun("/api/approvals")), fetch(withRun("/api/decisions")),
+    fetch(withRun("/api/inbox")), fetch(withRun("/api/metrics/overview")),
+  ]);
+  const appData = appRes.ok ? await appRes.json().catch(() => ({})) : {};
+  const dorData = dorRes.ok ? await dorRes.json().catch(() => ({})) : {};
+  const inboxData = inboxRes.ok ? await inboxRes.json().catch(() => ({})) : {};
+  const ovData = ovRes.ok ? await ovRes.json().catch(() => ({})) : {};
+  if (appRes.ok) renderApprovalsHistory(appData);
+  if (dorRes.ok) renderDorQueue(dorData);
+  renderActionInbox(appData, dorData, inboxData, ovData);
   setGovStatus("Live");
 }
 
@@ -256,7 +335,8 @@ export function initGovernancePanel() {
     if (!inboxBtn) return;
     const kind = inboxBtn.getAttribute("data-inbox-kind"), id = inboxBtn.getAttribute("data-inbox-id") || "";
     if (kind === "dor") { if (byId("gov-dor-qid")) byId("gov-dor-qid").value = id; byId("gov-dor-answer")?.focus(); }
-    else if (kind === "gate") selectGateForDecision(id, "");
+    else if (kind === "escalation") void ackEscalation(id);
+    else if (kind === "gate") selectGateForDecision(id, inboxBtn.getAttribute("data-select-digest") || "");
     else void fetchReview(inboxBtn.getAttribute("data-review-task") || id, id);
   });
   byId("close-review-btn")?.addEventListener("click", () => { if (byId("inline-review-panel")) byId("inline-review-panel").hidden = true; });

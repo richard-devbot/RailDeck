@@ -1,4 +1,4 @@
-"""Dedicated Spend & Ops (/ops) sub-page: Honest Metering, Notifications/OTel & Entitlements."""
+"""Dedicated Spend & Telemetry (/spend, /ops) view: Honest Spend, OTel, Alerts & Entitlements."""
 
 from __future__ import annotations
 
@@ -86,8 +86,8 @@ def _render_ceiling_panel(total_tok: int) -> Node:
             el(
                 "div",
                 {"class_": "pill-row"},
-                el("span", {"id": "ops-metering-badge", "class_": "pill pill-ok"},
-                   "MeteringLedger Trigger-Immutable"),
+                el("span", {"id": "ops-metering-badge", "class_": "pill"},
+                   "Standby (0 events)"),
                 el("span", {"id": "ops-ceiling-label", "class_": "mono muted t-xs"},
                    f"{total_tok:,} tokens"),
             ),
@@ -151,7 +151,7 @@ def _render_spend_tab(projection: Mapping[str, Any]) -> Node:
     raw_budget = projection.get("budget")
     budget = raw_budget if isinstance(raw_budget, Mapping) else {}
     cost_disp = format_honest_cost(budget)
-    has_unpriced = bool(budget.get("has_unpriced", False))
+    unpriced_n = int(budget.get("unpriced_entries", 0) or 0)
     exec_ms = int(budget.get("agent_exec_ms", projection.get("agent_exec_ms", 0)) or 0)
     wait_ms = int(budget.get("human_wait_ms", projection.get("human_wait_ms", 0)) or 0)
     total_tok = int(budget.get("total_tokens", 0) or 0)
@@ -160,9 +160,9 @@ def _render_spend_tab(projection: Mapping[str, Any]) -> Node:
         {"class_": "ledger-cards", "aria-label": "Honest Spend Ledger Cards"},
         _ledger_card("Priced Spend USD", "ops-priced-usd", cost_disp,
                      "Verified priced entries only — never fabricated"),
-        _ledger_card("Unpriced Events != $0.00", "ops-unpriced-cnt",
-                     "Present" if has_unpriced else "0",
-                     "Honest accounting: unpriced calls stay explicitly unpriced"),
+        _ledger_card("Unpriced Entries", "ops-unpriced-cnt",
+                     f"{unpriced_n} unpriced",
+                     "Matches per-stage table · never coerced to $0.00"),
         _ledger_card("Agent Exec vs Human Wait ms", "ops-exec-wait",
                      f"{exec_ms:,}ms / {wait_ms:,}ms",
                      f"Total tokens: {total_tok:,} (agent time separated from human wait)"),
@@ -180,7 +180,8 @@ def _render_notifications_otel_tab() -> Node:
                 "div",
                 {"class_": "panel-head"},
                 el("strong", None, name),
-                el("span", {"class_": "pill t-xs", "data-chan-status": name.lower()}, "Standby"),
+                el("span", {"class_": "pill t-xs", "data-chan-status": name.lower()},
+                   "Not configured"),
             ),
             el("span", {"class_": "muted t-xs"}, desc),
         )
@@ -211,8 +212,8 @@ def _render_notifications_otel_tab() -> Node:
         el(
             "div",
             {"class_": "panel-head"},
-            el("h2", None, "Content-Filtered OTel Export (#131)"),
-            el("span", {"class_": "pill pill-ok"}, "Scalar-Only Allowlist"),
+            el("h2", None, "Content-Filtered OpenTelemetry Export"),
+            el("span", {"id": "ops-otel-badge", "class_": "pill"}, "Not configured"),
         ),
         el(
             "p",
@@ -243,7 +244,7 @@ def _render_entitlements_legacy_tab() -> Node:
             "div",
             {"class_": "panel-head"},
             el("h2", None, "Offline RFC 8032 Ed25519 Entitlements"),
-            el("span", {"id": "ops-entitle-mode", "class_": "pill pill-tier"}, "observe"),
+            el("span", {"id": "ops-entitle-mode", "class_": "pill"}, "Not configured"),
         ),
         el(
             "div",
@@ -257,31 +258,29 @@ def _render_entitlements_legacy_tab() -> Node:
             None,
             el("dt", None, "Signature Algorithm"),
             el("dd", {"id": "ops-entitle-alg", "class_": "mono"}, "EdDSA (RFC 8032)"),
-            el("dt", None, "Verification Mode"),
-            el("dd", {"id": "ops-entitle-offline", "class_": "mono"},
-               "100% Offline (zero phone-home)"),
+            el("dt", None, "Verification Status"),
+            el("dd", {"id": "ops-entitle-offline", "class_": "mono"}, "Not configured"),
         ),
     )
     legacy = el(
         "section",
-        {"id": "ops-legacy-panel", "class_": "panel", "aria-label": "Legacy rstack Shadow Audit"},
+        {"id": "ops-legacy-panel", "class_": "panel", "aria-label": "Legacy Shadow Audit"},
         el(
             "div",
             {"class_": "panel-head"},
-            el("h2", None, "Legacy .rstack --shadow Migration Audit (#133)"),
-            el("span", {"id": "ops-legacy-badge", "class_": "pill pill-ok"}, "live = 0 Isolated"),
+            el("h2", None, "Legacy Shadow Migration Audit"),
+            el("span", {"id": "ops-legacy-badge", "class_": "pill"}, "Not imported"),
         ),
         el(
             "dl",
             None,
-            el("dt", None, "Migration Mode"),
-            el("dd", {"id": "ops-legacy-mode", "class_": "mono"}, "shadow (read-only audit)"),
-            el("dt", None, "Kernel Live Writes"),
-            el("dd", {"id": "ops-legacy-live", "class_": "mono"}, "0 (CHECK(live = 0) enforced)"),
+            el("dt", None, "Import Status"),
+            el("dd", {"id": "ops-legacy-mode", "class_": "mono"}, "Not imported"),
+            el("dt", None, "Imported Runs / Live Writes"),
+            el("dd", {"id": "ops-legacy-live", "class_": "mono"}, "0 imported · 0 live writes"),
             el("dt", None, "Quarantine Posture"),
-            el("dd", {"class_": "muted"},
-               "Corrupt JSON, symlinks, or active .rstack locks are quarantined without touching "
-               "kernel.sqlite3."),
+            el("dd", {"id": "ops-legacy-quarantine", "class_": "muted"},
+               "0 quarantined · shadow imports never write live kernel state."),
         ),
     )
     return el("div", {"class_": "ops-grid"}, entitle, legacy)
@@ -294,11 +293,11 @@ def render_ops_html(
     data: Mapping[str, Any] | None = None,
     csrf_hint: str = "",
 ) -> str:
-    """Render the dedicated Spend & Ops (/ops) sub-page with 3 accessible tabs."""
+    """Render the Spend & Telemetry (/spend, /ops) sub-page with 3 accessible tabs."""
     opts = data if isinstance(data, Mapping) else {}
     config = chrome_config_from_projection(
-        "/ops",
-        "Spend & Ops",
+        "/spend",
+        "Spend & Telemetry",
         projection,
         extra={
             "runs": runs,
@@ -310,10 +309,10 @@ def render_ops_html(
     )
     tabs = el(
         "div",
-        {"role": "tablist", "aria-label": "Spend and Operations Sections"},
+        {"role": "tablist", "aria-label": "Spend and Telemetry Sections"},
         _tab_btn("ops-spend", "Honest Spend & Metering", True),
-        _tab_btn("ops-notify", "Notifications & OTel (#131)", False),
-        _tab_btn("ops-entitle", "Entitlements & Legacy .rstack", False),
+        _tab_btn("ops-notify", "Notifications & OpenTelemetry", False),
+        _tab_btn("ops-entitle", "Entitlements & Legacy Import", False),
     )
     panes = el(
         "div",

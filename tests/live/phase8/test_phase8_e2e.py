@@ -62,7 +62,7 @@ def test_phase8_pillar1_otel_filtered_export_and_idempotency(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Outbox events export as scalar-only OTLP spans with zero secret/body leakage."""
-    assert raildeck.__version__ == "1.0.0"
+    assert raildeck.__version__ == "2.0.0"
     db_path = tmp_path / "state" / "kernel.sqlite3"
     db = KernelDatabase(db_path)
     try:
@@ -100,7 +100,7 @@ def test_phase8_pillar1_otel_filtered_export_and_idempotency(
         url: str, body: bytes, headers: dict[str, str], timeout: float
     ) -> tuple[int, str]:
         assert url == "http://127.0.0.1:4318/v1/traces"
-        assert headers["User-Agent"] == "rdk/1.0.0"
+        assert headers["User-Agent"] == "rdk/2.0.0"
         assert timeout > 0
         sent_payloads.append(json.loads(body.decode("utf-8")))
         return 200, "{}"

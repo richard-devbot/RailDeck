@@ -18,16 +18,18 @@ _SAFE_WS_PATH_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 _NAV_LINKS: Final[tuple[tuple[str, str], ...]] = (
-    ("/", "2D Deck"),
-    ("/studio3d", "3D Office"),
+    ("/", "Overview"),
+    ("/studio3d", "Studio 3D"),
+    ("/inbox", "Approvals & Alerts"),
     ("/agents", "Agents"),
-    ("/decisions", "Decisions"),
     ("/workspace", "Workspace"),
-    ("/timeline", "Timeline"),
-    ("/arena", "Arena"),
-    ("/pip", "Live PiP"),
-    ("/security", "Security"),
-    ("/ops", "Ops"),
+    ("/audit", "Evidence & Audit"),
+    ("/spend", "Spend & Telemetry"),
+)
+
+_LEGACY_ALT_HEAD: Final[str] = "".join(
+    f'<link rel="alternate" href="{p}">'
+    for p in ("/decisions", "/security", "/ops", "/timeline", "/arena", "/pip")
 )
 
 _CSP_HEADER: Final[str] = (
@@ -106,11 +108,26 @@ def _render_shackles(shackles: list[dict[str, Any]]) -> str:
     )
 
 
+def _fmt_cost_display(metrics: Mapping[str, Any]) -> str:
+    raw_usd = metrics.get("priced_cost_usd", metrics.get("cost_usd"))
+    unpriced = int(metrics.get("unpriced_entries", 0) or 0)
+    if raw_usd is None or str(raw_usd).strip() == "":
+        if unpriced > 0:
+            return f"unpriced ({unpriced})"
+        return str(metrics.get("cost_display", "unpriced"))
+    try:
+        amt = float(str(raw_usd))
+    except ValueError:
+        return str(metrics.get("cost_display", "unpriced"))
+    suffix = f" (+{unpriced} unpriced)" if unpriced > 0 else ""
+    return f"${amt:.4f}{suffix}"
+
+
 def _render_kpi_bar(scene: dict[str, Any]) -> str:
     raw_metrics = scene.get("metrics")
     m: Mapping[str, Any] = raw_metrics if isinstance(raw_metrics, Mapping) else {}
     tokens = int(m.get("total_tokens", 0))
-    cost_display = str(m.get("cost_display", "unpriced"))
+    cost_display = _fmt_cost_display(m)
     open_gates = int(m.get("open_gates", len(scene.get("shackles", ()))))
     drift_count = int(m.get("drift_findings", scene["evidence_vault"].get("drift_findings", 0)))
     attest_count = int(m.get("attestation_count", 0))
@@ -120,12 +137,12 @@ def _render_kpi_bar(scene: dict[str, Any]) -> str:
     glb_label = f"GLB {loaded}/{total}" if loaded > 0 else f"Procedural 0/{total}"
     return (
         '<div id="studio3d-kpi-bar" class="s3d-kpi-bar" role="status" aria-label="Live Metrics">'
-        f'<span class="pill mono" data-kpi="tokens">Tokens: {tokens}</span>'
-        f'<span class="pill mono" data-kpi="cost">Cost: {_esc(cost_display)}</span>'
         f'<span class="pill" data-kpi="gates">Gates: {open_gates}</span>'
         f'<span class="pill" data-kpi="drift">Drift: {drift_count}</span>'
+        f'<span class="pill mono" data-kpi="tokens">Tokens: {tokens}</span>'
+        f'<span class="pill mono" data-kpi="cost">Cost: {_esc(cost_display)}</span>'
         f'<span class="pill" data-kpi="attestations">DSSE: {attest_count}</span>'
-        f'<button type="button" id="glb-status-pill" class="pill" '
+        f'<button type="button" id="glb-status-pill" class="pill pill-btn" '
         f'data-glb-loaded="{loaded}" data-glb-total="{total}">{_esc(glb_label)}</button>'
         "</div>"
     )
@@ -216,6 +233,7 @@ def render_studio3d_html(
         f"{csrf_meta}"
         f"<title>Raildeck Studio 3D — {title_run}</title>\n"
         f"<style>{STYLES}</style>\n"
+        f"{_LEGACY_ALT_HEAD}\n"
         '<link rel="stylesheet" href="/api/studio3d/client/studio3d.css">\n</head>\n'
         f'<body class="s3d-shell">{_render_nav(scene)}<main class="s3d-main">\n'
         f"{_render_semantic_mirror(scene)}\n"
@@ -223,8 +241,8 @@ def render_studio3d_html(
         '  <canvas id="studio3d-canvas" width="960" height="600" '
         'aria-label="Raildeck 3D Cutaway Glass Office"></canvas>\n'
         '  <canvas id="studio3d-labels" width="960" height="600" aria-hidden="true"></canvas>\n'
-        '  <div class="stage-hint">Drag: orbit · Shift/Right-drag: pan · Scroll: zoom · '
-        "Click desk/room: inspect</div>\n"
+        '  <div class="stage-hint" aria-hidden="true">Drag: orbit · Shift-drag: pan · '
+        "Scroll: zoom · Click: inspect</div>\n"
         '  <aside id="desk-inspector" class="drawer" aria-label="Desk and Room Inspector" hidden>'
         '<div class="drawer-head"><h3 id="inspector-title">Inspector</h3>'
         '<button type="button" id="inspector-close" aria-label="Close Inspector">Close</button>'

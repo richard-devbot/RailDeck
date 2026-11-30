@@ -203,7 +203,7 @@ export function wireCommandPalette(dialogEl, options = {}) {
   });
   list.addEventListener("click", (ev) => {
     const item = ev.target instanceof Element ? ev.target.closest("[data-cmdk-item]") : null;
-    if (item) execute(item);
+    if (item) { ev.preventDefault(); execute(item); }
   });
   return {
     open(triggerEl) { input.value = ""; filter(""); dismiss.open(triggerEl); input.focus(); },
@@ -256,7 +256,7 @@ export function initHubChrome() {
   const sc = createShortcuts();
   const in3d = window.location.pathname === "/studio3d" || Boolean(document.getElementById("studio3d-canvas"));
   if (palette) sc.register("mod+k", () => palette.open(cmdkTrigger), { allowInInput: true, allowInOverlay: true });
-  const nav = { "1": "/", "2": "/agents", "3": "/decisions", "4": "/workspace", "5": "/timeline", "6": "/arena", "7": "/pip", "8": "/security", "9": "/ops" };
+  const nav = { "1": "/", "2": "/inbox", "3": "/agents", "4": "/workspace", "5": "/audit", "6": "/spend" };
   Object.entries(nav).forEach(([k, href]) => {
     if (in3d && ["1", "2", "3", "4"].includes(k)) return;
     sc.register(k, () => { if (window.location.pathname !== href) window.location.href = href; });

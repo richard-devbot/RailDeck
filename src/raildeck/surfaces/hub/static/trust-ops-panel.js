@@ -79,7 +79,7 @@ function renderDrift(drift) {
   if (!findings.length) return tbody.append(node("tr", {}, node("td", { colSpan: "3", className: "muted", text: "Traceability clean — 0 drift findings." })));
   for (const f of findings) {
     tbody.append(node("tr", {},
-      node("td", { className: "mono", text: String(f.code || f.kind || "drift") }),
+      node("td", { className: "mono", text: String(f.category || f.code || f.kind || "drift") }),
       node("td", {}, node("span", { className: "pill pill-warn", text: String(f.severity || "warn") })),
       node("td", { text: String(f.message || f.detail || JSON.stringify(f)) })));
   }
@@ -89,19 +89,46 @@ function renderSkillPacks(sp) {
   if (!sp || typeof sp !== "object") return;
   const badge = byId("sec-skill-pack-badge"), summary = byId("sec-skill-pack-summary");
   if (badge) {
-    badge.textContent = sp.installed ? `Installed · ${sp.skill_count || 0} SPDX-Clean` : "Optional Extra (Not Installed)";
-    badge.className = sp.installed && sp.spdx_clean ? "pill pill-ok" : "pill pill-tier";
+    badge.textContent = sp.installed ? `Installed · ${sp.skill_count || 0} SPDX-Clean` : "Not installed";
+    badge.className = sp.installed && sp.spdx_clean ? "pill pill-ok" : "pill";
   }
   if (summary) {
     summary.textContent = sp.installed
-      ? `raildeck-packs active: ${sp.skill_count} SPDX-clean skills, ${sp.pack_count} packs, ${sp.excluded_count || 4} Anthropic ARR exclusions audited.`
-      : `Install optional extra raildeck[packs] for 65 SPDX-clean skills (${sp.excluded_count || 4} Anthropic ARR exclusions permanently enforced).`;
+      ? `raildeck-packs installed: ${sp.skill_count} SPDX-clean skills, ${sp.pack_count} packs, ${sp.excluded_count || 4} ARR exclusions audited.`
+      : `Optional extra raildeck[packs] is not installed (${sp.excluded_count || 4} ARR exclusions permanently enforced).`;
   }
+}
+
+function setPosture(key, text, cls, detail) {
+  const b = document.querySelector(`[data-posture-badge="${key}"]`);
+  const d = document.querySelector(`[data-posture-detail="${key}"]`);
+  if (b) { b.textContent = text; b.className = `${cls} t-xs`; }
+  if (d && detail) d.textContent = detail;
+}
+
+function renderPosture(sec) {
+  const bp = sec.broker_posture || {}, counts = sec.counts || {};
+  const cmdN = Number(counts.commands_count ?? bp.commands_recorded ?? 0);
+  const rtObj = bp.redteam_shadow_audit;
+  const rtN = Number(counts.redteam_audit_records ?? (typeof rtObj === "object" ? rtObj?.records_count : 0) ?? 0);
+  const ok = bp.default_deny === true;
+  if (byId("sec-broker-badge")) {
+    byId("sec-broker-badge").textContent = ok ? "Fail-Closed" : "Not configured";
+    byId("sec-broker-badge").className = ok ? "pill pill-ok" : "pill";
+  }
+  setPosture("default_deny", ok ? `Enforced (${cmdN} cmds)` : "Not configured", ok ? "pill pill-ok" : "pill");
+  const hasR6 = Array.isArray(bp.rules) && bp.rules.some((r) => String(r).includes("R6"));
+  setPosture("egress", hasR6 ? "Enforced" : "Not configured", hasR6 ? "pill pill-ok" : "pill");
+  setPosture("host_protected", bp.host_protected_paths ? "Shielded" : "Not configured", bp.host_protected_paths ? "pill pill-ok" : "pill");
+  setPosture("secret_redactor", bp.blast_door_secret_scrubbing ? "Active" : "Not configured", bp.blast_door_secret_scrubbing ? "pill pill-ok" : "pill");
+  const rtActive = rtN > 0;
+  setPosture("redteam", rtActive ? `${rtN} records` : "Not configured (0 records)", rtActive ? "pill pill-purple" : "pill");
 }
 
 function renderCrystallizerRules(rules) {
   const list = byId("sec-cryst-list");
   if (byId("sec-cryst-count")) byId("sec-cryst-count").textContent = `${rules.length} rules`;
+  if (byId("sec-kpi-cryst")) byId("sec-kpi-cryst").textContent = String(rules.length);
   if (!list) return;
   list.replaceChildren();
   if (!rules.length) return list.append(node("li", { className: "muted", text: "No crystallized Cedar guardrails compiled yet." }));
@@ -123,6 +150,7 @@ async function hydrateSecurity() {
     const sec = await secRes.json().catch(() => ({})), att = sec.attestations || {};
     if (byId("sec-kpi-attest")) byId("sec-kpi-attest").textContent = `${att.verified || 0}/${att.total || 0}`;
     renderDrift(sec.drift || {});
+    renderPosture(sec);
     renderSkillPacks(sec.skill_packs);
   }
   if (ruleRes.ok) renderCrystallizerRules((await ruleRes.json().catch(() => ({}))).rules || []);
@@ -176,8 +204,10 @@ function wireSecurityActions() {
 
 function renderOpsData(ops) {
   const totals = ops.totals || {}, m = ops.metering || {};
+  const stages = Array.isArray(ops.spend_by_stage) ? ops.spend_by_stage : [];
+  const stageUnpriced = stages.reduce((acc, s) => acc + Number(s.unpriced_entries || 0), 0);
+  const unpriced = totals.unpriced_entries != null ? Number(totals.unpriced_entries) : stageUnpriced;
   if (byId("ops-priced-usd")) byId("ops-priced-usd").textContent = String(totals.cost_display || "unpriced");
-  const unpriced = Number(m.unpriced_events || 0) + (totals.has_unpriced && !m.unpriced_events ? 1 : 0);
   if (byId("ops-unpriced-cnt")) byId("ops-unpriced-cnt").textContent = `${unpriced} unpriced`;
   if (byId("ops-exec-wait")) byId("ops-exec-wait").textContent = `${Number(totals.agent_exec_ms || 0).toLocaleString()}ms / ${Number(totals.human_wait_ms || 0).toLocaleString()}ms`;
 
@@ -186,25 +216,35 @@ function renderOpsData(ops) {
   if (byId("ops-ceiling-fill")) byId("ops-ceiling-fill").style.width = `${pct}%`;
   if (byId("ops-ceiling-bar")) byId("ops-ceiling-bar").setAttribute("aria-valuenow", String(pct));
   if (byId("ops-ceiling-label")) byId("ops-ceiling-label").textContent = maxTok > 0 ? `${usedTok.toLocaleString()} / ${maxTok.toLocaleString()} tok (${pct}%)` : `${usedTok.toLocaleString()} tokens`;
-  if (byId("ops-metering-detail")) byId("ops-metering-detail").textContent = `MeteringLedger (${m.initialized ? "active" : "standby"}): ${m.total_events || 0} events · ${m.priced_events || 0} priced · ${m.unpriced_events || 0} unpriced · high-water: ${m.high_water_utc || "none"}`;
+  const mActive = Boolean(m.initialized) && Number(m.total_events || 0) > 0;
+  if (byId("ops-metering-badge")) {
+    byId("ops-metering-badge").textContent = mActive ? `Active (${m.total_events} events)` : "Standby (0 events)";
+    byId("ops-metering-badge").className = mActive ? "pill pill-ok" : "pill";
+  }
+  if (byId("ops-metering-detail")) byId("ops-metering-detail").textContent = `MeteringLedger (${mActive ? "active" : "standby"}): ${m.total_events || 0} events · ${m.priced_events || 0} priced · ${m.unpriced_events || 0} unpriced · high-water: ${m.high_water_utc || "none"}`;
 
-  const tbody = byId("ops-stage-rows"), stages = Array.isArray(ops.spend_by_stage) ? ops.spend_by_stage : [];
+  const tbody = byId("ops-stage-rows");
   if (tbody) {
     tbody.replaceChildren();
     if (!stages.length) tbody.append(node("tr", {}, node("td", { colSpan: "6", className: "muted", text: "No budget entries recorded for this run yet." })));
     else for (const s of stages) {
       tbody.append(node("tr", {},
         node("td", { className: "mono", text: `${s.stage} (${s.stage_title || ""})` }),
-        node("td", { className: "mono", text: Number(s.input_tokens || 0).toLocaleString() }),
-        node("td", { className: "mono", text: Number(s.output_tokens || 0).toLocaleString() }),
-        node("td", { className: "mono", text: String(s.cost_display || "unpriced") }),
-        node("td", { className: "mono", text: String(s.unpriced_entries || 0) }),
-        node("td", { className: "mono", text: `${s.agent_exec_ms || 0}ms / ${s.human_wait_ms || 0}ms` })));
+        node("td", { className: "mono t-num", text: Number(s.input_tokens || 0).toLocaleString() }),
+        node("td", { className: "mono t-num", text: Number(s.output_tokens || 0).toLocaleString() }),
+        node("td", { className: "mono t-num", text: String(s.cost_display || "unpriced") }),
+        node("td", { className: "mono t-num", text: String(s.unpriced_entries || 0) }),
+        node("td", { className: "mono t-num", text: `${s.agent_exec_ms || 0}ms / ${s.human_wait_ms || 0}ms` })));
     }
   }
   const otel = ops.otel || {}, notif = ops.notifications || {};
-  if (byId("ops-otel-cursor")) byId("ops-otel-cursor").textContent = String(otel.cursor_seq ?? otel.last_exported_seq ?? 0);
-  if (byId("ops-otel-pending")) byId("ops-otel-pending").textContent = String(otel.pending_count ?? 0);
+  const otelCfg = Boolean(otel.configured);
+  if (byId("ops-otel-badge")) {
+    byId("ops-otel-badge").textContent = otelCfg ? "Configured" : "Not configured";
+    byId("ops-otel-badge").className = otelCfg ? "pill pill-ok" : "pill";
+  }
+  if (byId("ops-otel-cursor")) byId("ops-otel-cursor").textContent = String(otel.last_seq ?? otel.cursor_seq ?? otel.last_exported_seq ?? 0);
+  if (byId("ops-otel-pending")) byId("ops-otel-pending").textContent = String(otel.pending_events ?? otel.pending_count ?? 0);
   if (byId("ops-otel-leaves")) byId("ops-otel-leaves").textContent = otel.content_leaves_host ? "WARNING" : "false (scalar-only allowlist)";
 
   const cfg = Array.isArray(notif.configured_channels) ? notif.configured_channels.map((c) => String(c).toLowerCase()) : [];
@@ -212,15 +252,27 @@ function renderOpsData(ops) {
   document.querySelectorAll("[data-chan-status]").forEach((el) => {
     const ch = el.getAttribute("data-chan-status") || "";
     const active = Boolean(ch) && cfg.some((name) => name === ch || name.startsWith(ch));
-    el.textContent = active ? "Configured" : "Standby";
+    el.textContent = active ? "Configured" : "Not configured";
     el.className = active ? "pill pill-ok t-xs" : "pill t-xs";
   });
-  const mode = String(ops.entitlements?.mode || "observe").toLowerCase();
-  if (byId("ops-entitle-mode")) byId("ops-entitle-mode").textContent = mode;
+  const ent = ops.entitlements || {}, entCfg = Boolean(ent.configured) && Boolean(ent.offline_verified);
+  const mode = String(ent.mode || "observe").toLowerCase();
+  if (byId("ops-entitle-mode")) {
+    byId("ops-entitle-mode").textContent = entCfg ? mode : "Not configured";
+    byId("ops-entitle-mode").className = entCfg ? "pill pill-ok" : "pill";
+  }
+  if (byId("ops-entitle-offline")) byId("ops-entitle-offline").textContent = entCfg ? "Verified Offline (zero phone-home)" : "Not configured";
   document.querySelectorAll("[data-entitle-tier]").forEach((el) => {
-    el.className = el.getAttribute("data-entitle-tier") === mode ? "pill pill-ok" : "pill";
+    el.className = entCfg && el.getAttribute("data-entitle-tier") === mode ? "pill pill-ok" : "pill";
   });
-  if (byId("ops-legacy-live")) byId("ops-legacy-live").textContent = `${ops.legacy_shadow?.live_writes ?? 0} (CHECK(live = 0) enforced)`;
+  const leg = ops.legacy_shadow || {}, legImp = Boolean(leg.imported);
+  if (byId("ops-legacy-badge")) {
+    byId("ops-legacy-badge").textContent = legImp ? "Imported (live = 0)" : "Not imported";
+    byId("ops-legacy-badge").className = legImp ? "pill pill-ok" : "pill";
+  }
+  if (byId("ops-legacy-mode")) byId("ops-legacy-mode").textContent = legImp ? "shadow (read-only audit)" : "Not imported";
+  if (byId("ops-legacy-live")) byId("ops-legacy-live").textContent = `${Number(leg.runs_imported || 0)} imported · ${Number(leg.live_rows ?? leg.live_writes ?? 0)} live writes`;
+  if (byId("ops-legacy-quarantine")) byId("ops-legacy-quarantine").textContent = `${Number(leg.quarantined || 0)} quarantined · shadow imports never write live kernel state.`;
 }
 
 function wireOpsActions() {

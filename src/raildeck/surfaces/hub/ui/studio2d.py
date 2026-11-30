@@ -1,4 +1,4 @@
-"""15-desk 2D Jarvis Studio SVG, 8 Missions, 4-state locks (#544), density strip (#546)."""
+"""15-desk 2D Studio SVG floorplan, 8 Missions, 4-state gate locks, and event density strip."""
 
 from __future__ import annotations
 
@@ -134,7 +134,7 @@ def _lock_paths() -> tuple[Node, ...]:
 
 
 def render_gate_lock_glyph(state: str, gate_id: str = "master", count: int = 0) -> Node:
-    """Render a #544 4-state SVG lock-shackle glyph (`locked|pending|unlocked|rejected`)."""
+    """Render a 4-state SVG lock-shackle glyph (`locked|pending|unlocked|rejected`)."""
     safe_state = state if state in GATE_LOCK_STATES else "locked"
     suffix = f" ({count} pending)" if count > 0 and safe_state in {"locked", "pending"} else ""
     label = f"Gate {gate_id}: {safe_state}{suffix}"
@@ -150,7 +150,8 @@ def _svg_master_lock(state: str, count: int) -> Node:
     safe_state = state if state in GATE_LOCK_STATES else "locked"
     detail = f"locked ({count} pending)" if safe_state == "locked" else safe_state
     attrs = {
-        "transform": "translate(604,174)", "class_": f"gate-lock-glyph gate-{safe_state}",
+        "transform": "translate(604,382) scale(0.82)",
+        "class_": f"gate-lock-glyph gate-{safe_state}",
         "data-gate-lock": safe_state, "data-gate-id": "master",
         "aria-label": f"Gate Lock: {detail}",
     }
@@ -172,8 +173,7 @@ def _stage_desk_node(
     task_id = str(primary.get("task_id", "")) if primary else ""
     attempt = int(primary.get("active_attempt", 0) or 0) if primary else 0
     prefix = anchor_room or short_lbl
-    tip = f"{prefix} — {task_id}" if primary else prefix
-    sub = f"{task_id} · {beacon_label}" if primary else "Idle"
+    tip = f"{prefix} — {task_id} ({beacon_label})" if primary else prefix
     g_attrs: dict[str, Any] = {
         "transform": f"translate({x},{y})", "class_": "studio-room", "tabindex": "0",
         "data-stage": sid,
@@ -181,14 +181,14 @@ def _stage_desk_node(
     if task_id:
         g_attrs["data-task-id"] = task_id
     box_a = {"width": str(w), "height": str(h), "rx": "7", "class_": "r-bg", "stroke": accent}
-    att_a = {"x": str(w - 6), "y": "16", "text-anchor": "end", "class_": "desk-att"}
+    att_a = {"x": str(w - 6), "y": "15", "text-anchor": "end", "class_": "desk-att"}
     return el(
         "g", g_attrs, el("title", None, tip), el("rect", box_a),
-        el("circle", {"cx": "10", "cy": "13", "r": "3.4", "class_": "desk-dot", "fill": accent}),
-        el("text", {"x": "18", "y": "16", "class_": "desk-t"}, short_lbl),
+        el("circle", {"cx": "9", "cy": "12", "r": "3.1", "class_": "desk-dot", "fill": accent}),
+        el("text", {"x": "17", "y": "15", "class_": "desk-t"}, short_lbl),
         el("text", att_a, f"a{attempt}" if attempt > 0 else ""),
-        el("text", {"x": "8", "y": "30", "class_": "desk-p"}, persona[:20]),
-        el("text", {"x": "8", "y": "42", "class_": "desk-sub"}, sub[:22]),
+        el("text", {"x": "8", "y": "28", "class_": "desk-p"}, persona[:20]),
+        el("text", {"x": "8", "y": "40", "class_": "desk-sub"}, beacon_label),
     )
 
 
@@ -248,7 +248,7 @@ def _humans_at_gates_rail(
         el(
             "a",
             {
-                "href": "/decisions", "class_": "human-gate-chip",
+                "href": "/inbox", "class_": "human-gate-chip",
                 "data-gate-id": gate, "data-gate-state": states[gate],
             },
             render_gate_lock_glyph(states[gate], gate),
@@ -278,7 +278,7 @@ def _desk_trace_drawer() -> Node:
 def render_event_density_strip(
     events: Sequence[Mapping[str, Any]] = (), *, bucket_count: int = 10
 ) -> Node:
-    """Render #546 Live Feed event-density strip with >=24px WCAG 2.5.8 touch targets."""
+    """Render Live Feed event-density strip with >=24px WCAG 2.5.8 touch targets."""
     stamps: list[float] = []
     for ev in events:
         raw_ts = ev.get("occurred_at") or ev.get("ts")
@@ -330,24 +330,32 @@ def render_studio2d(
     zones = [_mission_zone_node(m, grouped, connected) for m in CANONICAL_MISSIONS_8]
     frame = el(
         "rect",
-        {"x": "2", "y": "2", "width": "636", "height": "384", "rx": "12",
+        {"x": "2", "y": "2", "width": "636", "height": "412", "rx": "12",
          "fill": "var(--stage-bg,var(--c2))", "stroke": "var(--b)"},
     )
+    divider = el("line", {"x1": "12", "y1": "380", "x2": "628", "y2": "380", "stroke": "var(--b)"})
+    footer_lbl = el(
+        "text", {"x": "14", "y": "399", "class_": "desk-sub"},
+        "8 Delivery Missions · 15 Stage Desks · Click any desk to inspect",
+    )
     svg_a = {
-        "id": "studio-2d-svg", "viewBox": "0 0 640 388",
+        "id": "studio-2d-svg", "viewBox": "0 0 640 416",
         "class_": "studio-svg frozen" if not connected else "studio-svg",
-        "role": "img", "aria-label": "2D Jarvis Studio 15-Desk Floorplan",
+        "role": "img", "aria-label": "2D Studio 15-Desk Floorplan",
         "data-connection": "connected" if connected else "disconnected",
         "data-frozen": "false" if connected else "true",
     }
-    svg_node = el("svg", svg_a, frame, *zones, _svg_master_lock(master_state, pending_count))
+    svg_node = el(
+        "svg", svg_a, frame, *zones, divider, footer_lbl,
+        _svg_master_lock(master_state, pending_count),
+    )
     note = (
         f"Outbox seq #{int(projection.get('last_outbox_seq', 0) or 0)}"
         if connected
         else "Frozen — WebSocket disconnected (No-Fake-Activity)"
     )
     head = el("div", {"class_": "panel-head"},
-              el("h2", None, "2D Jarvis Studio · 15 Desks / 8 Missions"),
+              el("h2", None, "Studio 2D · 15 Desks / 8 Missions"),
               el("span", {"class_": "muted mono", "id": "studio2d-status"}, note))
     children: list[Node] = [head, svg_node]
     if not compact:

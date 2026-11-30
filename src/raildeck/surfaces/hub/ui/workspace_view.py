@@ -13,15 +13,17 @@ from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, safe_json_for_script
 
 _WORKSPACE_EXTRA_CSS = "".join(
     (
-        ".ws-layout{display:grid;gap:12px;grid-template-columns:250px minmax(0,1fr) 290px;",
-        "align-items:start}@media(max-width:1120px){.ws-layout{grid-template-columns:1fr}}",
-        ".ws-tree{display:grid;gap:3px;max-height:70vh;overflow:auto}",
+        ".ws-layout{display:grid;gap:12px;grid-template-columns:260px minmax(0,1fr) 310px;",
+        "align-items:start;width:100%}",
+        "@media(max-width:1120px){.ws-layout{grid-template-columns:1fr}}",
+        ".ws-tree{display:grid;gap:3px;max-height:calc(100vh - 180px);overflow:auto}",
         ".ws-tree-item{display:flex;align-items:center;justify-content:space-between;width:100%;",
         "min-height:28px;padding:4px 8px;border:1px solid transparent;border-radius:6px;",
         "background:none;color:var(--f);font:12px var(--font-mono);text-align:left;cursor:pointer}",
         ".ws-tree-item:hover,.ws-tree-item.active{background:var(--hover);border-color:var(--bh)}",
         ".ws-tree-dir{color:var(--m);cursor:default;font-weight:700}",
-        ".ws-viewer{font:12px/1.55 var(--font-mono);max-height:72vh;overflow:auto;padding:6px 0}",
+        ".ws-viewer{font:12px/1.55 var(--font-mono);max-height:calc(100vh - 180px);overflow:auto;",
+        "padding:6px 0}",
         ".ws-code-row{display:grid;grid-template-columns:26px 46px 14px minmax(0,1fr);",
         "align-items:start;padding:0 6px}",
         ".ws-row-add{background:var(--diff-add);color:var(--ok)}",
@@ -241,15 +243,26 @@ def render_workspace_html(
     boot_script = el(
         "script", {"id": "rdk-workspace-boot", "type": "application/json"}, RawSvg(boot_json)
     )
+    subbar = el(
+        "div",
+        {"class_": "rdk-subbar"},
+        el("span", {"class_": "muted t-xs"}, "Root-confined files, git diff & line review"),
+        el(
+            "div",
+            {"class_": "rdk-sublinks", "aria-label": "Related Workspace Views"},
+            el("a", {"href": "/timeline", "class_": "rdk-sublink"}, "↺ Time-Travel"),
+        ),
+    )
     cfg = ChromeConfig(
         active_path="/workspace",
-        title=f"Workspace — {run_id or 'Files & Review'}",
+        title=f"Workspace — {run_id}" if run_id else "Workspace",
         run_id=run_id,
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
         extra_scripts=("/static/workspace-panel.js",),
         extra_css=_WORKSPACE_EXTRA_CSS,
+        wide_main=True,
     )
-    return render_chrome_page(cfg, workspace_root, boot_script)
+    return render_chrome_page(cfg, subbar, workspace_root, boot_script)
 
 
 __all__ = ["render_workspace_html"]

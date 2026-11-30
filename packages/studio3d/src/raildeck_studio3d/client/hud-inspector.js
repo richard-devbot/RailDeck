@@ -17,7 +17,8 @@ function el(tag, props = {}, children = []) {
 }
 
 const clear = (n) => { while (n?.firstChild) n.removeChild(n.firstChild); };
-const fmtCost = (usd, unpriced = 0) => usd == null ? "unpriced"
+const fmtCost = (usd, unpriced = 0) => usd == null
+  ? (unpriced > 0 ? `unpriced (${unpriced})` : "unpriced")
   : `$${Number(usd).toFixed(4)}${unpriced > 0 ? ` (+${unpriced} unpriced)` : ""}`;
 const fmtNum = (n) => {
   const v = Number(n || 0);
@@ -90,19 +91,24 @@ export function createHudInspector({ scene, sceneCtrl }) {
     const glbPill = $("glb-status-pill");
     const keepGlbInBar = glbPill && glbPill.parentElement === bar;
     clear(bar);
-    const p = data.pipeline || {}, t = data.tokens_and_cost || {}, g = data.governance || {}, tr = data.trust || {};
-    const active = (p.running || 0) + (p.validating || 0) + (p.leased || 0);
-    const gates = (g.pending_gates?.length ?? g.pending_gate_count ?? 0) + (g.open_blocking_decisions ?? g.open_blocking_dor ?? 0);
+    const t = data.tokens_and_cost || {}, g = data.governance || {}, tr = data.trust || {};
+    const pendingGates = g.pending_gates_count
+      ?? (Array.isArray(g.pending_gates) ? g.pending_gates.length : g.pending_gate_count ?? 0);
     const driftCount = tr.drift_findings_count ?? tr.drift_findings ?? 0;
+    const totalTokens = t.total_tokens ?? ((t.input_tokens || 0) + (t.output_tokens || 0));
+    const unpriced = Number(t.unpriced_entries || 0);
+    const costLabel = fmtCost(t.priced_cost_usd, unpriced);
+    const dsseCount = tr.verified_attestations ?? tr.attestation_count ?? 0;
     const pills = [
-      ["Stage", `${p.succeeded || 0}/${p.total || scene.stages?.length || 15} (${Math.round(p.completion_pct || 0)}%)`, "pill-info"],
-      ["Active", String(active), active > 0 ? "pill-ok" : ""],
-      ["Gates", String(gates), gates > 0 ? "pill-warn" : "pill-ok"],
-      ["Tokens", `${fmtNum(t.input_tokens)}/${fmtNum(t.output_tokens)}`, ""],
-      ["Spend", fmtCost(t.priced_cost_usd, t.unpriced_entries), t.unpriced_entries ? "pill-warn" : ""],
-      ["DSSE/Drift", `${tr.verified_attestations ?? tr.attestation_count ?? 0}✓ · ${driftCount}Δ`, driftCount > 0 ? "pill-crit" : "pill-ok"],
+      ["gates", "Gates", String(pendingGates), pendingGates > 0 ? "pill-warn" : "pill-ok", `${pendingGates} pending human gates`],
+      ["drift", "Drift", String(driftCount), driftCount > 0 ? "pill-crit" : "pill-ok", `${driftCount} traceability drift findings`],
+      ["tokens", "Tokens", fmtNum(totalTokens), "", `${fmtNum(t.input_tokens)} in / ${fmtNum(t.output_tokens)} out`],
+      ["cost", "Cost", costLabel, unpriced > 0 ? "pill-warn" : "", t.cost_display || costLabel],
+      ["attestations", "DSSE", String(dsseCount), dsseCount > 0 ? "pill-ok" : "", `${dsseCount} verified DSSE attestations`],
     ];
-    for (const [k, v, cls] of pills) bar.appendChild(el("span", { className: `pill mono ${cls}`.trim(), text: `${k}: ${v}` }));
+    for (const [key, label, val, cls, tip] of pills) {
+      bar.appendChild(el("span", { className: `pill mono ${cls}`.trim(), dataset: { kpi: key }, title: tip, text: `${label}: ${val}` }));
+    }
     if (keepGlbInBar) bar.appendChild(glbPill);
   }
 
@@ -110,7 +116,10 @@ export function createHudInspector({ scene, sceneCtrl }) {
     glbState = { loaded, total, mode: loaded > 0 ? "glb" : "procedural" };
     const pill = $("glb-status-pill");
     if (!pill) return;
-    pill.textContent = loaded > 0 ? `GLB ${loaded}/${total} · Real Models` : `GLB 0/${total} · Procedural Fallback`;
+    pill.textContent = loaded > 0 ? `GLB ${loaded}/${total}` : `Procedural 0/${total}`;
+    pill.title = loaded > 0
+      ? `GLB ${loaded}/${total} real models loaded · click for attributions`
+      : "Procedural fallback · click for GLB import instructions";
     pill.className = `pill pill-btn ${loaded >= total ? "pill-ok" : loaded > 0 ? "pill-info" : "pill-warn"}`;
   }
 
@@ -233,8 +242,8 @@ export function createHudInspector({ scene, sceneCtrl }) {
       const traceBox = el("div", { className: "drawer-section" }, [el("span", { className: "mono", text: "Loading live agent trace..." })]);
       dBody.appendChild(traceBox); dBody.appendChild(renderWhisperForm(d.task_id));
       hydrateDeskTrace(d, traceBox, tok);
-      addLink(`/decisions${q}`, "Gates & DoR"); addLink(`/agents${q}`, "Agent Trace");
-      addLink(`/workspace${q}`, "Workspace"); addLink(`/timeline${q}`, "Timeline");
+      addLink(`/inbox${q}`, "Approvals & Alerts"); addLink(`/agents${q}`, "Agents");
+      addLink(`/workspace${q}`, "Workspace"); addLink(`/audit${q}`, "Evidence & Audit");
     } else if (hit.kind === "room") {
       const r = hit.data, desks = scene.desks.filter((d) => d.room_id === r.id);
       dTitle.textContent = r.name;
@@ -244,24 +253,24 @@ export function createHudInspector({ scene, sceneCtrl }) {
           el("li", {}, [el("button", { type: "button", text: `${d.task_id} · ${d.status_label}`, onClick: () => openInspector({ kind: "desk", data: d }) })])));
         dBody.appendChild(el("div", { className: "drawer-section" }, [el("h4", { text: "Workstations" }), ul]));
       }
-      addLink(`/${q}`, "2D Command Deck");
+      addLink(`/${q}`, "Overview");
     } else if (hit.kind === "gate" || hit.kind === "approver") {
       dTitle.textContent = hit.kind === "gate" ? `Gate ${hit.data.gate_id}` : hit.data.label;
       appendDl(dBody, [["Gate", hit.data.gate_id || "G0–G4"], ["Status", hit.data.status || "Pending Review"], ["SoD", "Dual-Principal Enforced"], ["Blocking DoR", scene.governance?.blocking_dor_count ?? 0]]);
-      addLink(`/decisions${q}`, "Open Gate Approval"); addLink(`/${q}`, "Command Deck");
+      addLink(`/inbox${q}`, "Approvals & Alerts"); addLink(`/${q}`, "Overview");
     } else if (hit.kind === "vault" || hit.kind === "librarian") {
       const v = scene.evidence_vault || {};
       dTitle.textContent = hit.kind === "vault" ? "Evidence Vault · DSSE Seal" : "Skills & Memory Library";
       appendDl(dBody, [["Sealed Blobs", v.blob_count ?? 0], ["Permissions", v.permissions || "0400"], ["Hash", v.hash_algorithm || "SHA-256"], ["Drift", `${v.drift_status || "clean"} (${v.drift_findings ?? 0})`], ["DSSE Verified", overviewMetrics?.trust?.verified_attestations ?? "—"]]);
-      addLink(`/security${q}`, "Trust & Evidence");
+      addLink(`/audit${q}`, "Evidence & Audit");
     } else if (hit.kind === "mission") {
       const m = hit.data; dTitle.textContent = `Mission ${m.code}`;
       appendDl(dBody, [["ID", m.id], ["Title", m.title], ["Status", m.status], ["Stages", (m.stages || []).join(", ")]]);
-      addLink(`/${q}`, "Command Deck");
+      addLink(`/${q}`, "Overview");
     } else {
       dTitle.textContent = "Orchestrator HQ · Manager";
       appendDl(dBody, [["Run", scene.run_id], ["State", scene.run_state], ["Autonomy", scene.autonomy_level], ["Tier", scene.enforcement_tier]]);
-      addLink(`/${q}`, "2D Command Deck"); addLink(`/agents${q}`, "Agents");
+      addLink(`/${q}`, "Overview"); addLink(`/agents${q}`, "Agents"); addLink(`/spend${q}`, "Spend & Telemetry");
     }
     drawer.hidden = false;
   }

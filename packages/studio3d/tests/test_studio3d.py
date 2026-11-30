@@ -337,17 +337,32 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     rendered = render_studio3d_html(projection=proj)
     assert len(rendered.encode("utf-8")) < 60_000
 
-    # Unified workspace navigation including /workspace + light/dark theme toggle.
+    # Unified calm 6-page workspace navigation + Studio 3D + clean CSP + zero #NNN tags.
     nav_paths = (
         'href="/"',
         'href="/studio3d"',
+        'href="/inbox"',
+        'href="/agents"',
         'href="/workspace"',
-        'href="/timeline"',
-        'href="/arena"',
-        'href="/pip"',
+        'href="/audit"',
+        'href="/spend"',
     )
     for path in nav_paths:
         assert path in rendered
+    assert "ws://[::1]:*" not in rendered
+    assert "connect-src 'self' ws: wss: blob:;" in rendered
+    assert not re.search(r"#\d{3}\b", rendered.split("<script", 1)[0])
+
+    # SSR KPI cost formatting matches hud-inspector.js for unpriced and mixed priced+unpriced.
+    proj_unp = _sample_projection(connected=True)
+    proj_unp["metrics"] = {"priced_cost_usd": None, "unpriced_entries": 3, "open_gates": 2}
+    html_unp = render_studio3d_html(projection=proj_unp)
+    assert "Cost: unpriced (3)" in html_unp
+    assert "Gates: 2" in html_unp
+
+    proj_mix = _sample_projection(connected=True)
+    proj_mix["metrics"] = {"priced_cost_usd": "0.0125", "unpriced_entries": 2, "open_gates": 1}
+    assert "Cost: $0.0125 (+2 unpriced)" in render_studio3d_html(projection=proj_mix)
     assert 'id="studio3d-theme-toggle"' in rendered
     assert 'html[data-theme="light"]' in rendered
     assert "sessionStorage" in rendered

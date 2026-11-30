@@ -24,18 +24,28 @@ class NavItem:
 
 
 NAV_ITEMS: tuple[NavItem, ...] = (
-    NavItem("studio3d", "Studio 3D", "/studio3d", "Command & Build", "v", "◈"),
-    NavItem("deck", "Command Deck", "/", "Command & Build", "1", "▣"),
-    NavItem("agents", "Agent Fleet", "/agents", "Command & Build", "2", "◎"),
-    NavItem("decisions", "Gates & Inbox", "/decisions", "Command & Build", "3", "⚑"),
-    NavItem("workspace", "Workspace", "/workspace", "Command & Build", "4", "▤"),
-    NavItem("timeline", "Time-Travel", "/timeline", "Command & Build", "5", "↺"),
-    NavItem("arena", "Arena", "/arena", "Command & Build", "6", "⚡"),
-    NavItem("pip", "Live PiP", "/pip", "Command & Build", "7", "◫"),
-    NavItem("security", "Trust & Security", "/security", "Trust & Enterprise", "8", "⛨"),
-    NavItem("ops", "Spend & Ops", "/ops", "Trust & Enterprise", "9", "▤"),
+    NavItem("studio3d", "Studio 3D", "/studio3d", "Spatial", "v", "◈"),
+    NavItem("overview", "Overview", "/", "Workspace", "1", "▣"),
+    NavItem("inbox", "Approvals & Alerts", "/inbox", "Workspace", "2", "⚑"),
+    NavItem("agents", "Agents", "/agents", "Workspace", "3", "◎"),
+    NavItem("workspace", "Workspace", "/workspace", "Workspace", "4", "▤"),
+    NavItem("audit", "Evidence & Audit", "/audit", "Governance", "5", "⛨"),
+    NavItem("spend", "Spend & Telemetry", "/spend", "Governance", "6", "◇"),
 )
-_NAV_GROUPS: tuple[str, ...] = ("Command & Build", "Trust & Enterprise")
+_NAV_GROUPS: tuple[str, ...] = ("Spatial", "Workspace", "Governance")
+_ACTIVE_ALIASES: dict[str, str] = {
+    "/decisions": "/inbox",
+    "/security": "/audit",
+    "/ops": "/spend",
+    "/arena": "/agents",
+    "/pip": "/agents",
+    "/timeline": "/workspace",
+}
+_CMDK_EXTRA_VIEWS: tuple[tuple[str, str, str, str], ...] = (
+    ("Time-Travel", "/timeline", "Workspace", "↺"),
+    ("Arena", "/arena", "Agents", "⚡"),
+    ("Live PiP", "/pip", "Agents", "◫"),
+)
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,7 @@ class ChromeConfig:
     inline_boot_json: Mapping[str, Any] | None = None
     include_deck_js: bool = False
     include_approver_modal: bool = True
+    wide_main: bool = False
 
 
 def _with_run_query(href: str, run_id: str) -> str:
@@ -114,20 +125,22 @@ def chrome_config_from_projection(
         inline_boot_json=boot if isinstance(boot, Mapping) else None,
         include_deck_js=bool(opts.get("include_deck_js", False)),
         include_approver_modal=bool(opts.get("include_approver_modal", True)),
+        wide_main=bool(opts.get("wide_main", False)),
     )
 
 
 def _nav_badge(item: NavItem, config: ChromeConfig) -> Node | None:
-    if item.key == "decisions" and (config.pending_gates + config.open_decisions) > 0:
+    if item.key == "inbox" and (config.pending_gates + config.open_decisions) > 0:
         cnt = str(config.pending_gates + config.open_decisions)
         return el("span", {"class_": "pill pill-warn t-xs"}, cnt)
-    if item.key == "security" and config.drift_count > 0:
+    if item.key == "audit" and config.drift_count > 0:
         return el("span", {"class_": "pill pill-critical t-xs"}, str(config.drift_count))
     return el("kbd", None, item.shortcut) if item.shortcut else None
 
 
 def _render_nav_entry(item: NavItem, config: ChromeConfig) -> Node:
-    active = config.active_path == item.href
+    canonical_active = _ACTIVE_ALIASES.get(config.active_path, config.active_path)
+    active = canonical_active == item.href
     cls = "rdk-nav-item active" if active else "rdk-nav-item"
     if item.key == "studio3d" and not config.has_studio3d:
         span_a = {
@@ -157,11 +170,11 @@ def render_nav_rail(config: ChromeConfig) -> Node:
     brand = el(
         "div", {"class_": "rdk-rail-brand"},
         el("strong", {"class_": "t-md"}, "Raildeck"),
-        el("span", {"class_": "pill pill-tier t-xs"}, "v1.1"),
+        el("span", {"class_": "muted mono t-xs"}, "Hub"),
     )
     footer = el(
         "div", {"class_": "muted t-xs", "style": "margin-top:auto;padding:8px"},
-        "Press ", el("kbd", None, "Cmd+K"), " · ", el("kbd", None, "1-9"),
+        "Press ", el("kbd", None, "⌘K"), " · ", el("kbd", None, "1–6"),
         " · ", el("kbd", None, "t"),
     )
     return el("nav", {"class_": "rdk-rail", "aria-label": "Views"}, brand, *groups, footer)
@@ -248,7 +261,8 @@ def render_approver_modal() -> Node:
 
 def _cmdk_option(label: str, hint: Node, attrs: Mapping[str, Any]) -> Node:
     base = {"class_": "rdk-cmdk-opt", "role": "option", "data-cmdk-item": "true", **attrs}
-    return el("div", base, el("span", None, label), hint)
+    tag = "a" if "href" in attrs else "div"
+    return el(tag, base, el("span", None, label), hint)
 
 
 def render_command_palette(config: ChromeConfig) -> Node:
@@ -258,8 +272,17 @@ def render_command_palette(config: ChromeConfig) -> Node:
         if i.key == "studio3d" and not config.has_studio3d:
             continue
         hint = el("kbd", None, i.shortcut) if i.shortcut else el("span", {"class_": "t-xs"}, i.href)
-        opt_a = {"data-cmdk-href": i.href, "data-cmdk-search": f"{i.label} {i.href} {i.group}"}
+        opt_a = {
+            "href": i.href, "data-cmdk-href": i.href,
+            "data-cmdk-search": f"{i.label} {i.href} {i.group}",
+        }
         items.append(_cmdk_option(f"{i.glyph} {i.label}", hint, opt_a))
+    for label, href, group, glyph in _CMDK_EXTRA_VIEWS:
+        opt_a = {
+            "href": href, "data-cmdk-href": href,
+            "data-cmdk-search": f"{label} {href} {group}",
+        }
+        items.append(_cmdk_option(f"{glyph} {label}", el("span", {"class_": "t-xs"}, group), opt_a))
     t_attr = {"data-cmdk-action": "theme", "data-cmdk-search": "toggle dark light theme"}
     u_attr = {"data-cmdk-action": "unlock", "data-cmdk-search": "unlock approver session"}
     items.append(_cmdk_option("◐ Toggle Dark / Light Theme", el("kbd", None, "t"), t_attr))
@@ -278,21 +301,25 @@ def render_command_palette(config: ChromeConfig) -> Node:
 
 
 def render_chrome_page(config: ChromeConfig, *main_children: Child) -> str:
-    """Render a full Raildeck v1.1 HTML document wrapped in the unified rail + topbar chrome."""
+    """Render a full Raildeck HTML document wrapped in the unified rail + topbar chrome."""
     css = build_deck_css() + (f"\n{config.extra_css}" if config.extra_css else "")
     head = el(
         "head", None,
         el("meta", {"charset": "utf-8"}),
         el("meta", {"name": "viewport", "content": "width=device-width,initial-scale=1"}),
         el("meta", {"name": "rdk-csrf-hint", "content": config.csrf_hint}),
+        el("link", {"rel": "alternate", "href": "/decisions"}),
+        el("link", {"rel": "alternate", "href": "/security"}),
+        el("link", {"rel": "alternate", "href": "/ops"}),
         el("title", None, f"{config.title} — Raildeck"),
         el("style", None, RawSvg(css)),
     )
     frz_a = {"class_": "freeze-banner", "role": "alert"}
     freeze = el("div", frz_a, "Connection lost — Studio frozen.")
+    main_cls = "deck-main rdk-main-wide" if config.wide_main else "deck-main"
     main_col = el(
         "div", {"class_": "rdk-main-col"}, render_topbar(config),
-        el("main", {"class_": "deck-main"}, freeze, *main_children),
+        el("main", {"class_": main_cls}, freeze, *main_children),
     )
     tail: list[Child] = [el("div", {"class_": "rdk-shell"}, render_nav_rail(config), main_col)]
     if config.include_approver_modal:

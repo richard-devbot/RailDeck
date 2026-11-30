@@ -100,7 +100,11 @@ function boot() {
       ? `?run_id=${encodeURIComponent(scene.run_id)}` : "";
     try {
       const r = await fetch(`/api/metrics/overview${q}`, { credentials: "same-origin" });
-      if (r.ok) hud.updateKpiBar(await r.json());
+      if (r.ok) {
+        const data = await r.json();
+        if (data?.revision != null) scene.revision = Number(data.revision);
+        hud.updateKpiBar(data);
+      }
     } catch {}
   }
   const scheduleKpiRefresh = () => {

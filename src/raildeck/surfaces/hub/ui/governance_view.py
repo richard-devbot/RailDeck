@@ -1,4 +1,4 @@
-"""Dedicated Governance (/decisions) sub-page: Action Inbox, G0-G4 Gates, SoD & DoR Queue."""
+"""Dedicated Approvals & Alerts (/inbox, /decisions) view: Action Inbox, Human Gates & DoR Queue."""
 
 from __future__ import annotations
 
@@ -78,8 +78,17 @@ def _collect_action_inbox(
                 items.append({
                     "kind": "gate", "severity": "warn", "id": gid,
                     "title": f"Gate {gid} awaiting human decision",
-                    "detail": "Digest-bound approval required (#110)", "task_id": "",
+                    "detail": "Digest-bound approval required", "task_id": "",
                 })
+    for msg in _as_list(data.get("inbox")):
+        if str(msg.get("direction") or "") == "agent_to_manager" and not msg.get("acked_at"):
+            mid = str(msg.get("message_id") or "")
+            items.append({
+                "kind": "escalation", "severity": "warn", "id": mid,
+                "title": f"Agent escalation from {msg.get('sender') or 'agent'}",
+                "detail": str(msg.get("body") or "Awaiting operator acknowledgement"),
+                "task_id": str(msg.get("sender") or ""),
+            })
     for q in _as_list(data.get("decisions")):
         if q.get("answer") is None and bool(q.get("blocking", True)):
             st = str(q.get("stage") or "plan")
@@ -90,22 +99,23 @@ def _collect_action_inbox(
             })
     for desk in _as_list(projection.get("desks")):
         st = str(desk.get("state") or "").lower()
-        if st in {"failed", "input_required"}:
+        if st == "failed":
             tid = str(desk.get("task_id") or "")
             items.append({
-                "kind": "task", "severity": "critical" if st == "failed" else "warn", "id": tid,
+                "kind": "task", "severity": "critical", "id": tid,
                 "title": f"Task {tid} ({desk.get('stage') or 'build'}) — {st}",
                 "detail": str(desk.get("title") or "Requires operator inspection"), "task_id": tid,
             })
     return items
 
 
-def _kpi_card(label: str, value: str, sub: str, badge_cls: str = "pill") -> Node:
+def _kpi_card(key: str, label: str, value: str, sub: tuple[str, str]) -> Node:
+    sub_text, badge_cls = sub
     return el(
         "div", {"class_": "rdk-kpi-card"},
         el("span", {"class_": "muted t-xs"}, label),
-        el("strong", {"class_": "t-lg mono"}, value),
-        el("span", {"class_": f"{badge_cls} t-xs"}, sub),
+        el("strong", {"id": f"gov-kpi-{key}", "class_": "t-lg mono t-num"}, value),
+        el("span", {"id": f"gov-kpi-{key}-sub", "class_": f"{badge_cls} t-xs"}, sub_text),
     )
 
 
@@ -118,17 +128,23 @@ def _render_kpi_strip(
     pending_gates = sum(1 for item in inbox_items if item["kind"] == "gate")
     open_dor = int(projection.get("open_decisions_count", projection.get("open_decisions", 0)) or 0)
     return el(
-        "section", {"class_": "rdk-kpi-grid", "aria-label": "Governance Summary KPIs"},
-        _kpi_card("Action Inbox (#281)", str(len(inbox_items)),
-                  "Needs intervention" if inbox_items else "Inbox clear",
-                  "pill pill-warn" if inbox_items else "pill pill-ok"),
-        _kpi_card("Pending Human Gates", str(pending_gates), "Digest-bound (#110)",
-                  "pill pill-warn" if pending_gates else "pill pill-ok"),
-        _kpi_card("Open DoR Questions", str(open_dor), "Definition of Ready",
-                  "pill pill-warn" if open_dor else "pill pill-ok"),
-        _kpi_card("SoD Enforcement", "CLEAN" if sod_clean else "CONFLICT",
-                  "distinct_from_gates (G2 != G3)",
-                  "pill pill-ok" if sod_clean else "pill pill-critical"),
+        "section", {"class_": "rdk-kpi-grid", "aria-label": "Approvals Summary KPIs"},
+        _kpi_card("inbox", "Action Inbox", str(len(inbox_items)), (
+            "Needs intervention" if inbox_items else "Inbox clear",
+            "pill pill-warn" if inbox_items else "pill pill-ok",
+        )),
+        _kpi_card("gates", "Pending Human Gates", str(pending_gates), (
+            "Digest-bound approval",
+            "pill pill-warn" if pending_gates else "pill pill-ok",
+        )),
+        _kpi_card("dor", "Open DoR Questions", str(open_dor), (
+            "Definition of Ready",
+            "pill pill-warn" if open_dor else "pill pill-ok",
+        )),
+        _kpi_card("sod", "Separation of Duties", "Clean" if sod_clean else "Conflict", (
+            "Distinct approvers (G2 != G3)",
+            "pill pill-ok" if sod_clean else "pill pill-critical",
+        )),
     )
 
 
@@ -140,17 +156,22 @@ def _render_inbox_panel(inbox_items: list[dict[str, str]]) -> Node:
             "type": "button", "class_": "btn btn-ghost", "data-inbox-kind": item["kind"],
             "data-inbox-id": item["id"], "data-review-task": item["task_id"],
         }
+        action_lbl = (
+            "Acknowledge" if item["kind"] == "escalation"
+            else "Answer" if item["kind"] == "dor"
+            else "Inspect"
+        )
         top = el("div", {"class_": "pill-row"}, el("span", {"class_": pcls}, item["kind"]),
                  el("strong", None, item["title"]))
         rows.append(
             el("li", {"class_": "inbox-item", "data-inbox-kind": item["kind"]},
                el("div", None, top, el("div", {"class_": "muted t-xs"}, item["detail"])),
-               el("button", btn_a, "Inspect" if item["kind"] != "dor" else "Answer"))
+               el("button", btn_a, action_lbl))
         )
-    empty = el("li", {"class_": "muted"}, "No pending gates, blocking DoR, or failed tasks.")
+    empty = el("li", {"class_": "muted"}, "No pending gates, escalations, or blocking questions.")
     body = el("ul", {"id": "gov-inbox-list"}, *(rows if rows else [empty]))
     head = el(
-        "div", {"class_": "panel-head"}, el("h2", None, "Unified Action Inbox (#281)"),
+        "div", {"class_": "panel-head"}, el("h2", None, "Action Inbox"),
         el("div", {"class_": "pill-row"},
            el("span", {"id": "gov-status", "class_": "pill pill-ok"}, "Live"),
            el("button", {"type": "button", "id": "gov-refresh-btn", "class_": "btn btn-ghost"},
@@ -180,7 +201,7 @@ def _gate_card_node(gate_id: str, title: str, meta: Mapping[str, Any]) -> Node:
         el("div", {"class_": "t-sm"}, title),
         el("dl", None,
            el("dt", None, "Stage"), el("dd", {"class_": "mono"}, str(meta.get("stage_id") or "—")),
-           el("dt", None, "Digest (#110)"),
+           el("dt", None, "Artifact Digest"),
            el("dd", {"class_": "mono truncate", "title": digest}, digest),
            el("dt", None, "Bound Facts"),
            el("dd", {"class_": "mono t-xs"}, str(meta.get("facts") or "—")),
@@ -189,7 +210,7 @@ def _gate_card_node(gate_id: str, title: str, meta: Mapping[str, Any]) -> Node:
            el("dt", None, "SoD"), el("dd", {"class_": "t-xs"}, f"{distinct_tag} · {sod_rule}")),
         el("div", {"class_": "action-row"},
            el("button", dec_a, "Decide Gate"),
-           el("button", rev_a, "Review Material (#141)")),
+           el("button", rev_a, "Review Evidence")),
     )
 
 
@@ -226,17 +247,17 @@ def _render_gate_board(projection: Mapping[str, Any], data: Mapping[str, Any]) -
         {"id": "inline-review-panel", "class_": "review-drawer", "hidden": True,
          "aria-label": "Inline Review Material"},
         el("div", {"class_": "panel-head"},
-           el("h3", {"id": "review-drawer-title"}, "Inline Review Material (#141)"),
+           el("h3", {"id": "review-drawer-title"}, "Review Evidence"),
            el("button", {"type": "button", "id": "close-review-btn", "class_": "btn btn-ghost"},
               "Close")),
         el("div", {"id": "review-drawer-body", "class_": "ops-stack"},
-           el("p", {"class_": "muted"}, "Select a gate or task to fetch live /api/review data.")),
+           el("p", {"class_": "muted"}, "Select a gate or task to inspect live evidence.")),
     )
     return el(
-        "section", {"id": "gate-board-panel", "class_": "panel", "aria-label": "G0 to G4 Gates"},
+        "section", {"id": "gate-board-panel", "class_": "panel", "aria-label": "Human Gates"},
         el("div", {"class_": "panel-head"},
-           el("h2", None, "G0–G4 Accountable Human Gate Board (#544)"),
-           el("span", {"class_": "pill pill-tier"}, "4-State Lock · Digest-Bound #110")),
+           el("h2", None, "Human Gates (G0–G4)"),
+           el("span", {"class_": "pill pill-tier"}, "Digest-Bound Approval")),
         el("div", {"id": "gov-gate-board", "class_": "gate-board"}, *cards),
         drawer,
     )
@@ -298,12 +319,12 @@ def render_governance_html(
     data: Mapping[str, Any] | None = None,
     csrf_hint: str = "",
 ) -> str:
-    """Render the dedicated Governance (/decisions) sub-page wrapped in unified v1.1 chrome."""
+    """Render the Approvals & Alerts (/inbox, /decisions) view in unified chrome."""
     opts = data if isinstance(data, Mapping) else {}
     inbox_items = _collect_action_inbox(projection, opts)
     config = chrome_config_from_projection(
-        "/decisions",
-        "Gates & Action Inbox",
+        "/inbox",
+        "Approvals & Alerts",
         projection,
         extra={
             "runs": runs,

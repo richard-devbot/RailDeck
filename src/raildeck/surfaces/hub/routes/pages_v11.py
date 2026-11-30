@@ -6,6 +6,8 @@ import importlib
 import importlib.util
 from typing import Any
 
+from raildeck.kernel.decisions import DecisionQueueStore
+from raildeck.kernel.inbox import InboxStore
 from raildeck.kernel.tasks import RunNotFoundError
 from raildeck.surfaces.hub.projection import (
     build_projection,
@@ -19,6 +21,10 @@ from raildeck.surfaces.hub.routes import (
     RouteTable,
     html_response,
     text_response,
+)
+from raildeck.surfaces.hub.routes.live_metrics import (
+    collect_pending_gates,
+    summarize_budget_entries,
 )
 from raildeck.surfaces.hub.ui._chrome import chrome_config_from_projection, render_chrome_page
 from raildeck.surfaces.hub.ui.agents_view import render_agents_html
@@ -49,10 +55,31 @@ def _load_page_context(
     approvals = list_approvals_summary(hub.db, None if active_run_id == "none" else active_run_id)
     attestations = load_attestations(hub.workspace_root)
     has_studio3d = importlib.util.find_spec("raildeck_studio3d") is not None
+    pending_gates: list[dict[str, Any]] = []
+    inbox_msgs: list[dict[str, Any]] = []
+    decisions: list[dict[str, Any]] = []
+    if active_run_id and active_run_id != "none":
+        pending_gates = collect_pending_gates(hub.db, active_run_id)
+        proj["pending_approvals"] = [g["gate_id"] for g in pending_gates]
+        budget = proj.get("budget")
+        if isinstance(budget, dict):
+            budget["unpriced_entries"] = summarize_budget_entries(
+                hub.db, active_run_id
+            )["unpriced_entries"]
+        inbox_msgs = [
+            m.model_dump(mode="json") for m in InboxStore(hub.db).list_messages(active_run_id)
+        ]
+        decisions = [
+            q.model_dump(mode="json")
+            for q in DecisionQueueStore(hub.db).list_questions(active_run_id)
+        ]
     data: dict[str, Any] = {
         "approvals": approvals,
         "attestations": attestations,
         "has_studio3d": has_studio3d,
+        "pending_gates": pending_gates,
+        "inbox": inbox_msgs,
+        "decisions": decisions,
     }
     return proj, runs, data, csrf_hint
 
@@ -103,40 +130,43 @@ def _route_agents_page(hub: Any, req: HttpRequest) -> HttpResponse:
     return html_response(html, headers=_PAGE_HTML_HEADERS)
 
 
-def _route_decisions_page(hub: Any, req: HttpRequest) -> HttpResponse:
+def _route_inbox_page(hub: Any, req: HttpRequest) -> HttpResponse:
     spec = (
-        "/decisions",
-        "Gates & Inbox",
+        "/inbox",
+        "Approvals & Alerts",
         "raildeck.surfaces.hub.ui.governance_view",
         "render_governance_html",
     )
     return _delegate_view(hub, req, spec)
 
 
-def _route_security_page(hub: Any, req: HttpRequest) -> HttpResponse:
+def _route_audit_page(hub: Any, req: HttpRequest) -> HttpResponse:
     spec = (
-        "/security",
-        "Trust & Security",
+        "/audit",
+        "Evidence & Audit",
         "raildeck.surfaces.hub.ui.security_view",
         "render_security_html",
     )
     return _delegate_view(hub, req, spec)
 
 
-def _route_ops_page(hub: Any, req: HttpRequest) -> HttpResponse:
+def _route_spend_page(hub: Any, req: HttpRequest) -> HttpResponse:
     return _delegate_view(
         hub,
         req,
-        ("/ops", "Spend & Ops", "raildeck.surfaces.hub.ui.ops_view", "render_ops_html"),
+        ("/spend", "Spend & Telemetry", "raildeck.surfaces.hub.ui.ops_view", "render_ops_html"),
     )
 
 
 def register_routes(router: RouteTable) -> None:
-    """Register `/agents`, `/decisions`, `/security`, and `/ops` HTML views (`auth_tier="read"`)."""
+    """Register canonical 6-page HTML views plus exact legacy aliases (`auth_tier="read"`)."""
     router.add("GET", "/agents", _route_agents_page, auth_tier="read")
-    router.add("GET", "/decisions", _route_decisions_page, auth_tier="read")
-    router.add("GET", "/security", _route_security_page, auth_tier="read")
-    router.add("GET", "/ops", _route_ops_page, auth_tier="read")
+    router.add("GET", "/inbox", _route_inbox_page, auth_tier="read")
+    router.add("GET", "/decisions", _route_inbox_page, auth_tier="read")
+    router.add("GET", "/audit", _route_audit_page, auth_tier="read")
+    router.add("GET", "/security", _route_audit_page, auth_tier="read")
+    router.add("GET", "/spend", _route_spend_page, auth_tier="read")
+    router.add("GET", "/ops", _route_spend_page, auth_tier="read")
 
 
 __all__ = ["register_routes"]

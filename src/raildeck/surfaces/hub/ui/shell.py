@@ -42,10 +42,12 @@ DECK_CSS = build_deck_css()
 DECK_JS = build_deck_js()
 _DECK_V11_CSS = "".join(
     (
-        ".sf{border:1px solid var(--b);border-radius:8px;background:var(--c);padding:6px 10px}",
-        ".sf summary{cursor:pointer;font:600 12px var(--font-mono);color:var(--m);list-style:none;",
-        "display:flex;justify-content:space-between;align-items:center}.sf[open] summary{",
-        "margin-bottom:8px;color:var(--f)}.sw-t{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px}",
+        ".sf{order:99;border:1px dashed var(--b);border-radius:8px;background:var(--c2);",
+        "padding:6px 10px;opacity:.88}.sf[open]{opacity:1;border-style:solid;background:var(--c)}",
+        ".sf summary{cursor:pointer;font:500 11.5px var(--font-mono);color:var(--m);",
+        "list-style:none;display:flex;justify-content:space-between;align-items:center}",
+        ".sf[open] summary{margin-bottom:8px;color:var(--f)}.kbd-bar{order:100}",
+        ".sw-t{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px}",
         ".sw-s{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border:1px solid ",
         "var(--b);border-left:3px solid var(--m);border-radius:6px;background:var(--c2);",
         "color:var(--f);font:600 11px var(--font-mono);cursor:pointer;min-height:24px}",
@@ -123,21 +125,25 @@ def _exec_kpi_strip(projection: Mapping[str, Any], attestations: list[dict[str, 
     raw_b = projection.get("budget")
     budget = raw_b if isinstance(raw_b, Mapping) else {}
     tokens = int(budget.get("total_tokens", 0) or 0)
+    unpriced_n = int(budget.get("unpriced_entries", 0) or 0)
     pend = projection.get("pending_approvals")
     pend_n = len(pend) if isinstance(pend, (list, tuple)) else 0
+    input_req_n = sum(1 for d in desks if str(d.get("state", "")).lower() == "input_required")
+    gate_n = max(pend_n, input_req_n)
     open_dor = int(projection.get("open_decisions_count", projection.get("open_decisions", 0)) or 0)
     drift_n = int(projection.get("drift_count", 0) or 0)
     ver_n = sum(1 for a in attestations if a.get("verified") or a.get("ok"))
+    spend_sub = f"{tokens:,} tokens · {unpriced_n} unpriced" if unpriced_n else f"{tokens:,} tokens"
     s1 = el("span", {"id": "kpi-pipeline-sub", "class_": "muted t-xs"}, f"{done_n}/{len(desks)} ok")
-    s2 = el("span", {"id": "kpi-spend-sub", "class_": "muted t-xs"}, f"{tokens:,} tokens")
-    s3 = el("a", {"id": "kpi-gov-sub", "href": "/decisions", "class_": "t-xs"}, "Action inbox →")
-    s4 = el("a", {"id": "kpi-trust-sub", "href": "/security", "class_": "t-xs"}, "Evidence →")
+    s2 = el("span", {"id": "kpi-spend-sub", "class_": "muted t-xs"}, spend_sub)
+    s3 = el("a", {"id": "kpi-gov-sub", "href": "/inbox", "class_": "t-xs"}, "Approvals & Alerts →")
+    s4 = el("a", {"id": "kpi-trust-sub", "href": "/audit", "class_": "t-xs"}, "Evidence & Audit →")
     sec_a = {"id": "exec-kpi-strip", "class_": "rdk-kpi-grid", "aria-label": "Executive KPIs"}
     return el(
         "section", sec_a,
         _kpi_tile("Pipeline Completion", "kpi-pipeline-val", f"{pct:.0f}%", s1),
         _kpi_tile("Tokens & Honest Spend", "kpi-spend-val", format_honest_cost(budget), s2),
-        _kpi_tile("Human Gates & DoR", "kpi-gov-val", f"{pend_n} gates · {open_dor} DoR", s3),
+        _kpi_tile("Pending Gates & DoR", "kpi-gov-val", f"{gate_n} gates · {open_dor} DoR", s3),
         _kpi_tile("Trust & Attestations", "kpi-trust-val", f"{ver_n} DSSE · {drift_n} drift", s4),
     )
 
@@ -247,11 +253,11 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
         el("span", None, el("kbd", None, "/"), " whisper"),
         el("span", None, el("kbd", None, "p"), " pause"),
         el("span", None, el("kbd", None, "t"), " theme"),
-        el("span", None, el("kbd", None, "1–9"), " views"),
+        el("span", None, el("kbd", None, "1–6"), " views"),
     )
-    # Semantic DOM Mirror MUST render before any <svg> (2D SVG floorplan) for accessibility & E2E.
-    sum_node = el("summary", None, "Semantic Office Mirror (Accessible Live Table)",
-                  el("span", {"class_": "pill mono"}, run_id or "none"))
+    # Semantic DOM Mirror stays before <svg> in DOM for accessibility, visually folded to footer.
+    sum_node = el("summary", None, "Accessible Office Table (Semantic Mirror)",
+                  el("span", {"class_": "muted mono t-xs"}, run_id or "none"))
     semantic_fold = el(
         "details", {"id": "semantic-mirror-fold", "class_": "sf"},
         sum_node, render_semantic_mirror(projection, approvals, include_controls=False),
@@ -259,7 +265,7 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
     subway, dials = _proof_subway_and_dials(projection, attestations)
     kpis = _exec_kpi_strip(projection, attestations)
     cfg = chrome_config_from_projection(
-        "/", f"Raildeck Command Deck — {run_id or 'Command'}", projection,
+        "/", f"Overview — {run_id}" if run_id else "Overview", projection,
         extra={
             "runs": runs, "has_studio3d": has_studio3d, "csrf_hint": csrf_hint,
             "extra_scripts": ("/static/live-studio.js",), "extra_css": _DECK_V11_CSS,

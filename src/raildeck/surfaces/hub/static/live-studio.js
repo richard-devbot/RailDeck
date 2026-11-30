@@ -1,5 +1,5 @@
-// Raildeck v1.1 Vanilla ESM Live Studio Island (<=350 LOC, zero Node runtime).
-// RFC 6455 WS DOM-patcher, 4-state lock shackles (#544), density strip (#546),
+// Raildeck Vanilla ESM Live Studio Island (<=350 LOC, zero Node runtime).
+// RFC 6455 WS DOM-patcher, 4-state gate locks, event density strip,
 // live /api/metrics/overview KPIs, click-desk /api/agents/trace drawer & ui-behaviors integration.
 import { createOverlayDismiss } from "/static/ui-behaviors.js";
 
@@ -48,7 +48,7 @@ export function patchDeskElement(node, desk, frozen) {
   node.querySelector(".r-bg")?.setAttribute("stroke", color);
   node.querySelector(".desk-dot")?.setAttribute("fill", color);
   const sub = node.querySelector(".desk-sub"), att = node.querySelector(".desk-att");
-  if (sub) sub.textContent = (taskId ? `${taskId} · ${label}` : label).slice(0, 22);
+  if (sub) sub.textContent = label;
   if (att) att.textContent = attempt > 0 ? `a${attempt}` : "";
 }
 
@@ -172,8 +172,11 @@ async function refreshOverview(runId) {
     if ($("kpi-pipeline-val")) $("kpi-pipeline-val").textContent = `${Math.round(Number(p.completion_pct || 0))}%`;
     if ($("kpi-pipeline-sub")) $("kpi-pipeline-sub").textContent = `${Number(p.succeeded || 0)}/${Number(p.total || 0)} tasks succeeded`;
     if ($("kpi-spend-val")) $("kpi-spend-val").textContent = String(tc.cost_display || "unpriced");
-    if ($("kpi-spend-sub")) $("kpi-spend-sub").textContent = `${Number(tc.total_tokens || 0).toLocaleString()} tokens · ${Number(tc.agent_exec_ms || 0)}ms exec`;
-    if ($("kpi-gov-val")) $("kpi-gov-val").textContent = `${Number(g.pending_gates_count || 0)} gates · ${Number(g.open_decisions || 0)} DoR`;
+    const unp = Number(tc.unpriced_entries || 0);
+    const tokStr = `${Number(tc.total_tokens || 0).toLocaleString()} tokens`;
+    if ($("kpi-spend-sub")) $("kpi-spend-sub").textContent = unp > 0 ? `${tokStr} · ${unp} unpriced` : `${tokStr} · ${Number(tc.agent_exec_ms || 0)}ms exec`;
+    const pendN = Number(g.pending_gates_count ?? (Array.isArray(g.pending_gates) ? g.pending_gates.length : 0));
+    if ($("kpi-gov-val")) $("kpi-gov-val").textContent = `${pendN} gates · ${Number(g.open_decisions || 0)} DoR`;
     if ($("kpi-trust-val")) $("kpi-trust-val").textContent = `${Number(tr.verified_attestations || 0)} DSSE · ${Number(tr.drift_findings_count || 0)} drift`;
     if ($("dial-delivery")) $("dial-delivery").textContent = `${Math.round(Number(p.completion_pct || 0))}%`;
     if ($("dial-delivery-sub")) $("dial-delivery-sub").textContent = `Stage: ${p.current_stage_title || p.current_stage || "plan"} · ${d.autonomy_level || "supervised"}`;

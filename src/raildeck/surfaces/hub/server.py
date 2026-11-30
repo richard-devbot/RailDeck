@@ -7,12 +7,18 @@ import contextlib
 import importlib
 import importlib.util
 import inspect
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlsplit
 
+import raildeck.surfaces.hub.auth as hub_auth
+import raildeck.surfaces.hub.projection as hub_proj
+import raildeck.surfaces.hub.routes.live_metrics as live_metrics
+import raildeck.surfaces.hub.steering as hub_steer
+import raildeck.surfaces.hub.ws as hub_ws
 from raildeck.kernel.approvals import (
     ApprovalError,
     ApprovalInvalidError,
@@ -22,20 +28,6 @@ from raildeck.kernel.approvals import (
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.outbox import CommandConflictError, StaleRevisionError
 from raildeck.kernel.tasks import InvalidTransitionError, RunNotFoundError, TaskNotFoundError
-from raildeck.surfaces.hub.auth import (
-    APPROVE_TOKEN_TTL_SECONDS,
-    HubAuthManager,
-    build_session_cookie,
-    check_loopback_request,
-    is_loopback_bind_host,
-)
-from raildeck.surfaces.hub.projection import (
-    build_projection,
-    list_approvals_summary,
-    list_events_slice,
-    list_runs_summary,
-    load_attestations,
-)
 from raildeck.surfaces.hub.routes import (
     HttpRequest,
     HttpResponse,
@@ -44,25 +36,6 @@ from raildeck.surfaces.hub.routes import (
     html_response,
     json_response,
     text_response,
-)
-from raildeck.surfaces.hub.steering import (
-    ApproveCommand,
-    AutonomyCommand,
-    PauseCommand,
-    SteeringResult,
-    SteeringStores,
-    WhisperCommand,
-    steer_approve,
-    steer_autonomy,
-    steer_pause,
-    steer_whisper,
-)
-from raildeck.surfaces.hub.ws import (
-    EventHub,
-    WsSessionConfig,
-    build_handshake_response,
-    is_websocket_upgrade,
-    serve_ws_session,
 )
 
 _HTTP_BODY_GUARD = 4_194_304
@@ -124,6 +97,40 @@ async def _safe_write(writer: asyncio.StreamWriter, data: bytes) -> None:
         await writer.drain()
 
 
+async def _tail_outbox_loop(hub: HubServer, interval: float = 1.0) -> None:
+    """Tail cross-process SQLite outbox rows and push them live to WebSocket subscribers."""
+    last_seq = hub.stores.outbox.latest_seq()
+    sql = (
+        "SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json, occurred_at "
+        "FROM outbox WHERE seq > ? ORDER BY seq ASC LIMIT 100"
+    )
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            rows = hub.db.query_all(sql, (last_seq,))
+        except Exception:  # noqa: BLE001
+            continue
+        for row in rows:
+            seq = int(row["seq"])
+            last_seq = seq
+            if seq in hub._published_seqs:
+                hub._published_seqs.discard(seq)
+                continue
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except ValueError:
+                payload = {}
+            hub.event_hub.publish_event({
+                "seq": seq, "event_id": str(row["event_id"]), "run_id": str(row["run_id"]),
+                "task_id": row["task_id"], "event_type": str(row["event_type"]),
+                "actor": str(row["actor"]),
+                "payload": payload if isinstance(payload, dict) else {},
+                "occurred_at": str(row["occurred_at"]),
+            })
+        if hub._published_seqs:
+            hub._published_seqs.difference_update({s for s in hub._published_seqs if s <= last_seq})
+
+
 @dataclass
 class RunningHubServer:
     """Handle for an active asyncio HubServer (TCP loopback or Unix domain socket)."""
@@ -133,6 +140,7 @@ class RunningHubServer:
     host: str | None = None
     port: int | None = None
     socket_path: Path | None = None
+    _outbox_tail_task: asyncio.Task[None] | None = None
 
     @property
     def base_url(self) -> str:
@@ -143,7 +151,12 @@ class RunningHubServer:
         return f"http://{display}:{self.port}"
 
     async def close(self) -> None:
-        """Stop serving and release owned kernel resources."""
+        """Stop serving, cancel the outbox tailer, and release owned kernel resources."""
+        if self._outbox_tail_task is not None:
+            self._outbox_tail_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._outbox_tail_task
+            self._outbox_tail_task = None
         self._asyncio_server.close()
         await self._asyncio_server.wait_closed()
         if self.socket_path is not None:
@@ -165,7 +178,7 @@ class HubServer:
         workspace_root: Path | str,
         *,
         db_path: Path | None = None,
-        auth: HubAuthManager | None = None,
+        auth: hub_auth.HubAuthManager | None = None,
         db: KernelDatabase | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
@@ -178,9 +191,11 @@ class HubServer:
                 else self.workspace_root / ".raildeck" / "kernel.sqlite3"
             )
             self.db, self._owns_db = KernelDatabase(target), True
-        self.stores = SteeringStores.from_db(self.db)
-        self.auth = auth if auth is not None else HubAuthManager()
-        self.event_hub = EventHub()
+        self.stores = hub_steer.SteeringStores.from_db(self.db)
+        self.auth = auth if auth is not None else hub_auth.HubAuthManager()
+        self.event_hub = hub_ws.EventHub()
+        self._outbox_poll_interval: float = 1.0
+        self._published_seqs: set[int] = set()
         self.router = RouteTable()
         self._register_core_routes()
         self.discovered_route_modules = discover_routes(self.router)
@@ -219,7 +234,7 @@ class HubServer:
 
     async def handle_http_request(self, request: HttpRequest) -> HttpResponse:
         """Dispatch one HTTP request with strict 3-tier zero-trust loopback auth."""
-        loop_err = check_loopback_request(request.headers)
+        loop_err = hub_auth.check_loopback_request(request.headers)
         if loop_err is not None:
             return json_response({"error": loop_err[1]}, status=loop_err[0])
         if request.path == "/ws/events":
@@ -251,7 +266,7 @@ class HubServer:
     async def _handle_ws_upgrade(
         self, req: HttpRequest, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        loop_err = check_loopback_request(req.headers)
+        loop_err = hub_auth.check_loopback_request(req.headers)
         if loop_err is not None:
             writer.write(json_response({"error": loop_err[1]}, status=loop_err[0]).to_wire_bytes())
             await writer.drain()
@@ -262,21 +277,23 @@ class HubServer:
             )
             await writer.drain()
             return
-        if not is_websocket_upgrade(req.headers):
+        if not hub_ws.is_websocket_upgrade(req.headers):
             writer.write(
                 json_response({"error": "WebSocket upgrade required"}, status=400).to_wire_bytes()
             )
             await writer.drain()
             return
-        writer.write(build_handshake_response(req.header("sec-websocket-key")))
+        writer.write(hub_ws.build_handshake_response(req.header("sec-websocket-key")))
         await writer.drain()
         run_id = req.query_one("run_id")
         raw_after = req.query_one("after_seq")
         initial: tuple[dict[str, Any], ...] = ()
         if raw_after is not None:
             after_seq = max(0, int(raw_after)) if raw_after.isdigit() else 0
-            initial = tuple(list_events_slice(self.db, run_id, after_seq=after_seq)["events"])
-        await serve_ws_session(reader, writer, self.event_hub, WsSessionConfig(run_id, initial))
+            ev_slice = hub_proj.list_events_slice(self.db, run_id, after_seq=after_seq)
+            initial = tuple(ev_slice["events"])
+        cfg = hub_ws.WsSessionConfig(run_id, initial)
+        await hub_ws.serve_ws_session(reader, writer, self.event_hub, cfg)
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -307,12 +324,15 @@ class HubServer:
         self, host: str = "127.0.0.1", port: int = 8770
     ) -> RunningHubServer:
         """Start an async loopback-only TCP server."""
-        if not is_loopback_bind_host(host):
+        if not hub_auth.is_loopback_bind_host(host):
             raise ValueError(f"HubServer requires loopback host, got {host!r}")
         srv = await asyncio.start_server(self.handle_client, host=host, port=port)
         sockets = srv.sockets or ()
         bound_port = int(sockets[0].getsockname()[1]) if sockets else port
-        return RunningHubServer(hub=self, _asyncio_server=srv, host=host, port=bound_port)
+        tail = asyncio.create_task(_tail_outbox_loop(self, self._outbox_poll_interval))
+        return RunningHubServer(
+            hub=self, _asyncio_server=srv, host=host, port=bound_port, _outbox_tail_task=tail
+        )
 
     async def start_unix_server(self, socket_path: Path | str) -> RunningHubServer:
         """Start an async Unix domain socket server (sandbox-safe real wire transport)."""
@@ -321,7 +341,10 @@ class HubServer:
         sock.unlink(missing_ok=True)
         srv = await asyncio.start_unix_server(self.handle_client, path=str(sock))
         os.chmod(sock, 0o600)
-        return RunningHubServer(hub=self, _asyncio_server=srv, socket_path=sock)
+        tail = asyncio.create_task(_tail_outbox_loop(self, self._outbox_poll_interval))
+        return RunningHubServer(
+            hub=self, _asyncio_server=srv, socket_path=sock, _outbox_tail_task=tail
+        )
 
 
 def _route_auth_launch(hub: HubServer, req: HttpRequest) -> HttpResponse:
@@ -339,7 +362,7 @@ def _route_auth_launch(hub: HubServer, req: HttpRequest) -> HttpResponse:
         b"Redirecting to /",
         {
             "Location": "/",
-            "Set-Cookie": build_session_cookie(session.session_id),
+            "Set-Cookie": hub_auth.build_session_cookie(session.session_id),
             "Cache-Control": "no-store",
         },
     )
@@ -349,16 +372,24 @@ def _route_deck(hub: HubServer, req: HttpRequest) -> HttpResponse:
     session = hub.auth.verify_request_session(req.headers)
     run_id = req.query_one("run_id")
     try:
-        proj, _ = build_projection(hub.db, run_id, connected=True)
+        proj, _ = hub_proj.build_projection(hub.db, run_id, connected=True)
     except RunNotFoundError as exc:
         return text_response(str(exc), status=404)
+    active_run_id = str(proj.get("run_id") or "")
+    if active_run_id and active_run_id != "none":
+        proj["pending_approvals"] = [
+            g["gate_id"] for g in live_metrics.collect_pending_gates(hub.db, active_run_id)
+        ]
+        if isinstance(proj.get("budget"), dict):
+            bud = live_metrics.summarize_budget_entries(hub.db, active_run_id)
+            proj["budget"]["unpriced_entries"] = bud["unpriced_entries"]
     ui_mod = importlib.import_module("raildeck.surfaces.hub.ui")
     html = str(
         ui_mod.render_deck_html(
             projection=proj,
-            runs=list_runs_summary(hub.db),
-            approvals=list_approvals_summary(hub.db, run_id),
-            attestations=load_attestations(hub.workspace_root),
+            runs=hub_proj.list_runs_summary(hub.db),
+            approvals=hub_proj.list_approvals_summary(hub.db, run_id),
+            attestations=hub_proj.load_attestations(hub.workspace_root),
             has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
             csrf_hint="" if session is None else session.csrf_token,
         )
@@ -374,7 +405,7 @@ def _route_studio3d(hub: HubServer, req: HttpRequest) -> HttpResponse:
             status=404,
         )
     try:
-        proj, _ = build_projection(hub.db, req.query_one("run_id"), connected=True)
+        proj, _ = hub_proj.build_projection(hub.db, req.query_one("run_id"), connected=True)
     except RunNotFoundError as exc:
         return text_response(str(exc), status=404)
     rid = str(proj.get("run_id") or "")
@@ -404,7 +435,7 @@ def _route_approver_session(hub: HubServer, req: HttpRequest) -> HttpResponse:
             "principal_id": approved.principal_id,
             "display_name": approved.display_name,
             "roles": list(approved.roles),
-            "expires_in_seconds": APPROVE_TOKEN_TTL_SECONDS,
+            "expires_in_seconds": hub_auth.APPROVE_TOKEN_TTL_SECONDS,
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -412,7 +443,7 @@ def _route_approver_session(hub: HubServer, req: HttpRequest) -> HttpResponse:
 
 def _route_projection(hub: HubServer, req: HttpRequest) -> HttpResponse:
     try:
-        proj, etag = build_projection(hub.db, req.query_one("run_id"), connected=True)
+        proj, etag = hub_proj.build_projection(hub.db, req.query_one("run_id"), connected=True)
     except RunNotFoundError as exc:
         return json_response({"error": str(exc)}, status=404)
     if _etag_matches(req.header("if-none-match"), etag):
@@ -427,39 +458,40 @@ def _route_events(hub: HubServer, req: HttpRequest) -> HttpResponse:
         limit = int(req.query_one("limit") or "100")
     except ValueError:
         return json_response({"error": "after_seq and limit must be integers"}, status=400)
+    run_id = req.query_one("run_id")
     return json_response(
-        list_events_slice(hub.db, req.query_one("run_id"), after_seq=after_seq, limit=limit)
+        hub_proj.list_events_slice(hub.db, run_id, after_seq=after_seq, limit=limit)
     )
 
 
 def _route_attestations(hub: HubServer, _req: HttpRequest) -> HttpResponse:
-    return json_response({"attestations": load_attestations(hub.workspace_root)})
+    return json_response({"attestations": hub_proj.load_attestations(hub.workspace_root)})
 
 
 def _execute_steer(
     hub: HubServer, action: str, actor: str, data: dict[str, Any]
-) -> SteeringResult:
+) -> hub_steer.SteeringResult:
     if action == "pause":
-        return steer_pause(
+        return hub_steer.steer_pause(
             hub.stores,
-            PauseCommand(
+            hub_steer.PauseCommand(
                 str(data["run_id"]), str(data["task_id"]), actor,
                 str(data["command_id"]), int(data["expected_revision"]),
                 str(data.get("reason") or ""),
             ),
         )
     if action == "whisper":
-        return steer_whisper(
+        return hub_steer.steer_whisper(
             hub.stores,
-            WhisperCommand(
+            hub_steer.WhisperCommand(
                 str(data["run_id"]), str(data["task_id"]), actor,
                 str(data["message"]), str(data["command_id"]), int(data["expected_revision"]),
             ),
         )
     if action == "autonomy":
-        return steer_autonomy(
+        return hub_steer.steer_autonomy(
             hub.stores,
-            AutonomyCommand(
+            hub_steer.AutonomyCommand(
                 str(data["run_id"]), actor, str(data["autonomy_level"]),
                 str(data["command_id"]), int(data["expected_revision"]),
             ),
@@ -469,6 +501,8 @@ def _execute_steer(
 
 def _route_steer(hub: HubServer, req: HttpRequest) -> HttpResponse:
     action = req.path_params.get("action", "")
+    if action == "resume":
+        return live_metrics.handle_steer_resume(hub, req)
     if action not in {"pause", "whisper", "autonomy"}:
         return json_response({"error": f"Unknown steering action: {action}"}, status=404)
     try:
@@ -486,6 +520,7 @@ def _route_steer(hub: HubServer, req: HttpRequest) -> HttpResponse:
             return json_response({"error": str(exc)}, status=404)
         return json_response({"error": str(exc)}, status=400)
     if res.event is not None:
+        hub._published_seqs.add(res.event.seq)
         hub.event_hub.publish_event(res.event)
     return json_response(
         {
@@ -520,9 +555,9 @@ def _route_approvals_decide(hub: HubServer, req: HttpRequest) -> HttpResponse:
     try:
         run_id = str(data["run_id"])
         before_seq = hub.stores.outbox.latest_seq(run_id)
-        approval = steer_approve(
+        approval = hub_steer.steer_approve(
             hub.stores,
-            ApproveCommand(
+            hub_steer.ApproveCommand(
                 run_id, str(data["gate_id"]), approver.principal_id, str(data["secret"]),
                 str(data["role"]), str(data["artifact_digest"]), decision,
                 str(data.get("reason") or ""), None,
@@ -530,6 +565,7 @@ def _route_approvals_decide(hub: HubServer, req: HttpRequest) -> HttpResponse:
             ),
         )
         for evt in hub.stores.outbox.list_events(run_id, after_seq=before_seq, limit=10):
+            hub._published_seqs.add(evt.seq)
             hub.event_hub.publish_event(evt)
         return json_response({"ok": True, "approval": approval.model_dump(mode="json")})
     except SeparationOfDutiesError as exc:

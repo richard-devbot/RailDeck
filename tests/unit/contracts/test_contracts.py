@@ -44,10 +44,10 @@ def _sample_evidence(**overrides: object) -> c.EvidenceRecord:
 
 @pytest.mark.unit
 def test_package_version_and_lazy_import() -> None:
-    assert __version__ == "1.0.0"
+    assert __version__ == "2.0.0"
     code = (
         "import sys, raildeck; "
-        "assert raildeck.__version__ == '1.0.0'; "
+        "assert raildeck.__version__ == '2.0.0'; "
         "assert 'pydantic' not in sys.modules"
     )
     proc = subprocess.run(

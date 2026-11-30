@@ -130,7 +130,7 @@ function extractMaterial(doc, matIdx) {
   };
 }
 
-function extractPrimitive(doc, binView, binBytes, prim, world, stripFloorPlanes) {
+function extractPrimitive(doc, binView, binBytes, prim, world, stripFloorPlanes, skinned = false) {
   if (prim.mode != null && prim.mode !== 4) return null;
   const pos = readAccessorFloats(doc, binView, prim.attributes?.POSITION);
   if (!pos || pos.length < 9) return null;
@@ -170,11 +170,50 @@ function extractPrimitive(doc, binView, binBytes, prim, world, stripFloorPlanes)
     indices: idxInfo?.data || null, indexType: idxInfo?.type || 0, vertexCount: vCount,
     material: extractMaterial(doc, prim.material),
     bounds: { minX, minY, minZ, maxX, maxY, maxZ },
+    skinned,
   };
 }
 
+function relaxHumanoidArms(primitives) {
+  const skinned = primitives.filter((p) => p.skinned);
+  const targets = skinned.length ? skinned : primitives;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of targets) {
+    for (let i = 0; i < p.positions.length; i += 3) {
+      const x = p.positions[i], y = p.positions[i + 1];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+  }
+  const h = Math.max(maxY - minY, 1e-4), cx = (minX + maxX) * 0.5;
+  let maxArm = 0;
+  for (const p of targets) {
+    for (let i = 0; i < p.positions.length; i += 3) {
+      if (p.positions[i + 1] >= minY + 0.35 * h) maxArm = Math.max(maxArm, Math.abs(p.positions[i] - cx));
+    }
+  }
+  const armRatio = maxArm / h;
+  if (armRatio <= 0.21) return;
+  const isTPose = armRatio > 0.30;
+  const shX = (isTPose ? 0.13 : 0.14) * h, shY = minY + 0.78 * h;
+  const minArmY = minY + (isTPose ? 0.48 : 0.35) * h, maxAng = isTPose ? 1.18 : 0.28, span = 0.08 * h;
+  for (const p of targets) {
+    let touched = false;
+    for (let i = 0; i < p.positions.length; i += 3) {
+      const dx = p.positions[i] - cx, ax = Math.abs(dx), y = p.positions[i + 1];
+      if (ax <= shX || y < minArmY) continue;
+      const over = ax - shX, t = Math.min(1, over / span), ang = maxAng * t * t * (3 - 2 * t);
+      const c = Math.cos(ang), s = Math.sin(ang), ry = y - shY;
+      p.positions[i] = cx + Math.sign(dx) * (shX + Math.max(0, over * c + ry * s));
+      p.positions[i + 1] = shY + (-over * s + ry * c);
+      touched = true;
+    }
+    if (touched) p.normals = computeNormals(p.positions, p.indices);
+  }
+}
+
 export function parseGlb(buffer, options = {}) {
-  const { targetHeight = 1.65, stripFloorPlanes = false, skinOnly = false } = options;
+  const { targetHeight = 1.65, stripFloorPlanes = false, skinOnly = false, relaxArms = false } = options;
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 20) throw new Error("Invalid GLB buffer");
   const dv = new DataView(buffer);
   if (dv.getUint32(0, true) !== GLB_MAGIC || dv.getUint32(4, true) !== 2) throw new Error("Unsupported glTF header");
@@ -197,7 +236,7 @@ export function parseGlb(buffer, options = {}) {
     const world = mat4Mul(parentMat, local);
     if (node.mesh != null && (!skinOnly || node.skin != null)) {
       for (const prim of doc.meshes?.[node.mesh]?.primitives || []) {
-        const ex = extractPrimitive(doc, binView, binBytes, prim, world, stripFloorPlanes);
+        const ex = extractPrimitive(doc, binView, binBytes, prim, world, stripFloorPlanes, node.skin != null);
         if (ex) primitives.push(ex);
       }
     }
@@ -223,9 +262,19 @@ export function parseGlb(buffer, options = {}) {
     vertices += p.vertexCount;
     triangles += Math.floor((p.indices ? p.indices.length : p.vertexCount) / 3);
   }
+  if (relaxArms) relaxHumanoidArms(primitives);
+  let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+  for (const p of primitives) {
+    for (let i = 0; i < p.positions.length; i += 3) {
+      const x = p.positions[i], y = p.positions[i + 1], z = p.positions[i + 2];
+      if (x < bMinX) bMinX = x; if (x > bMaxX) bMaxX = x;
+      if (y < bMinY) bMinY = y; if (y > bMaxY) bMaxY = y;
+      if (z < bMinZ) bMinZ = z; if (z > bMaxZ) bMaxZ = z;
+    }
+  }
   return {
     primitives, images,
-    bounds: { width: (maxX - minX) * scale, height: targetHeight, depth: (maxZ - minZ) * scale },
+    bounds: { width: bMaxX - bMinX, height: bMaxY - bMinY, depth: bMaxZ - bMinZ },
     stats: { primitives: primitives.length, triangles, vertices, images: images.length },
   };
 }
@@ -294,12 +343,12 @@ export async function fetchAndLoadGlb(gl, url, options = {}) {
 }
 
 export const SLOT_DEFAULTS = {
-  manager: { targetHeight: 1.78, stripFloorPlanes: false },
-  worker: { targetHeight: 1.55, stripFloorPlanes: false },
-  librarian: { targetHeight: 1.72, stripFloorPlanes: true },
-  "human-approver": { targetHeight: 1.74, stripFloorPlanes: false },
-  "manager-desk": { targetHeight: 1.15, stripFloorPlanes: false },
-  "manager-chair": { targetHeight: 1.12, stripFloorPlanes: false },
+  manager: { targetHeight: 1.78, stripFloorPlanes: false, relaxArms: true },
+  worker: { targetHeight: 1.55, stripFloorPlanes: false, relaxArms: true },
+  librarian: { targetHeight: 1.72, stripFloorPlanes: true, relaxArms: false },
+  "human-approver": { targetHeight: 1.74, stripFloorPlanes: false, relaxArms: true },
+  "manager-desk": { targetHeight: 1.15, stripFloorPlanes: false, relaxArms: false },
+  "manager-chair": { targetHeight: 1.12, stripFloorPlanes: false, relaxArms: false },
 };
 
 function normalizeManifestSlots(manifest) {

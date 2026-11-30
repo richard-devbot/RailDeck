@@ -21,10 +21,10 @@ void main() {
 }`;
 
 const PRESETS = {
-  overview: { yaw: 0.72, pitch: 0.66, dist: 34, tx: 18, tz: 13 },
+  overview: { yaw: 0.46, pitch: 0.72, dist: 46, tx: 18.2, tz: 17.4 },
   follow: { yaw: 0.68, pitch: 0.56, dist: 16, tx: 18, tz: 13 },
-  cinema: { yaw: 0.45, pitch: 0.36, dist: 23, tx: 17.5, tz: 11.5 },
-  "top-down": { yaw: 0.0, pitch: 1.48, dist: 36, tx: 18, tz: 13 },
+  cinema: { yaw: 0.45, pitch: 0.36, dist: 26, tx: 18.0, tz: 13.0 },
+  "top-down": { yaw: 0.0, pitch: 1.48, dist: 43, tx: 18, tz: 13 },
 };
 
 const hexRgb = (hex, a = 1) => {
@@ -364,7 +364,7 @@ export function createOfficeScene({ canvas, labelCanvas, scene, onSelect, onRend
     const mv = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy); drag = null; canvas.classList.remove("dragging");
     if (mv < 5) { const hit = pickAt(e.clientX, e.clientY); if (hit) { selKey = hit.key; onSelect?.(hit); syncLoop(); } }
   });
-  canvas.addEventListener("wheel", (e) => { e.preventDefault(); tgt.dist = Math.max(8, Math.min(62, tgt.dist * (e.deltaY > 0 ? 1.09 : 0.91))); syncLoop(); }, { passive: false });
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); tgt.dist = Math.max(8, Math.min(72, tgt.dist * (e.deltaY > 0 ? 1.09 : 0.91))); syncLoop(); }, { passive: false });
   window.addEventListener("resize", () => syncLoop());
   return {
     gl, syncLoop, renderFrame,
