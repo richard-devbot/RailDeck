@@ -1,9 +1,17 @@
 ---
 id: changelog-generator
+kind: skill
+version: "2.1.0"
 name: changelog-generator
+stage_ids: [03-documentation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 1200
 license: MIT
 collection: documentation-writing
-stage_ids: [03-documentation]
 description: "Automatically creates user-facing changelogs from git commits by analyzing commit history, categorizing changes, and transforming technical commits into clear, customer-friendly release notes."
 ---
 
@@ -105,3 +113,8 @@ guidelines from CHANGELOG_STYLE.md
 - Writing app store update descriptions
 - Generating email updates for users
 - Creating social media announcement posts
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

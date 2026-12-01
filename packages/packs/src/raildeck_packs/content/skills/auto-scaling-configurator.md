@@ -1,21 +1,31 @@
 ---
 id: auto-scaling-configurator
+kind: skill
+version: "2.1.0"
 name: auto-scaling-configurator
+stage_ids: [09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: [security, tailwind]
+routing_tier: library
+output_schema: deployment_report.json
+token_budget: 1000
 license: MIT
 collection: devops-deployment
-stage_ids: [09-deployment]
 description: "This skill configures auto-scaling policies for applications and infrastructure. It generates production-ready configurations based on user requirements, implementing best practices for scalability and security."
 ---
 
+# Auto Scaling Configurator
+
 ## Overview
 
-This skill empowers Codex to create and configure auto-scaling policies tailored to specific application and infrastructure needs. It streamlines the process of setting up dynamic resource allocation, ensuring optimal performance and resilience.
+This skill empowers the agent to create and configure auto-scaling policies tailored to specific application and infrastructure needs. It streamlines the process of setting up dynamic resource allocation, ensuring optimal performance and resilience.
 
 ## How It Works
 
-1. **Requirement Gathering**: Codex analyzes the user's request to understand the specific auto-scaling requirements, including target metrics (CPU, memory, etc.), scaling thresholds, and desired platform.
-2. **Configuration Generation**: Based on the gathered requirements, Codex generates a production-ready auto-scaling configuration, incorporating best practices for security and scalability. This includes HPA configurations, scaling policies, and necessary infrastructure setup code.
-3. **Code Presentation**: Codex presents the generated configuration code to the user, ready for deployment.
+1. **Requirement Gathering**: the agent analyzes the user's request to understand the specific auto-scaling requirements, including target metrics (CPU, memory, etc.), scaling thresholds, and desired platform.
+2. **Configuration Generation**: Based on the gathered requirements, the agent generates a production-ready auto-scaling configuration, incorporating best practices for security and scalability. This includes HPA configurations, scaling policies, and necessary infrastructure setup code.
+3. **Code Presentation**: the agent presents the generated configuration code to the user, ready for deployment.
 
 ## When to Use This Skill
 
@@ -51,3 +61,8 @@ The skill will:
 ## Integration
 
 This skill can be used in conjunction with other DevOps plugins to automate the entire deployment pipeline, from code generation to infrastructure provisioning.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

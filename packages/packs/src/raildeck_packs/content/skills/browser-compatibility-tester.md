@@ -1,11 +1,21 @@
 ---
 id: browser-compatibility-tester
+kind: skill
+version: "2.1.0"
 name: browser-compatibility-tester
+stage_ids: [08-testing]
+roles: [builder, validator]
+visibility: all
+stack_tags: [playwright]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1200
 license: MIT
 collection: testing-qa
-stage_ids: [08-testing]
 description: "This skill enables cross-browser compatibility testing for web applications using Browseraildeck, Selenium Grid, or Playwright. It tests across Chrome, Firefox, Safari, and Edge, identifying browser-specific bugs and ensuring consistent functionality."
 ---
+
+# Browser Compatibility Tester
 
 ## Overview
 
@@ -54,3 +64,8 @@ The skill will:
 ## Integration
 
 This skill can be integrated into a CI/CD pipeline using other tools to automate cross-browser testing as part of the deployment process. It can also work with issue tracking systems to automatically create tickets for identified compatibility bugs.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

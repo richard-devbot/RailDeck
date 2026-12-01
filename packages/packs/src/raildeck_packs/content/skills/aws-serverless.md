@@ -1,13 +1,25 @@
 ---
 id: aws-serverless
+kind: skill
+version: "2.1.0"
 name: aws-serverless
+stage_ids: [09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: [aws, rest, tailwind]
+routing_tier: library
+output_schema: deployment_report.json
+token_budget: 2400
 license: MIT
 collection: devops-deployment
-stage_ids: [09-deployment]
 description: "Specialized skill for building production-ready serverless applications on AWS. Covers Lambda functions, API Gateway, DynamoDB, SQS/SNS event-driven patterns, SAM/CDK deployment, and cold start optimization."
 ---
 
 # AWS Serverless
+
+## Mission & Activation
+- Specialized skill for building production-ready serverless applications on AWS. Covers Lambda functions, API Gateway, DynamoDB, SQS/SNS event-driven patterns, SAM/CDK deployment, and cold start optimization.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 ## Patterns
 
@@ -17,7 +29,6 @@ Proper Lambda function structure with error handling
 
 **When to use**: ['Any Lambda function implementation', 'API handlers, event processors, scheduled tasks']
 
-```python
 ```javascript
 // Node.js Lambda Handler
 // handler.js
@@ -107,7 +118,6 @@ REST API and HTTP API integration with Lambda
 
 **When to use**: ['Building REST APIs backed by Lambda', 'Need HTTP endpoints for functions']
 
-```javascript
 ```yaml
 # template.yaml (SAM)
 AWSTemplateFormatVersion: '2010-09-09'
@@ -209,7 +219,6 @@ Lambda triggered by SQS for reliable async processing
 
 **When to use**: ['Decoupled, asynchronous processing', 'Need retry logic and DLQ', 'Processing messages in batches']
 
-```python
 ```yaml
 # template.yaml
 Resources:
@@ -324,3 +333,8 @@ Blocking DNS lookups or connections worsen cold starts.
 | Issue | medium | ## Tell Lambda not to wait for event loop |
 | Issue | medium | ## For large file uploads |
 | Issue | high | ## Use different buckets/prefixes |
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

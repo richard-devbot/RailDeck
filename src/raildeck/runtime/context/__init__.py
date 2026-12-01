@@ -1,4 +1,4 @@
-"""Production context budgeting, progressive compaction, and JIT context compilation (Layer 4)."""
+"""Production context budgeting, progressive compaction, routing, and JIT compilation (L4)."""
 
 from raildeck.runtime.context.budgeter import (
     EVICTABLE_PRIORITY_KINDS,
@@ -19,6 +19,12 @@ from raildeck.runtime.context.compiler import (
     ContextCompiler,
     ContextCompileRequest,
 )
+from raildeck.runtime.context.skill_router import (
+    DomainSkillRouter,
+    RoutedDoc,
+    RoutedExpertise,
+    RoutingRequest,
+)
 
 __all__ = [
     "EVICTABLE_PRIORITY_KINDS",
@@ -32,8 +38,12 @@ __all__ = [
     "ContextCompileRequest",
     "ContextCompiler",
     "ContextItem",
+    "DomainSkillRouter",
     "MessageCompactionResult",
     "PressureLevel",
+    "RoutedDoc",
+    "RoutedExpertise",
+    "RoutingRequest",
     "compact_items",
     "estimate_tokens",
 ]

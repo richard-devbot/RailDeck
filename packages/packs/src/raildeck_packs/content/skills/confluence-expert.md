@@ -1,13 +1,25 @@
 ---
 id: confluence-expert
+kind: skill
+version: "2.1.0"
 name: confluence-expert
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 2600
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Atlassian Confluence expert for creating and managing spaces, knowledge bases, and documentation."
 ---
 
 # Atlassian Confluence Expert
+
+## Mission & Activation
+- Atlassian Confluence expert for creating and managing spaces, knowledge bases, and documentation.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 Master-level expertise in Confluence space management, documentation architecture, content creation, macros, templates, and collaborative knowledge management.
 
@@ -377,3 +389,8 @@ const example = "code here";
 
 - **Jira Expert** (`project-management/jira-expert/`) — Jira issue macros and linking complement Confluence docs
 - **Atlassian Templates** (`project-management/atlassian-templates/`) — Template patterns for Confluence content creation
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

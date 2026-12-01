@@ -18,6 +18,7 @@ class EnvironmentReport(ContractModel):
     git_clean: bool
     python_version: str = Field(min_length=1)
     detected_languages: tuple[str, ...] = ()
+    detected_stack_tags: tuple[str, ...] = ()
     test_commands: tuple[str, ...] = ()
     recommended_profile: str = Field(default="business-flex", min_length=1)
     capabilities: dict[str, bool] = Field(default_factory=dict)

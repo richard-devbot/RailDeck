@@ -1,9 +1,17 @@
 ---
 id: analyzing-test-coverage
+kind: skill
+version: "2.1.0"
 name: analyzing-test-coverage
+stage_ids: [08-testing]
+roles: [builder, validator]
+visibility: all
+stack_tags: [ml]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1600
 license: MIT
 collection: testing-qa
-stage_ids: [08-testing]
 description: "Analyze code coverage metrics and identify untested code paths. Use when analyzing untested code or coverage gaps. Trigger with phrases like 'analyze coverage', 'check test coverage', or 'find untested code'."
 ---
 
@@ -117,3 +125,8 @@ Coverage Gaps (sorted by impact):
 - JaCoCo: https://www.jacoco.org/jacoco/
 - Go test coverage: https://go.dev/blog/cover
 - Code coverage best practices: https://testing.googleblog.com/2020/08/code-coverage-best-practices.html
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

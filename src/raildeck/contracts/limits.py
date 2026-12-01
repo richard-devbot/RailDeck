@@ -27,6 +27,9 @@ RDK_MAX_INFRA_RETRIES = 3
 RDK_FAILURE_SIGNATURE_CUTOFF = 3
 RDK_EVIDENCE_TTL_SECONDS = 604_800
 RDK_TASK_LEASE_TTL_SECONDS = 300
+RDK_MAX_ROUTED_LENSES = 1
+RDK_MAX_ROUTED_SKILLS = 2
+RDK_ROUTED_EXPERTISE_BUDGET_TOKENS = 3_500
 
 
 class LimitDetails(ContractModel):
@@ -342,6 +345,36 @@ DEFAULT_BUDGETS: tuple[ParameterBudget, ...] = (
         control_kind="runtime_setting",
         env_var="RDK_TASK_LEASE_TTL_SECONDS",
         description="Worker lease duration in seconds before stale-lease reclamation.",
+    ),
+    ParameterBudget(
+        name="max_routed_lenses",
+        min_value=0,
+        max_value=2,
+        default_value=RDK_MAX_ROUTED_LENSES,
+        unit="count",
+        control_kind="parameter",
+        env_var="RDK_MAX_ROUTED_LENSES",
+        description="Maximum Cognitive Lenses routed per stage context pack (default 1).",
+    ),
+    ParameterBudget(
+        name="max_routed_skills",
+        min_value=0,
+        max_value=4,
+        default_value=RDK_MAX_ROUTED_SKILLS,
+        unit="count",
+        control_kind="parameter",
+        env_var="RDK_MAX_ROUTED_SKILLS",
+        description="Maximum stack-aware domain skills/specialists routed per stage (default 2).",
+    ),
+    ParameterBudget(
+        name="routed_expertise_budget_tokens",
+        min_value=500,
+        max_value=16_000,
+        default_value=RDK_ROUTED_EXPERTISE_BUDGET_TOKENS,
+        unit="tokens",
+        control_kind="parameter",
+        env_var="RDK_ROUTED_EXPERTISE_BUDGET_TOKENS",
+        description="Total token ceiling for inline routed lens and domain skill injection.",
     ),
 )
 

@@ -1,9 +1,17 @@
 ---
 id: auditing-access-control
+kind: skill
+version: "2.1.0"
 name: auditing-access-control
+stage_ids: [12-security-threat-model, 13-compliance-checker]
+roles: [builder, validator]
+visibility: all
+stack_tags: [compliance, security]
+routing_tier: library
+output_schema: threat_model.json
+token_budget: 1800
 license: MIT
 collection: security-compliance
-stage_ids: [12-security-threat-model, 13-compliance-checker]
 description: "Audit access control implementations for security vulnerabilities and misconfigurations. Use when reviewing authentication and authorization. Trigger with 'audit access control', 'check permissions', or 'validate authorization'."
 ---
 
@@ -19,11 +27,11 @@ grants, and violations of the principle of least privilege.
 
 ## Prerequisites
 
-- Access to the target codebase and configuration files in `<playbook-dir>/`
+- Access to the target codebase and configuration files in `./`
 - Familiarity with the authorization model in use (RBAC, ABAC, ACL, or IAM)
 - `grep`, `find`, and standard shell utilities available via Bash
 - For cloud audits: CLI tools such as `aws iam`, `gcloud`, or `az role` installed and authenticated
-- Reference: `references/README.md` for IAM best practices, ACL vulnerability patterns, and NIST/GDPR access control standards
+- Reference: the inline reference patterns above for IAM best practices, ACL vulnerability patterns, and NIST/GDPR access control standards
 
 ## Instructions
 
@@ -60,7 +68,7 @@ grants, and violations of the principle of least privilege.
 
 ### Auditing a Node.js Express API
 
-Scan route definitions in `<playbook-dir>/src/routes/` for missing authorization
+Scan route definitions in `./src/routes/` for missing authorization
 middleware. Grep for `router.post`, `router.put`, `router.delete` and verify
 each has a corresponding `authMiddleware` or `requireRole()` call. Flag any
 state-changing endpoint lacking authorization as CWE-862 (Missing Authorization),
@@ -68,14 +76,14 @@ severity high.
 
 ### Reviewing AWS IAM Policies
 
-Parse all JSON policy files in `<playbook-dir>/infra/iam/`. Flag policies containing
+Parse all JSON policy files in `./infra/iam/`. Flag policies containing
 `"Effect": "Allow"` with `"Resource": "*"` or `"Action": "*"` as CWE-269
 (Improper Privilege Management), severity critical. Recommend scoping to specific
 ARNs and actions per the principle of least privilege.
 
 ### RBAC Configuration Audit
 
-Analyze role definitions in `<playbook-dir>/config/roles.yaml`. Build a permission
+Analyze role definitions in `./config/roles.yaml`. Build a permission
 matrix, identify roles with overlapping admin-level privileges, and flag any role
 that can both create and approve its own resources as a separation-of-duties
 violation (NIST AC-5), severity medium.
@@ -87,3 +95,8 @@ violation (NIST AC-5), severity medium.
 - [CWE-269: Improper Privilege Management](https://cwe.mitre.org/data/definitions/269.html)
 - [CWE-285: Improper Authorization](https://cwe.mitre.org/data/definitions/285.html)
 - [CWE-862: Missing Authorization](https://cwe.mitre.org/data/definitions/862.html)
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

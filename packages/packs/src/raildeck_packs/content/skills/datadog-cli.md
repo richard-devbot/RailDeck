@@ -1,9 +1,17 @@
 ---
 id: datadog-cli
+kind: skill
+version: "2.1.0"
 name: datadog-cli
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [sql]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1200
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Datadog CLI for searching logs, querying metrics, tracing requests, and managing dashboards. Use this when debugging production issues or working with Datadog observability."
 ---
 
@@ -14,11 +22,11 @@ A CLI tool for AI agents to debug and triage using Datadog logs and metrics.
 ## Required Reading
 
 **You MUST read the relevant reference docs before using any command:**
-- [Log Commands](references/logs-commands.md)
-- [Metrics](references/metrics.md)
-- [Query Syntax](references/query-syntax.md)
-- [Workflows](references/workflows.md)
-- [Dashboards](references/dashboards.md)
+- Log Commands
+- Metrics
+- Query Syntax
+- Workflows
+- Dashboards
 
 ## Setup
 
@@ -59,7 +67,6 @@ npx @leoflores/datadog-cli logs search --query "*" --site datadoghq.eu
 | `services` | List services with log activity |
 | `dashboards` | Manage dashboards (CRUD) |
 | `dashboard-lists` | Manage dashboard lists |
-
 
 ## Quick Examples
 
@@ -128,4 +135,9 @@ npx @leoflores/datadog-cli logs context --timestamp "2024-01-15T10:30:00Z" --ser
 npx @leoflores/datadog-cli logs trace --id "TRACE_ID" --pretty
 ```
 
-See [workflows.md](references/workflows.md) for more debugging workflows.
+See workflows.md for more debugging workflows.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

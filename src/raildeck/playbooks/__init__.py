@@ -1,19 +1,33 @@
-"""Raildeck core enhanced playbooks, validator-only rubrics, and workflow skills."""
+"""Raildeck core enhanced playbooks, cognitive lenses, validator-only rubrics, and skills."""
 
 from __future__ import annotations
 
+from raildeck.playbooks.frontmatter import (
+    CANONICAL_STACK_TAGS,
+    DOMAIN_VERTICALS,
+    PlaybookFrontmatter,
+    PlaybookMeta,
+    estimate_markdown_tokens,
+    extract_tier1_summary,
+    is_validator_only_visibility,
+    parse_frontmatter,
+)
 from raildeck.playbooks.loader import (
     CANONICAL_STAGE_IDS,
+    COGNITIVE_LENS_IDS,
     CORE_ROLES,
     CORE_SKILL_IDS,
+    LENS_STAGE_MAP,
     STAGE_TASK_SUFFIXES,
     VALIDATOR_ROLES,
     PlaybookDoc,
     PlaybookNotFoundError,
     RubricAccessError,
+    lenses_for_stage,
     list_playbooks,
     load_core_role,
     load_core_skill,
+    load_lens,
     load_operating_standard,
     load_stage_playbook,
     load_stage_rubric,
@@ -22,20 +36,32 @@ from raildeck.playbooks.loader import (
 )
 
 __all__ = [
+    "CANONICAL_STACK_TAGS",
     "CANONICAL_STAGE_IDS",
+    "COGNITIVE_LENS_IDS",
     "CORE_ROLES",
     "CORE_SKILL_IDS",
+    "DOMAIN_VERTICALS",
+    "LENS_STAGE_MAP",
     "PlaybookDoc",
+    "PlaybookFrontmatter",
+    "PlaybookMeta",
     "PlaybookNotFoundError",
     "RubricAccessError",
     "STAGE_TASK_SUFFIXES",
     "VALIDATOR_ROLES",
+    "estimate_markdown_tokens",
+    "extract_tier1_summary",
+    "is_validator_only_visibility",
+    "lenses_for_stage",
     "list_playbooks",
     "load_core_role",
     "load_core_skill",
+    "load_lens",
     "load_operating_standard",
     "load_stage_playbook",
     "load_stage_rubric",
     "normalize_stage_id",
+    "parse_frontmatter",
     "resolve_playbook_uri",
 ]

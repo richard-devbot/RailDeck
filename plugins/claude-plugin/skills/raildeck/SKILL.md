@@ -69,9 +69,9 @@ Do **NOT** attempt to invoke, spoof, or work around human-only governance mutati
 - Writes or deletes under `HOST_PROTECTED` paths (`.git/**`, `.github/workflows/**`, Raildeck policy registries, and host credential stores) are hard-denied.
 - When a run or task pauses in `input_required`, stop cleanly, report the exact `evidence_id` and pending gate digest, and let the human operator approve via the authenticated CLI or Web Hub.
 
-## 5. JIT Stage Playbooks & Domain Skills
+## 5. JIT Stage Playbooks, Cognitive Lenses & Domain Skills
 
-- Read `playbook_uri` from `run_status` / `task_detail` or fetch `raildeck://playbook/stage/<stage_id>` via MCP `resources/read` to load stage rules JIT.
+- Read `playbook_uri`, `recommended_lens_uris`, and `recommended_skill_uris` from `run_status`, `task_detail`, or `get_stage_playbook`, then pull them JIT via MCP `resources/read` (`raildeck://playbook/stage/<id>`, `raildeck://playbook/lens/<id>`, `raildeck://skill/<id>`).
 - Load cold playbook tools on demand via `discover_tools(names=["get_stage_playbook", "discover_skills", "get_skill_playbook"])` while keeping upfront context minimal.
 - Builders never receive independent validator rubrics (`#483` isolation); only validator roles may inspect stage rubrics.
-- Inspect playbooks and optional `raildeck-packs` from CLI via `rdk playbook list`, `rdk playbook show <id>`, and `rdk packs search <query>`.
+- Inspect playbooks, Cognitive Lenses, and optional `raildeck-packs` from CLI via `rdk playbook list`, `rdk playbook lenses`, `rdk playbook show <id>`, and `rdk packs search <query>`.

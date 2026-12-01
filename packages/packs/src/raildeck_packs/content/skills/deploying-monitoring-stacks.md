@@ -1,9 +1,17 @@
 ---
 id: deploying-monitoring-stacks
+kind: skill
+version: "2.1.0"
 name: deploying-monitoring-stacks
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1400
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Monitor use when deploying monitoring stacks including Prometheus, Grafana, and Datadog. Trigger with phrases like 'deploy monitoring stack', 'setup prometheus', 'configure grafana', or 'install datadog agent'."
 ---
 
@@ -65,3 +73,8 @@ Deploy production monitoring stacks (Prometheus + Grafana, Datadog, or Victoria 
 - kube-prometheus-stack: https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack
 - Alerting best practices: https://prometheus.io/docs/practices/alerting/
 - Datadog documentation: https://docs.datadoghq.com/
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

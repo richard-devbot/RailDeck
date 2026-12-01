@@ -1,10 +1,25 @@
 ---
 id: frontend-design
+kind: skill
+version: "2.1.0"
 name: frontend-design
-license: Apache-2.0
 stage_ids: [07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: code_report.json
+token_budget: 1400
+license: Apache-2.0
+collection: general
 description: "Distinctive, production-grade frontend interface engineering covering visual craft, typography, layout, and motion."
 ---
+
+# Frontend Design
+
+## Mission & Activation
+- Distinctive, production-grade frontend interface engineering covering visual craft, typography, layout, and motion.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 ## Design Thinking
 
@@ -37,7 +52,7 @@ Interpret creatively and make unexpected choices that feel genuinely designed fo
 
 **IMPORTANT**: Match implementation complexity to the aesthetic vision. Maximalist designs need elaborate code with extensive animations and effects. Minimalist or refined designs need restraint, precision, and careful attention to spacing, typography, and subtle details. Elegance comes from executing the vision well.
 
-Remember: Codex is capable of extraordinary creative work. Don't hold back, show what can truly be created when thinking outside the box and committing fully to a distinctive vision.
+Remember: the agent is capable of extraordinary creative work. Don't hold back, show what can truly be created when thinking outside the box and committing fully to a distinctive vision.
 ## Completion Protocol
 
 STATUS: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
@@ -46,3 +61,8 @@ DONE: workflow complete, deliverable produced.
 DONE_WITH_CONCERNS: complete but with issues the user should review.
 BLOCKED: state exactly what prevents completion.
 NEEDS_CONTEXT: ask ONE specific question to unblock.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

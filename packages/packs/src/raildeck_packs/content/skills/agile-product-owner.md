@@ -1,9 +1,17 @@
 ---
 id: agile-product-owner
+kind: skill
+version: "2.1.0"
 name: agile-product-owner
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 3200
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Agile product ownership for backlog management and sprint execution. Covers user story writing, acceptance criteria, sprint planning, and velocity tracking."
 ---
 
@@ -121,7 +129,7 @@ Each story should include criteria for:
 | 8 | 5-8 criteria |
 | 13+ | Split the story |
 
-See `references/user-story-templates.md` for complete template library.
+See the inline reference patterns above for complete template library.
 
 ---
 
@@ -222,7 +230,7 @@ STRETCH (4 points):
 [L] US-008: Print view (2 pts)
 ```
 
-See `references/sprint-planning-guide.md` for complete planning procedures.
+See the inline reference patterns above for complete planning procedures.
 
 ---
 
@@ -267,7 +275,7 @@ Before adding to sprint, validate each story:
 
 ### User Story Templates
 
-`references/user-story-templates.md` contains:
+the inline reference patterns above contains:
 
 - Standard story formats by type (feature, improvement, bug fix, enabler)
 - Acceptance criteria patterns (Given-When-Then, Should/Must/Can)
@@ -278,7 +286,7 @@ Before adding to sprint, validate each story:
 
 ### Sprint Planning Guide
 
-`references/sprint-planning-guide.md` contains:
+the inline reference patterns above contains:
 
 - Sprint planning meeting agenda
 - Capacity calculation formulas
@@ -385,3 +393,8 @@ Story is complete when:
 
 - **Scrum Master** (`project-management/scrum-master/`) — Velocity data and sprint ceremonies complement backlog management
 - **Product Manager Toolkit** (`product-team/product-manager-toolkit/`) — RICE prioritization feeds backlog ordering
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

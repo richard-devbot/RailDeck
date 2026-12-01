@@ -1,9 +1,17 @@
 ---
 id: creating-alerting-rules
+kind: skill
+version: "2.1.0"
 name: creating-alerting-rules
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1200
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Execute this skill enables AI assistant to create intelligent alerting rules for proactive performance monitoring. it is triggered when the user requests to 'create alerts', 'define monitoring rules', or 'set up alerting'."
 ---
 
@@ -55,7 +63,7 @@ The skill will:
 
 ## Integration
 
-This skill can be integrated with other Codex plugins to automate incident response workflows. For example, it can trigger automated remediation actions or create tickets in an issue tracking system.
+This skill can be integrated with other the agent plugins to automate incident response workflows. For example, it can trigger automated remediation actions or create tickets in an issue tracking system.
 
 ## Prerequisites
 
@@ -83,3 +91,8 @@ The skill produces structured output relevant to the task.
 
 - Project documentation
 - Related skills and commands
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -48,6 +48,39 @@ def _handle_playbook_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_playbook_lenses(args: argparse.Namespace) -> int:
+    loader = importlib.import_module("raildeck.playbooks.loader")
+    stage = args.stage.strip() if isinstance(args.stage, str) and args.stage.strip() else None
+    try:
+        docs = (
+            loader.lenses_for_stage(stage)
+            if stage is not None
+            else [loader.load_lens(lid) for lid in loader.COGNITIVE_LENS_IDS]
+        )
+    except ValueError as exc:
+        return _emit_error(str(exc), bool(args.as_json), code=1)
+    items = [
+        {
+            "id": d.id,
+            "uri": d.uri,
+            "title": d.title,
+            "stage_ids": list(d.meta.stage_ids or loader.LENS_STAGE_MAP.get(d.id, ())),
+            "roles": list(d.meta.roles),
+            "sha256": d.sha256,
+            "bytes_len": d.bytes_len,
+        }
+        for d in docs
+    ]
+    if args.as_json:
+        out = {"ok": True, "stage": stage, "count": len(items), "lenses": items}
+        print(json.dumps(out, indent=2))
+        return 0
+    for item in items:
+        stages = ",".join(item["stage_ids"])
+        print(f"{item['id']:<24} {item['uri']:<48} [{stages}]")
+    return 0
+
+
 def _resolve_target_doc(loader: Any, target: str, role: str) -> tuple[Any, Any | None]:
     cleaned = target.strip()
     low = cleaned.lower()
@@ -57,6 +90,10 @@ def _resolve_target_doc(loader: Any, target: str, role: str) -> tuple[Any, Any |
         return loader.load_operating_standard(), None
     if low in loader.CORE_ROLES:
         return loader.load_core_role(low), None
+    if low in loader.COGNITIVE_LENS_IDS:
+        return loader.load_lens(low, caller_role=role), None
+    if low.startswith("lens:"):
+        return loader.load_lens(low.removeprefix("lens:"), caller_role=role), None
     if low in loader.CORE_SKILL_IDS:
         return loader.load_core_skill(low), None
     if low.startswith("rubric:"):
@@ -180,12 +217,17 @@ def register(subparsers: Any) -> None:
     pb = subparsers.add_parser("playbook", help="Inspect Raildeck core stage & role playbooks.")
     pb_sub = pb.add_subparsers(dest="playbook_action", metavar="<action>")
 
-    pb_list = pb_sub.add_parser("list", help="List core playbooks, roles, stages, and skills.")
+    pb_list = pb_sub.add_parser("list", help="List core playbooks, roles, stages, lenses, skills.")
     pb_list.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     pb_list.set_defaults(handler=_handle_playbook_list)
 
-    pb_show = pb_sub.add_parser("show", help="Show a stage, role, skill, or URI playbook.")
-    pb_show.add_argument("target", help="Stage ID, core role, skill ID, or raildeck:// URI.")
+    pb_lenses = pb_sub.add_parser("lenses", help="List Raildeck first-class Cognitive Lenses.")
+    pb_lenses.add_argument("--stage", default=None, help="Filter lenses by SDLC stage ID.")
+    pb_lenses.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    pb_lenses.set_defaults(handler=_handle_playbook_lenses)
+
+    pb_show = pb_sub.add_parser("show", help="Show a stage, role, lens, skill, or URI playbook.")
+    pb_show.add_argument("target", help="Stage, core role, lens, skill ID, or raildeck:// URI.")
     pb_show.add_argument("--role", choices=_ROLES, default="builder", help="Caller role.")
     pb_show.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     pb_show.set_defaults(handler=_handle_playbook_show)

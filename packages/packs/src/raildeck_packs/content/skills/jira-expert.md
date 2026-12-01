@@ -1,9 +1,17 @@
 ---
 id: jira-expert
+kind: skill
+version: "2.1.0"
 name: jira-expert
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [github-actions, tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 2600
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Atlassian Jira expert for creating and managing projects, planning, product discovery, JQL queries, workflows, custom fields, automation, reporting, and all Jira features."
 ---
 
@@ -307,3 +315,8 @@ mcp jira create_filter --name "Open Blockers" --jql "priority = Blocker AND stat
 
 - **Confluence Expert** (`project-management/confluence-expert/`) — Documentation complements Jira workflows
 - **Atlassian Admin** (`project-management/atlassian-admin/`) — Permission and user management for Jira projects
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

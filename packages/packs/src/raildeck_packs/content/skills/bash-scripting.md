@@ -1,9 +1,17 @@
 ---
 id: bash-scripting
+kind: skill
+version: "2.1.0"
 name: bash-scripting
+stage_ids: [00-environment, 07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [bash, github-actions]
+routing_tier: library
+output_schema: environment.json
+token_budget: 1200
 license: MIT
 collection: automation
-stage_ids: [00-environment, 07-code]
 description: "Bash scripting workflow for creating production-ready shell scripts with defensive patterns, error handling, and testing."
 ---
 
@@ -180,3 +188,8 @@ main "$@"
 - `os-scripting` - OS scripting
 - `linux-troubleshooting` - Linux troubleshooting
 - `cloud-devops` - DevOps automation
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

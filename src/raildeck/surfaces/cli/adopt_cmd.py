@@ -11,11 +11,13 @@ from typing import Any
 
 def _print_report_text(data: dict[str, Any], *, include_packs: bool) -> None:
     langs = ", ".join(data.get("detected_languages", [])) or "none"
+    tags = ", ".join(data.get("detected_stack_tags", [])) or "none"
     tests = ", ".join(data.get("test_commands", [])) or "none"
     caps = data.get("capabilities", {})
     print(f"Workspace: {data['workspace_root']}")
     print(f"Git clean: {data['git_clean']}  Python: {data['python_version']}")
     print(f"Languages: {langs}")
+    print(f"Stack tags: {tags}")
     print(f"Test runners: {tests}")
     print(
         f"Capabilities: ci={caps.get('ci', False)} docker={caps.get('docker', False)} "
@@ -24,11 +26,14 @@ def _print_report_text(data: dict[str, Any], *, include_packs: bool) -> None:
     print(f"Recommended profile: {data['recommended_profile']}")
     if include_packs:
         packs = ", ".join(data.get("recommended_packs", [])) or "none"
+        lenses = ", ".join(data.get("recommended_lenses", [])) or "none"
         print(f"Recommended packs: {packs}")
+        print(f"Recommended lenses: {lenses}")
 
 
 def _run_scan(workspace: Path, *, as_json: bool, include_packs: bool) -> int:
     # Lazy import preserves <150 ms CLI cold-start isolation.
+    from raildeck.playbooks.loader import COGNITIVE_LENS_IDS
     from raildeck.runtime.stages.env_adopt import probe_environment, recommend_packs
 
     try:
@@ -40,6 +45,11 @@ def _run_scan(workspace: Path, *, as_json: bool, include_packs: bool) -> int:
     data: dict[str, Any] = report.model_dump(mode="json")
     if include_packs:
         data["recommended_packs"] = list(recommend_packs(report))
+        ui_tags = {"react", "nextjs", "angular", "vue", "tailwind", "playwright", "accessibility"}
+        has_ui = bool(set(report.detected_stack_tags) & ui_tags)
+        data["recommended_lenses"] = [
+            lid for lid in COGNITIVE_LENS_IDS if lid != "design-ux-review" or has_ui
+        ]
 
     if as_json:
         print(json.dumps(data, indent=2, sort_keys=True))

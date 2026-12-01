@@ -1,9 +1,17 @@
 ---
 id: backend-patterns
+kind: skill
+version: "2.1.0"
 name: backend-patterns
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [express, javascript, nextjs, rest, sql]
+routing_tier: daily
+output_schema: system_design.json
+token_budget: 3800
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Backend architecture patterns, API design, database optimization, and server-side best practices for Node.js, Express, and Next.js API routes."
 ---
 
@@ -599,3 +607,8 @@ export async function GET(request: Request) {
 ```
 
 **Remember**: Backend patterns enable scalable, maintainable server-side applications. Choose patterns that fit your complexity level.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

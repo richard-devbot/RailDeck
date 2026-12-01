@@ -1,9 +1,17 @@
 ---
 id: api-endpoint-builder
+kind: skill
+version: "2.1.0"
 name: api-endpoint-builder
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [rest, security, tailwind]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 2200
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Builds production-ready REST API endpoints with validation, error handling, authentication, and documentation. Follows best practices for security and scalability."
 ---
 
@@ -322,3 +330,8 @@ describe('POST /api/users', () => {
 - `@security-auditor` - Security review
 - `@test-driven-development` - Testing
 - `@database-design` - Data modeling
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

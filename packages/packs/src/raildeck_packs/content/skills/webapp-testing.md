@@ -1,8 +1,17 @@
 ---
 id: webapp-testing
+kind: skill
+version: "2.1.0"
 name: webapp-testing
-license: Apache-2.0
 stage_ids: [08-testing]
+roles: [builder, validator]
+visibility: all
+stack_tags: [playwright]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1400
+license: Apache-2.0
+collection: general
 description: "Playwright-based web application testing toolkit for frontend verification, DOM reconnaissance, and console/network debugging."
 ---
 
@@ -11,7 +20,7 @@ description: "Playwright-based web application testing toolkit for frontend veri
 To test local web applications, write native Python Playwright scripts.
 
 **Helper Scripts Available**:
-- `scripts/with_server.py` - Manages server lifecycle (supports multiple servers)
+- the inline reference patterns above - Manages server lifecycle (supports multiple servers)
 
 **Always run scripts with `--help` first** to see usage. DO NOT read the source until you try running the script first and find that a customized solution is abslutely necessary. These scripts can be very large and thus pollute your context window. They exist to be called directly as black-box scripts rather than ingested into your context window.
 
@@ -104,3 +113,8 @@ DONE: workflow complete, deliverable produced.
 DONE_WITH_CONCERNS: complete but with issues the user should review.
 BLOCKED: state exactly what prevents completion.
 NEEDS_CONTEXT: ask ONE specific question to unblock.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,441 +1,66 @@
 ---
 id: core-web-vitals
+kind: skill
+version: "2.1.0"
 name: core-web-vitals
+stage_ids: [06-architecture, 07-code, 08-testing, 09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: [javascript, typescript, react, nextjs, angular, vue]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1400
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
-description: "Optimize Core Web Vitals (LCP, INP, CLS) for better page experience and search ranking. Use when asked to 'improve Core Web Vitals', 'fix LCP', 'reduce CLS', 'optimize INP', 'page experience optimization', or 'fix layout shifts'."
+description: "Use PROACTIVELY when measuring, diagnosing, or optimizing Largest Contentful Paint (LCP), Interaction to Next Paint (INP), and Cumulative Layout Shift (CLS) on web frontends."
 ---
 
-# Core Web Vitals optimization
+# Core Web Vitals Optimization (LCP, INP, CLS)
 
-Targeted optimization for the three Core Web Vitals metrics that affect Google Search ranking and user experience.
+## Mission & Activation
+- Use when auditing frontend performance, diagnosing slow page loads, fixing layout shifts, or enforcing Core Web Vitals budgets before deployment.
+- Measure real lab/field metrics before optimizing; target concrete root causes (`TTFB`, LCP resource priority, long main-thread tasks, missing aspect-ratio reservations) and seal before/after measurements in `EvidenceStore` via `store_evidence`.
 
-## The three metrics
+## 1. Core Web Vitals Thresholds (p75)
 
-| Metric | Measures | Good | Needs work | Poor |
-|--------|----------|------|------------|------|
-| **LCP** | Loading | ≤ 2.5s | 2.5s – 4s | > 4s |
-| **INP** | Interactivity | ≤ 200ms | 200ms – 500ms | > 500ms |
-| **CLS** | Visual Stability | ≤ 0.1 | 0.1 – 0.25 | > 0.25 |
+| Metric | Good | Needs Improvement | Poor | Primary Bottleneck |
+|---|---|---|---|---|
+| **LCP** (Largest Contentful Paint) | `<= 2.5 s` | `2.5 – 4.0 s` | `> 4.0 s` | Slow TTFB, unpreloaded hero image, render-blocking CSS/JS |
+| **INP** (Interaction to Next Paint) | `<= 200 ms` | `200 – 500 ms` | `> 500 ms` | Long JS tasks (`> 50 ms`), heavy hydration, layout thrashing |
+| **CLS** (Cumulative Layout Shift) | `<= 0.1` | `0.1 – 0.25` | `> 0.25` | Unsized images/embeds, webfont swap shift, late-injected banners |
+| **TTFB** (Supporting) | `<= 800 ms` | `800 – 1800 ms` | `> 1800 ms` | Uncached SSR queries, missing CDN/edge caching |
 
-Google measures at the **75th percentile** — 75% of page visits must meet "Good" thresholds.
+## 2. LCP Optimization Playbook (4 Sub-Parts)
 
----
+1. **TTFB (`< 800 ms`):** Cache static/public routes at CDN edge (`Cache-Control: s-maxage=60, stale-while-revalidate=300`), eliminate N+1 DB calls on SSR routes, and send `103 Early Hints` where supported.
+2. **Resource Load Delay & Duration:**
+   - Never apply `loading="lazy"` to the above-the-fold LCP image!
+   - Mark the hero image with `fetchpriority="high"`, responsive `srcset`/`sizes`, modern AVIF/WebP formats, and explicit `width`/`height`.
+   - Use `<link rel="preload" as="image" ... fetchpriority="high">` when the LCP asset is discovered late (e.g., CSS background).
+3. **Render-Blocking Resources:**
+   - Inline minimal above-the-fold critical CSS (`< 14 KB`) and defer non-critical stylesheets.
+   - Add `defer` or `type="module"` to scripts; eliminate synchronous third-party `<script>` tags in `<head>`.
+4. **SSR / SSG vs CSR:** Render primary hero content in initial HTML (SSR/SSG) rather than waiting for client JS bundle download + API waterfall.
 
-## LCP: Largest Contentful Paint
+## 3. INP Optimization Playbook
 
-LCP measures when the largest visible content element renders. Usually this is:
-- Hero image or video
-- Large text block
-- Background image
-- `<svg>` element
+- **Break up long tasks (`> 50 ms`):** Yield back to the main thread (`scheduler.yield()` or `setTimeout(0)`) during heavy list filtering, parsing, or batch DOM updates.
+- **Reduce JS execution & hydration cost:** Code-split non-critical routes/modals via dynamic `import()`, virtualize large tables/lists, and debounce high-frequency input handlers.
+- **Avoid forced synchronous layout (thrashing):** Batch DOM reads (`getBoundingClientRect`, `offsetHeight`) before DOM writes; animate only compositor-friendly properties (`transform`, `opacity`).
 
-### Common LCP issues
+## 4. CLS Optimization Playbook
 
-**1. Slow server response (TTFB > 800ms)**
-```
-Fix: CDN, caching, optimized backend, edge rendering
-```
+- Set explicit `width` and `height` (or CSS `aspect-ratio`) on every `<img>`, `<video>`, `<iframe>`, and ad/chart container.
+- Reserve fixed skeleton heights for asynchronously loaded cards, banners, and cookie/notification bars; never prepend content above already-rendered text.
+- Prevent webfont FOUT/FOIT jumps with `font-display: swap` (or `optional`) plus metric-matched fallback fonts (`size-adjust`, `ascent-override`).
 
-**2. Render-blocking resources**
-```html
-<!-- ❌ Blocks rendering -->
-<link rel="stylesheet" href="/all-styles.css">
+## 5. Verification Protocol
 
-<!-- ✅ Critical CSS inlined, rest deferred -->
-<style>/* Critical above-fold CSS */</style>
-<link rel="preload" href="/styles.css" as="style" 
-      onload="this.onload=null;this.rel='stylesheet'">
-```
+- Capture Lighthouse / Playwright performance traces (mobile CPU 4x throttle + 4G) before and after changes.
+- Verify bundle budgets: initial JS `< 500 KB` uncompressed (`< 170 KB` gzipped), CSS `< 100 KB`, zero console errors.
 
-**3. Slow resource load times**
-```html
-<!-- ❌ No hints, discovered late -->
-<img src="/hero.jpg" alt="Hero">
+## Stop & Escalation Conditions
 
-<!-- ✅ Preloaded with high priority -->
-<link rel="preload" href="/hero.webp" as="image" fetchpriority="high">
-<img src="/hero.webp" alt="Hero" fetchpriority="high">
-```
-
-**4. Client-side rendering delays**
-```javascript
-// ❌ Content loads after JavaScript
-useEffect(() => {
-  fetch('/api/hero-text').then(r => r.json()).then(setHeroText);
-}, []);
-
-// ✅ Server-side or static rendering
-// Use SSR, SSG, or streaming to send HTML with content
-export async function getServerSideProps() {
-  const heroText = await fetchHeroText();
-  return { props: { heroText } };
-}
-```
-
-### LCP optimization checklist
-
-```markdown
-- [ ] TTFB < 800ms (use CDN, edge caching)
-- [ ] LCP image preloaded with fetchpriority="high"
-- [ ] LCP image optimized (WebP/AVIF, correct size)
-- [ ] Critical CSS inlined (< 14KB)
-- [ ] No render-blocking JavaScript in <head>
-- [ ] Fonts don't block text rendering (font-display: swap)
-- [ ] LCP element in initial HTML (not JS-rendered)
-```
-
-### LCP element identification
-```javascript
-// Find your LCP element
-new PerformanceObserver((list) => {
-  const entries = list.getEntries();
-  const lastEntry = entries[entries.length - 1];
-  console.log('LCP element:', lastEntry.element);
-  console.log('LCP time:', lastEntry.startTime);
-}).observe({ type: 'largest-contentful-paint', buffered: true });
-```
-
----
-
-## INP: Interaction to Next Paint
-
-INP measures responsiveness across ALL interactions (clicks, taps, key presses) during a page visit. It reports the worst interaction (at 98th percentile for high-traffic pages).
-
-### INP breakdown
-
-Total INP = **Input Delay** + **Processing Time** + **Presentation Delay**
-
-| Phase | Target | Optimization |
-|-------|--------|--------------|
-| Input Delay | < 50ms | Reduce main thread blocking |
-| Processing | < 100ms | Optimize event handlers |
-| Presentation | < 50ms | Minimize rendering work |
-
-### Common INP issues
-
-**1. Long tasks blocking main thread**
-```javascript
-// ❌ Long synchronous task
-function processLargeArray(items) {
-  items.forEach(item => expensiveOperation(item));
-}
-
-// ✅ Break into chunks with yielding
-async function processLargeArray(items) {
-  const CHUNK_SIZE = 100;
-  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-    const chunk = items.slice(i, i + CHUNK_SIZE);
-    chunk.forEach(item => expensiveOperation(item));
-    
-    // Yield to main thread
-    await new Promise(r => setTimeout(r, 0));
-    // Or use scheduler.yield() when available
-  }
-}
-```
-
-**2. Heavy event handlers**
-```javascript
-// ❌ All work in handler
-button.addEventListener('click', () => {
-  // Heavy computation
-  const result = calculateComplexThing();
-  // DOM updates
-  updateUI(result);
-  // Analytics
-  trackEvent('click');
-});
-
-// ✅ Prioritize visual feedback
-button.addEventListener('click', () => {
-  // Immediate visual feedback
-  button.classList.add('loading');
-  
-  // Defer non-critical work
-  requestAnimationFrame(() => {
-    const result = calculateComplexThing();
-    updateUI(result);
-  });
-  
-  // Use requestIdleCallback for analytics
-  requestIdleCallback(() => trackEvent('click'));
-});
-```
-
-**3. Third-party scripts**
-```javascript
-// ❌ Eagerly loaded, blocks interactions
-<script src="https://heavy-widget.com/widget.js"></script>
-
-// ✅ Lazy loaded on interaction or visibility
-const loadWidget = () => {
-  import('https://heavy-widget.com/widget.js')
-    .then(widget => widget.init());
-};
-button.addEventListener('click', loadWidget, { once: true });
-```
-
-**4. Excessive re-renders (React/Vue)**
-```javascript
-// ❌ Re-renders entire tree
-function App() {
-  const [count, setCount] = useState(0);
-  return (
-    <div>
-      <Counter count={count} />
-      <ExpensiveComponent /> {/* Re-renders on every count change */}
-    </div>
-  );
-}
-
-// ✅ Memoized expensive components
-const MemoizedExpensive = React.memo(ExpensiveComponent);
-
-function App() {
-  const [count, setCount] = useState(0);
-  return (
-    <div>
-      <Counter count={count} />
-      <MemoizedExpensive />
-    </div>
-  );
-}
-```
-
-### INP optimization checklist
-
-```markdown
-- [ ] No tasks > 50ms on main thread
-- [ ] Event handlers complete quickly (< 100ms)
-- [ ] Visual feedback provided immediately
-- [ ] Heavy work deferred with requestIdleCallback
-- [ ] Third-party scripts don't block interactions
-- [ ] Debounced input handlers where appropriate
-- [ ] Web Workers for CPU-intensive operations
-```
-
-### INP debugging
-```javascript
-// Identify slow interactions
-new PerformanceObserver((list) => {
-  for (const entry of list.getEntries()) {
-    if (entry.duration > 200) {
-      console.warn('Slow interaction:', {
-        type: entry.name,
-        duration: entry.duration,
-        processingStart: entry.processingStart,
-        processingEnd: entry.processingEnd,
-        target: entry.target
-      });
-    }
-  }
-}).observe({ type: 'event', buffered: true, durationThreshold: 16 });
-```
-
----
-
-## CLS: Cumulative Layout Shift
-
-CLS measures unexpected layout shifts. A shift occurs when a visible element changes position between frames without user interaction.
-
-**CLS Formula:** `impact fraction × distance fraction`
-
-### Common CLS causes
-
-**1. Images without dimensions**
-```html
-<!-- ❌ Causes layout shift when loaded -->
-<img src="photo.jpg" alt="Photo">
-
-<!-- ✅ Space reserved -->
-<img src="photo.jpg" alt="Photo" width="800" height="600">
-
-<!-- ✅ Or use aspect-ratio -->
-<img src="photo.jpg" alt="Photo" style="aspect-ratio: 4/3; width: 100%;">
-```
-
-**2. Ads, embeds, and iframes**
-```html
-<!-- ❌ Unknown size until loaded -->
-<iframe src="https://ad-network.com/ad"></iframe>
-
-<!-- ✅ Reserve space with min-height -->
-<div style="min-height: 250px;">
-  <iframe src="https://ad-network.com/ad" height="250"></iframe>
-</div>
-
-<!-- ✅ Or use aspect-ratio container -->
-<div style="aspect-ratio: 16/9;">
-  <iframe src="https://youtube.com/embed/..." 
-          style="width: 100%; height: 100%;"></iframe>
-</div>
-```
-
-**3. Dynamically injected content**
-```javascript
-// ❌ Inserts content above viewport
-notifications.prepend(newNotification);
-
-// ✅ Insert below viewport or use transform
-const insertBelow = viewport.bottom < newNotification.top;
-if (insertBelow) {
-  notifications.prepend(newNotification);
-} else {
-  // Animate in without shifting
-  newNotification.style.transform = 'translateY(-100%)';
-  notifications.prepend(newNotification);
-  requestAnimationFrame(() => {
-    newNotification.style.transform = '';
-  });
-}
-```
-
-**4. Web fonts causing FOUT**
-```css
-/* ❌ Font swap shifts text */
-@font-face {
-  font-family: 'Custom';
-  src: url('custom.woff2') format('woff2');
-}
-
-/* ✅ Optional font (no shift if slow) */
-@font-face {
-  font-family: 'Custom';
-  src: url('custom.woff2') format('woff2');
-  font-display: optional;
-}
-
-/* ✅ Or match fallback metrics */
-@font-face {
-  font-family: 'Custom';
-  src: url('custom.woff2') format('woff2');
-  font-display: swap;
-  size-adjust: 105%; /* Match fallback size */
-  ascent-override: 95%;
-  descent-override: 20%;
-}
-```
-
-**5. Animations triggering layout**
-```css
-/* ❌ Animates layout properties */
-.animate {
-  transition: height 0.3s, width 0.3s;
-}
-
-/* ✅ Use transform instead */
-.animate {
-  transition: transform 0.3s;
-}
-.animate.expanded {
-  transform: scale(1.2);
-}
-```
-
-### CLS optimization checklist
-
-```markdown
-- [ ] All images have width/height or aspect-ratio
-- [ ] All videos/embeds have reserved space
-- [ ] Ads have min-height containers
-- [ ] Fonts use font-display: optional or matched metrics
-- [ ] Dynamic content inserted below viewport
-- [ ] Animations use transform/opacity only
-- [ ] No content injected above existing content
-```
-
-### CLS debugging
-```javascript
-// Track layout shifts
-new PerformanceObserver((list) => {
-  for (const entry of list.getEntries()) {
-    if (!entry.hadRecentInput) {
-      console.log('Layout shift:', entry.value);
-      entry.sources?.forEach(source => {
-        console.log('  Shifted element:', source.node);
-        console.log('  Previous rect:', source.previousRect);
-        console.log('  Current rect:', source.currentRect);
-      });
-    }
-  }
-}).observe({ type: 'layout-shift', buffered: true });
-```
-
----
-
-## Measurement tools
-
-### Lab testing
-- **Chrome DevTools** → Performance panel, Lighthouse
-- **WebPageTest** → Detailed waterfall, filmstrip
-- **Lighthouse CLI** → `npx lighthouse <url>`
-
-### Field data (real users)
-- **Chrome User Experience Report (CrUX)** → BigQuery or API
-- **Search Console** → Core Web Vitals report
-- **web-vitals library** → Send to your analytics
-
-```javascript
-import {onLCP, onINP, onCLS} from 'web-vitals';
-
-function sendToAnalytics({name, value, rating}) {
-  gtag('event', name, {
-    event_category: 'Web Vitals',
-    value: Math.round(name === 'CLS' ? value * 1000 : value),
-    event_label: rating
-  });
-}
-
-onLCP(sendToAnalytics);
-onINP(sendToAnalytics);
-onCLS(sendToAnalytics);
-```
-
----
-
-## Framework quick fixes
-
-### Next.js
-```jsx
-// LCP: Use next/image with priority
-import Image from 'next/image';
-<Image src="/hero.jpg" priority fill alt="Hero" />
-
-// INP: Use dynamic imports
-const HeavyComponent = dynamic(() => import('./Heavy'), { ssr: false });
-
-// CLS: Image component handles dimensions automatically
-```
-
-### React
-```jsx
-// LCP: Preload in head
-<link rel="preload" href="/hero.jpg" as="image" fetchpriority="high" />
-
-// INP: Memoize and useTransition
-const [isPending, startTransition] = useTransition();
-startTransition(() => setExpensiveState(newValue));
-
-// CLS: Always specify dimensions in img tags
-```
-
-### Vue/Nuxt
-```vue
-<!-- LCP: Use nuxt/image with preload -->
-<NuxtImg src="/hero.jpg" preload loading="eager" />
-
-<!-- INP: Use async components -->
-<component :is="() => import('./Heavy.vue')" />
-
-<!-- CLS: Use aspect-ratio CSS -->
-<img :style="{ aspectRatio: '16/9' }" />
-```
-
-## References
-
-- [web.dev LCP](https://web.dev/articles/lcp)
-- [web.dev INP](https://web.dev/articles/inp)
-- [web.dev CLS](https://web.dev/articles/cls)
-- [Performance skill](../performance/SKILL.md)
+- **Missing runtime/staging target:** If no runnable build or preview URL is available to measure metrics, record `UNAVAILABLE` (never fabricate scores) and escalate via `inbox_send(kind="question")` (`NEEDS_CONTEXT`).
+- **Third-party script blocker:** If >50% of LCP/INP regression originates from mandatory third-party analytics/tag scripts outside repo control, mark `BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed optimization passes that fail to move p75 metrics toward budget, STOP and attach traces in `EvidenceStore`.

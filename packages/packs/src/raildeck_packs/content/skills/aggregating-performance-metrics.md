@@ -1,9 +1,17 @@
 ---
 id: aggregating-performance-metrics
+kind: skill
+version: "2.1.0"
 name: aggregating-performance-metrics
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [azure, sql]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1400
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Aggregate and centralize performance metrics from applications, systems, databases, caches, and services. Use when consolidating monitoring data from multiple sources."
 ---
 
@@ -13,14 +21,14 @@ Aggregate and centralize performance metrics from applications, databases, cache
 
 ## Overview
 
-This skill empowers Codex to streamline performance monitoring by aggregating metrics from diverse systems into a unified view. It simplifies the process of collecting, centralizing, and analyzing performance data, leading to improved insights and faster issue resolution.
+This skill empowers the agent to streamline performance monitoring by aggregating metrics from diverse systems into a unified view. It simplifies the process of collecting, centralizing, and analyzing performance data, leading to improved insights and faster issue resolution.
 
 ## How It Works
 
-1. **Metrics Taxonomy Design**: Codex assists in defining a clear and consistent naming convention for metrics across all systems.
-2. **Aggregation Tool Selection**: Codex helps select the appropriate metrics aggregation tool (e.g., Prometheus, StatsD, CloudWatch) based on the user's environment and requirements.
-3. **Configuration and Integration**: Codex guides the configuration of the chosen aggregation tool and its integration with various data sources.
-4. **Dashboard and Alert Setup**: Codex helps set up dashboards for visualizing metrics and defining alerts for critical performance indicators.
+1. **Metrics Taxonomy Design**: the agent assists in defining a clear and consistent naming convention for metrics across all systems.
+2. **Aggregation Tool Selection**: the agent helps select the appropriate metrics aggregation tool (e.g., Prometheus, StatsD, CloudWatch) based on the user's environment and requirements.
+3. **Configuration and Integration**: the agent guides the configuration of the chosen aggregation tool and its integration with various data sources.
+4. **Dashboard and Alert Setup**: the agent helps set up dashboards for visualizing metrics and defining alerts for critical performance indicators.
 
 ## When to Use This Skill
 
@@ -63,7 +71,7 @@ This skill integrates with other plugins that manage infrastructure, deploy appl
 
 - Access to metrics collection tools (Prometheus, StatsD, CloudWatch)
 - Network connectivity to metric sources
-- Metrics storage configuration in <playbook-dir>/metrics/
+- Metrics storage configuration in ./metrics/
 - Understanding of metrics taxonomy
 
 ## Instructions
@@ -98,3 +106,8 @@ If metrics aggregation fails:
 - StatsD protocol specifications
 - CloudWatch metrics API reference
 - Metrics naming best practices
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

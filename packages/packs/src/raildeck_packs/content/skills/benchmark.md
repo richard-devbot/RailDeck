@@ -1,8 +1,17 @@
 ---
 id: benchmark
+kind: skill
+version: "2.1.0"
 name: benchmark
-license: MIT
 stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: daily
+output_schema: test_report.json
+token_budget: 2600
+license: MIT
+collection: general
 description: "Performance regression detection establishing baselines for page load times, Core Web Vitals, and resource budgets."
 ---
 
@@ -28,7 +37,7 @@ When the user types `/benchmark`, run this skill.
 ### Phase 1: Setup
 
 ```bash
-eval "$(<workspace>/.raildeck/ 2>/dev/null || echo "SLUG=unknown")"
+eval "$(.raildeck/ 2>/dev/null || echo "SLUG=unknown")"
 mkdir -p .raildeck
 mkdir -p .raildeck
 ```
@@ -218,3 +227,8 @@ Write to `.raildeck` and `.raildeck`.
 - **Third-party scripts are context.** Flag them, but the user can't fix Google Analytics being slow. Focus recommendations on first-party resources.
 - **Bundle size is the leading indicator.** Load time varies with network. Bundle size is deterministic. Track it religiously.
 - **Read-only.** Produce the report. Don't modify code unless explicitly asked.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

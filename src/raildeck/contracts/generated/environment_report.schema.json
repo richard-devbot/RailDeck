@@ -24,6 +24,14 @@
       "title": "Detected Languages",
       "type": "array"
     },
+    "detected_stack_tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Detected Stack Tags",
+      "type": "array"
+    },
     "git_clean": {
       "title": "Git Clean",
       "type": "boolean"

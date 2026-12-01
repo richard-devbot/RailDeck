@@ -1,21 +1,31 @@
 ---
 id: ansible-playbook-creator
+kind: skill
+version: "2.1.0"
 name: ansible-playbook-creator
+stage_ids: [09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: [ansible, security, tailwind]
+routing_tier: library
+output_schema: deployment_report.json
+token_budget: 1000
 license: MIT
 collection: devops-deployment
-stage_ids: [09-deployment]
 description: "This skill creates Ansible playbooks for automating configuration management tasks. It generates production-ready, multi-platform playbooks based on user-defined requirements, incorporating best practices and a security-first approach."
 ---
 
+# Ansible Playbook Creator
+
 ## Overview
 
-This skill empowers Codex to generate Ansible playbooks, streamlining infrastructure automation. It takes your specifications and translates them into executable Ansible code, allowing for repeatable and reliable deployments.
+This skill empowers the agent to generate Ansible playbooks, streamlining infrastructure automation. It takes your specifications and translates them into executable Ansible code, allowing for repeatable and reliable deployments.
 
 ## How It Works
 
-1. **Receiving User Request**: Codex receives the user's request for an Ansible playbook, including details about the desired configuration.
-2. **Generating Playbook**: Based on the user's input, Codex utilizes the `ansible-playbook-creator` plugin to generate a complete Ansible playbook.
-3. **Presenting the Playbook**: Codex presents the generated Ansible playbook to the user for review and execution.
+1. **Receiving User Request**: the agent receives the user's request for an Ansible playbook, including details about the desired configuration.
+2. **Generating Playbook**: Based on the user's input, the agent utilizes the `ansible-playbook-creator` plugin to generate a complete Ansible playbook.
+3. **Presenting the Playbook**: the agent presents the generated Ansible playbook to the user for review and execution.
 
 ## When to Use This Skill
 
@@ -50,4 +60,9 @@ The skill will:
 
 ## Integration
 
-This skill integrates with Codex's core capabilities by providing a specialized tool for Ansible playbook creation. It enhances Codex's ability to assist with DevOps tasks and infrastructure automation.
+This skill integrates with the agent's core capabilities by providing a specialized tool for Ansible playbook creation. It enhances the agent's ability to assist with DevOps tasks and infrastructure automation.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

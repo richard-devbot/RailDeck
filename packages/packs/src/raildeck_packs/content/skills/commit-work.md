@@ -1,9 +1,17 @@
 ---
 id: commit-work
+kind: skill
+version: "2.1.0"
 name: commit-work
+stage_ids: [08-testing]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1000
 license: MIT
 collection: testing-qa
-stage_ids: [08-testing]
 description: "Create high-quality git commits: review/stage intended changes, split into logical commits, and write clear commit messages (including Conventional Commits)."
 ---
 
@@ -47,7 +55,7 @@ Make commits that are easy to review and safe to ship:
      - body (what/why, not implementation diary)
      - footer (BREAKING CHANGE) if needed
    - Prefer an editor for multi-line messages: `git commit -v`
-   - Use `references/commit-message-template.md` if helpful.
+   - Use the inline reference patterns above if helpful.
 7) Run the smallest relevant verification
    - Run the repo's fastest meaningful check (unit tests, lint, or build) before moving on.
 8) Repeat for the next commit until the working tree is clean
@@ -57,3 +65,8 @@ Provide:
 - the final commit message(s)
 - a short summary per commit (what/why)
 - the commands used to stage/review (at minimum: `git diff --cached`, plus any tests run)
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

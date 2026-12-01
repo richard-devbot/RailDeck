@@ -1,13 +1,25 @@
 ---
 id: atlassian-templates
+kind: skill
+version: "2.1.0"
 name: atlassian-templates
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 2800
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Atlassian Template and Files Creator/Modifier expert for creating, modifying, and managing Jira and Confluence templates, blueprints, custom layouts, reusable components, and standardized content structures."
 ---
 
 # Atlassian Template & Files Creator Expert
+
+## Mission & Activation
+- Atlassian Template and Files Creator/Modifier expert for creating, modifying, and managing Jira and Confluence templates, blueprints, custom layouts, reusable components, and standardized content structures.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 Specialist in creating, modifying, and managing reusable templates and files for Jira and Confluence. Ensures consistency, accelerates content creation, and maintains org-wide standards.
 
@@ -254,3 +266,8 @@ See **HANDOFFS.md** for the full handoff matrix. Summary:
 | **Jira Expert** | Issue template requirements, custom field display needs | Issue description templates, field config templates, JQL query templates |
 | **Confluence Expert** | Space-specific needs, global template requests, blueprint requirements | Configured page templates, blueprint structures, deployment plans |
 | **Atlassian Admin** | Org-wide standards, global deployment requirements, compliance templates | Global templates for approval, usage reports, compliance status |
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

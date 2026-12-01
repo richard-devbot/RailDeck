@@ -1,9 +1,17 @@
 ---
 id: search-first
+kind: skill
+version: "2.1.0"
 name: search-first
+stage_ids: [00-environment, 07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [github-actions]
+routing_tier: daily
+output_schema: environment.json
+token_budget: 2400
 license: MIT
 collection: automation
-stage_ids: [00-environment, 07-code]
 description: "Research-before-coding workflow. Search for existing tools, libraries, and patterns before writing custom code. Invokes the researcher agent."
 ---
 
@@ -75,7 +83,7 @@ that are relevant to the task and project in front of you.
 | Package registry | `npm --version`, `python -m pip --version`, or project package manager | Use web/docs search and avoid claiming registry coverage |
 | GitHub CLI | `gh auth status` | Use public web or local git history only |
 | MCP/docs tools | Available tool list or local MCP config | Fall back to official docs/web search |
-| Skills directory | `ls skills/` (the package catalog) and `<workspace>/.raildeck/` | Say no local skill catalog was available |
+| Skills directory | `ls skills/` (the package catalog) and `.raildeck/` | Say no local skill catalog was available |
 
 ### Quick Mode (inline)
 
@@ -83,8 +91,8 @@ Before writing a utility or adding functionality, mentally run through:
 
 0. Does this already exist in the repo? → `rg` through relevant modules/tests first
 1. Is this a common problem? → Search npm/PyPI
-2. Is there an MCP for this? → Check `<agent-config>` and search
-3. Is there a skill for this? → Check the Raildeck catalog (`skills/`, or the `sdlc_agents` tool)
+2. Is there an MCP for this? → Check `agent configuration` and search
+3. Is there a skill for this? → Check the Raildeck catalog (`skills/`, or the `Raildeck MCP governance tools` tool)
 4. Is there a GitHub implementation/template? → Run GitHub code search for maintained OSS before writing net-new code
 
 ### Full Mode (agent)
@@ -97,12 +105,12 @@ Agent(subagent_type="general-purpose", prompt="
   Language/framework: [LANG]
   Constraints: [ANY]
 
-  Search: npm/PyPI, MCP servers, Claude Code skills, GitHub
+  Search: npm/PyPI, MCP servers, the coding harness skills, GitHub
   Return: Structured comparison with recommendation
 ")
 ```
 
-Older Claude Code docs may call this `Task(...)`; use the current agent/subagent
+Older the coding harness docs may call this `Task(...)`; use the current agent/subagent
 tool name exposed by the active harness.
 
 ## Search Shortcuts by Category
@@ -183,3 +191,8 @@ Result: 1 package + 1 schema file, no custom validation logic
 - **Silent skipping**: Reporting "nothing found" when a search channel was unavailable
 - **Over-customizing**: Wrapping a library so heavily it loses its benefits
 - **Dependency bloat**: Installing a massive package for one small feature
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

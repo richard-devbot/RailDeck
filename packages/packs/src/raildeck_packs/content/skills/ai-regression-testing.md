@@ -1,9 +1,17 @@
 ---
 id: ai-regression-testing
+kind: skill
+version: "2.1.0"
 name: ai-regression-testing
+stage_ids: [08-testing]
+roles: [builder, validator]
+visibility: all
+stack_tags: [github-actions, ml, rest, sql]
+routing_tier: daily
+output_schema: test_report.json
+token_budget: 3200
 license: MIT
 collection: testing-qa
-stage_ids: [08-testing]
 description: "Regression testing strategies for AI-assisted development. Sandbox-mode API testing without database dependencies, automated bug-check workflows, and patterns to catch AI blind spots where the same model writes and reviews code."
 ---
 
@@ -13,7 +21,7 @@ Testing patterns specifically designed for AI-assisted development, where the sa
 
 ## When to Activate
 
-- AI agent (Codex, Cursor, Codex) has modified API routes or backend logic
+- AI agent (the agent, Cursor, the agent) has modified API routes or backend logic
 - A bug was found and fixed — need to prevent re-introduction
 - Project has a sandbox/mock mode that can be leveraged for DB-free testing
 - Running `/bug-check` or similar review commands after code changes
@@ -200,7 +208,7 @@ describe("GET /api/user/messages (conversation list)", () => {
 ### Custom Command Definition
 
 ```markdown
-<!-- <workspace>/.raildeck/ -->
+<!-- .raildeck/ -->
 # Bug Check
 
 ## Step 1: Automated Tests (mandatory, cannot skip)
@@ -386,3 +394,8 @@ No bug in /api/user/notifications  → Don't write test (yet)
 - Skip sandbox path testing because "it's just mock data"
 - Write integration tests when unit tests suffice
 - Aim for coverage percentage — aim for regression prevention
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

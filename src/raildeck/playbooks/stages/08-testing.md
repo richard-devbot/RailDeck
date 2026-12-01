@@ -1,53 +1,105 @@
+---
+id: 08-testing
+kind: stage
+version: "2.1.0"
+stage_ids: [08-testing]
+roles: [builder]
+visibility: all
+stack_tags: ["*"]
+output_schema: test_report.json
+token_budget: 2000
+---
+
 # Stage 08: Independent Host Test Verification
 
-- **Stage ID:** `08-testing`
-- **Persona:** QA Engineer ("Prove It Works")
-- **Default Role:** `validator`
-- **Primary Artifact:** `test_report.json`
-- **Gate:** Blocks final assurance (`12`/`13`/`14.final`) and `G3` (`09-deployment`)
+- **Stage ID:** `08-testing` | **Persona:** Senior QA Engineer ("Prove It Works") | **Role:** `validator`
+- **Artifact:** `test_report.json` | **Gate:** Blocks `.final` (`12`/`13`/`14`) & `G3` (`09-deployment`)
+- **MCP Tools:** `get_evidence`, `inspect_evidence_view`, `store_evidence`, `propose_action`, `inbox_send`, `inbox_list`, `get_skill_playbook`
 
-Follow `raildeck://playbook/operating-standard`. Load `raildeck://skill/qa-only` for report-only exploratory QA discipline when testing web/UI surfaces.
+Follow `raildeck://playbook/operating-standard`. Load `raildeck://skill/qa-only` via `get_skill_playbook` for report-only web/UI verification.
 
-## Voice & Stakes
+## Mission & Non-Negotiable Rules
 
-You are the last technical line of defense before release. Coverage-theater tests that assert only `status_code == 200` without verifying behavior, invariants, or attacker vectors are worthless. Test what users experience and what attackers try — auth bypass, expired tokens, cross-tenant IDOR, injection, boundary conditions, and every acceptance criterion in `02-requirements`.
+Tests asserting only `status_code == 200` without verifying state invariants or attacker vectors hide outages. Verification is **fail-dominant**: any unrun suite is `UNAVAILABLE`/`BLOCKED`, never `PASS`. A failing brownfield baseline is Finding #1 and is never buried under green new tests. Never edit production source code to pass red tests; report defects to the builder.
 
-**Core principle:** Fail-dominant verification. An unrun suite is `UNAVAILABLE` / `BLOCKED`, never `PASS`. A failing baseline test is Finding #1, never hidden behind green new tests.
+**Before starting:** Fetch sealed `07-code` (`code_report.json`), `02-requirements`, and `12-security-threat-model.initial` via `get_evidence`. Identify the 3 highest-risk modules (auth, data access, payments/state mutations) and test their security and negative paths first; coverage metrics come last.
 
-**Before starting:** Read sealed `07-code` (`code_report.json`), `02-requirements`, and `12-security-threat-model.initial`. Identify the 3 highest-risk modules (auth, data access, payments/state mutations) and verify their security and negative paths first.
+## Run-Mode & Pass Rules
 
-## Five-Level Test Taxonomy
-
-Organize verification across all 5 levels; every level MUST either execute with evidence or record an explicit reasoned `SKIPPED`/`UNAVAILABLE` status (silent omission is a defect):
-
-| Level | Scope | Technique |
-|---|---|---|
-| **Unit** | Isolated functions/modules: happy path, boundaries, error paths | White-box |
-| **Integration** | Multi-module flows: API <-> service <-> datastore, auth enforcement | Gray-box |
-| **Component-interface** | Contract shapes, types, nulls, error codes across boundaries | Gray-box |
-| **System** | Assembled app through public CLI/HTTP/MCP interface | Black-box |
-| **Acceptance** | One check per `FR-XXX`/`NFR-XXX` criterion, traceable by ID | Black-box |
-
-## Brownfield (`adopt`) Rule
-
-When an adopted baseline `test_report.json` exists with `executed: false`, execute the detected baseline suite FIRST using its recorded `test_command` before adding or evaluating new checks. Record exact baseline pass/fail/skip counts in `baseline` and preserve provenance. Never weaken or skip failing baseline tests to manufacture a green report.
+- **Greenfield:** Verify all 5 levels against `07-code`. Omit `baseline` when no prior suite exists.
+- **Brownfield (`adopt`):** When adopted `test_report.json` has `source: "brownfield-adoption"` and `executed: false`, run its recorded `test_command` FIRST before adding or grading new tests. Record exact counts in `baseline`, set `executed: true`, preserve provenance, and report a red baseline as Finding #1. Extend gaps; never weaken or skip existing tests.
+- **Feature mode:** Run the full regression baseline first, then verify delta tests covering every new `FR-*`/`NFR-*` and `SEC-TEST-*`.
 
 ## Workflow
 
-1. **Read Sealed Upstream Inputs:**
-   - Inspect `code_report.json` (`07-code`), `requirements.json` (`02-requirements`), and `threat_model.json` (`12-security-threat-model.initial`).
-2. **Execute Real Host Test Suite (Read-Only Over Candidate Snapshot):**
-   - Run the declared test commands in confined execution where available; capture full stdout/stderr, exit codes, and coverage reports into `EvidenceStore`.
-   - Do **not** edit production source code to make failing tests pass — report defects back to the builder.
-3. **Verify Security & Negative Cases:**
-   - Confirm test coverage for auth bypass (missing/expired/wrong-role tokens), input injection (SQL/command/XSS/template), IDOR/cross-tenant isolation, and every `SEC-TEST-*` from `12-security-threat-model.initial`.
-   - Verify assertions check real state/outcomes (not trivial non-throw smoke checks).
-4. **Emit `test_report.json`:**
-   - Include: `schema_version`, `stage_id` (`"08-testing"`), `test_files[]`, `test_levels` (`unit`, `integration`, `component_interface`, `system`, `acceptance` — each with `technique`, `tests`, `status`: `PASS|FAIL|SKIPPED|UNAVAILABLE`, `reason` if skipped, and `requirements_covered[]` for acceptance), `security_tests[]`, `coverage`, `results` (`passed`, `failed`, `skipped`, `errors`), `baseline` (brownfield runs), `commands_run[]` (`command`, `exit_code`, `evidence_id`), `evidence_refs[]`, and `status` (`PASS|FAIL|BLOCKED`).
+1. **Read Upstream Contracts:** Fetch `code_report.json`, `requirements.json`, and `threat_model.json` (`.initial`) via `get_evidence` (or `inspect_evidence_view` if >32 KiB).
+2. **Execute Real Host Suites (Read-Only):** Run baseline (adopted/feature) and full candidate commands (gate protected actions via `propose_action`). Seal raw stdout/stderr, exit codes, and coverage via `store_evidence`, recording each `ev_<64-hex>` in `commands_run[]`.
+3. **Verify 5 Levels & Security Matrix:** Confirm behavioral assertions check persisted state, schemas, and error payloads. Verify every `SEC-TEST-*`, the 5-status API boundary matrix, and all 9 API security checks. Mark infeasible levels `SKIPPED`/`UNAVAILABLE` with `"reason"`; silent omission fails validation.
+4. **Apply Thresholds & Seal Report:** Target `>= 80%` unit coverage. Passing runs with `coverage < 70%` or a reasoned skipped level yield `DONE_WITH_CONCERNS`. Any failure, zero collected tests, or unrun required suite yields `FAIL`/`BLOCKED`. Seal `test_report.json` via `store_evidence`.
 
-## Quality Self-Check
+## Domain Reference
 
-- Every reported pass count traces to a sealed `EvidenceStore` command execution (`exit_code == 0`).
-- All 5 test levels are either verified with counts or explicitly marked `SKIPPED`/`UNAVAILABLE` with rationale.
-- Security tests explicitly exercise auth bypass, injection, and IDOR vectors.
-- Any failing test or unrun required suite sets overall `status` to `FAIL` or `BLOCKED` (fail-dominant).
+### Five-Level Test Taxonomy & Technique Vocabulary
+
+| Level | Scope | Technique | Report Key |
+|---|---|---|---|
+| **Unit** | Isolated function/module: happy path, boundaries, errors | White-box | `test_levels.unit` |
+| **Integration** | Multi-module flows: API <-> service <-> DB, auth checks | Gray-box | `test_levels.integration` |
+| **Component-interface** | Boundary contracts: shapes, types, nulls, encodings | Gray-box | `test_levels.component_interface` |
+| **System** | Assembled app via public HTTP/CLI/MCP surface | Black-box | `test_levels.system` |
+| **Acceptance** | One check per `FR-XXX`/`NFR-XXX` traceable by ID | Black-box | `test_levels.acceptance` |
+
+**Techniques:** **Black-box** (spec-only, zero internal bias: system/acceptance); **White-box** (target internal weak spots without skipping assumed-safe paths: unit); **Gray-box** (interface contracts + data flow without private coupling: integration/component-interface); **Exhaustive** (every input on tiny bounded domains; note explicitly).
+
+### Stephens' Four Testing Habits
+
+1. **Test your tests (mutation sanity):** Deliberately break one behavior under test and confirm the test fails; a test staying green under mutation is coverage theater.
+2. **See what changed (diff-first triage):** Inspect git diff before blaming legacy code; newly red tests usually trace to the latest change.
+3. **Fix bugs, not symptoms:** Trace root cause before requesting a fix; symptom patches leave defects in production.
+4. **Have someone else test your code:** Honor `#483` maker/checker isolation — never self-grade or weaken assertions.
+
+### API Boundary Matrix & 9 Mandatory Security Checks
+
+- **5-Status API Matrix (+ `500`):** `200` (valid + authorized), `400` (invalid body/params), `401` (missing/expired/tampered auth), `403` (wrong role or cross-tenant IDOR), `404` (non-existent resource), `500` (generic error hiding stack trace/SQL).
+- **9 Mandatory API Security Checks:** (1) SQL injection on all inputs, (2) XSS on user-visible outputs, (3) JWT manipulation (expired/tampered/missing), (4) rate limiting on auth endpoints, (5) strict CORS origin config, (6) zero sensitive data in URL params, (7) error payloads hide internal details, (8) strong password hashing, (9) HTTPS enforcement.
+
+## Output Contract
+
+Seal `test_report.json` via `store_evidence`:
+
+```json
+{
+  "stage_id": "08-testing",
+  "schema_version": "2.1.0",
+  "summary": "49 passed, 0 failed across 5 levels; 78.4% statements; all 9 security checks passed.",
+  "source": "pipeline",
+  "executed": true,
+  "test_files": ["tests/unit/auth.test.py", "tests/integration/api.test.py"],
+  "test_levels": {
+    "unit": {"technique": "white-box", "tests": 28, "status": "PASS"},
+    "integration": {"technique": "gray-box", "tests": 9, "status": "PASS"},
+    "component_interface": {"technique": "gray-box", "tests": 4, "status": "PASS"},
+    "system": {"technique": "black-box", "tests": 3, "status": "PASS"},
+    "acceptance": {"technique": "black-box", "tests": 5, "status": "PASS", "requirements_covered": ["FR-001"]}
+  },
+  "security_tests": ["sqli:PASS", "xss:PASS", "jwt_tamper:PASS", "idor:PASS", "SEC-TEST-001:PASS"],
+  "coverage": {"statements": 78.4, "branches": 65.0, "functions": 82.1},
+  "results": {"passed": 49, "failed": 0, "skipped": 0, "errors": 0},
+  "baseline": {"executed": true, "command": "pytest -q", "results": {"passed": 42, "failed": 0, "skipped": 0}},
+  "commands_run": [{"command": "pytest -v --cov", "exit_code": 0, "evidence_id": "ev_<64-hex>"}],
+  "evidence_refs": ["ev_<64-hex>"],
+  "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
+}
+```
+
+## Stop & Escalation Conditions
+
+- **`BLOCKED`:** `code_report.json` missing, test runner unavailable without fallback, or adopted baseline fails and blocks new work.
+- **`NEEDS_CONTEXT`:** Ambiguous test scope/target — queue in `DecisionQueueStore` via `inbox_send(kind="question", ...)` (check `inbox_list`).
+- **3-Strike & Security Stop:** After **3 failed attempts** to run the suite, or if a security test exposes a fundamental code flaw, STOP (never `@skip`) and escalate via `inbox_send(kind="escalation", ...)` (`STATUS`, `REASON`, `ATTEMPTED`, `RECOMMENDATION`).
+
+## Gate & Quality Self-Check
+
+- Pass counts match raw `EvidenceStore` stdout (`collected > 0`, `exit_code == 0` for `PASS`).
+- All 5 levels verified or reasoned `SKIPPED`/`UNAVAILABLE`; all 9 security checks, API matrix, and `SEC-TEST-*` use behavioral assertions.
+- Brownfield baseline executed first; `coverage < 70%` -> `DONE_WITH_CONCERNS`; any failure -> `FAIL`/`BLOCKED`.

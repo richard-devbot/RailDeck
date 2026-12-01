@@ -1,9 +1,17 @@
 ---
 id: jobs-to-be-done
+kind: skill
+version: "2.1.0"
 name: jobs-to-be-done
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 3800
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Analyze what customers truly need by discovering the 'job' they hire your product to do. Use when the user mentions 'customer discovery', 'why customers churn', 'what job does this solve', 'competing against luck', or 'product-market fit'."
 ---
 
@@ -63,7 +71,7 @@ Every job has three inseparable dimensions - omitting any means failure:
 
 **Ethical boundary:** Never fabricate or exaggerate circumstances to manufacture urgency. The job must reflect genuine customer progress, not artificially created anxiety.
 
-See: [references/innovation-process.md](references/innovation-process.md)
+See: references/innovation-process.md
 
 ### 2. Forces of Progress (Push, Pull, Anxiety, Habit)
 
@@ -94,7 +102,7 @@ See: [references/innovation-process.md](references/innovation-process.md)
 
 **Ethical boundary:** Never manufacture artificial push by exaggerating pain or creating fear. Reducing real anxiety is ethical; creating new anxiety to drive sales is manipulation.
 
-See: [references/competitive-strategy.md](references/competitive-strategy.md)
+See: references/competitive-strategy.md
 
 ### 3. The Big Hire & Little Hire
 
@@ -124,7 +132,7 @@ See: [references/competitive-strategy.md](references/competitive-strategy.md)
 
 **Ethical boundary:** Never design dark patterns that win the Big Hire (e.g., hidden fees, misleading trials) while failing the Little Hire. Both decisions must deliver genuine progress.
 
-See: [references/case-studies.md](references/case-studies.md)
+See: references/case-studies.md
 
 ### 4. Competitive Landscape (Non-Obvious Competition)
 
@@ -154,7 +162,7 @@ See: [references/case-studies.md](references/case-studies.md)
 
 **Ethical boundary:** Never misrepresent competitors or create false equivalences. Honest competitive framing based on the job is powerful; distorting alternatives is deceptive.
 
-See: [references/competitive-strategy.md](references/competitive-strategy.md)
+See: references/competitive-strategy.md
 
 ### 5. Customer Discovery Interviews
 
@@ -184,7 +192,7 @@ See: [references/competitive-strategy.md](references/competitive-strategy.md)
 
 **Ethical boundary:** Never lead interview subjects toward predetermined conclusions. The goal is genuine discovery, not confirmation of existing assumptions.
 
-See: [references/innovation-process.md](references/innovation-process.md)
+See: references/innovation-process.md
 
 ### 6. Designing for the Job
 
@@ -209,104 +217,7 @@ See: [references/innovation-process.md](references/innovation-process.md)
 | Organizational alignment | Structure teams around jobs, not product components | A "morning commute job" team owns everything from content to packaging to distribution |
 
 **Copy patterns:**
-- "Built for [the job], not for [the category]"
-- Emphasize outcome and progress, not features and specifications
-- "Everything you need to [job] -- nothing you don't"
-
-**Ethical boundary:** Never design addictive patterns that serve engagement metrics rather than genuine customer progress. The job framework demands that the customer's progress is the true north, not your retention numbers.
-
-See: [references/organizational-change.md](references/organizational-change.md)
-
-## Common Mistakes
-
-| Mistake | Why It Fails | Fix |
-|---------|-------------|-----|
-| Defining jobs too narrowly around your product | You miss the real competitive landscape and build features no one needs | Define the job from the customer's perspective, never mentioning your product |
-| Ignoring the emotional and social dimensions | Functional-only jobs miss why customers actually choose (and stay with) products | Always complete all three dimensions: functional, emotional, and social |
-| Confusing jobs with goals or tasks | Goals are too abstract ("be healthy") and tasks are too specific ("click button") to drive strategy | Jobs describe progress in specific circumstances -- more concrete than goals, more strategic than tasks |
-| Only increasing Pull while ignoring Anxiety and Habit | A great product still fails if switching costs and fear are too high | Map all four forces and design interventions for each, especially reducing anti-change forces |
-| Winning the Big Hire but ignoring the Little Hire | High acquisition with high churn -- purchased but never used | Track and optimize the repeated usage decision separately from the purchase decision |
-| Asking customers "what do you want?" | Customers rationalize and can't articulate latent needs; you get incremental feature requests | Use timeline-based discovery interviews that reconstruct actual behavior and decisions |
-| Defining competition by product category | You miss the real threats and opportunities from adjacent categories and non-consumption | Map every alternative the customer could "hire" for the same job, including doing nothing |
-
-## Quick Diagnostic
-
-| Question | If No | Action |
-|----------|-------|--------|
-| Can you state the job in one sentence without mentioning your product? | You're product-focused, not job-focused | Write a job statement: "When [circumstances], I want to [progress], so I can [outcome]" |
-| Have you mapped all four forces (Push, Pull, Anxiety, Habit)? | You're likely over-investing in Pull and ignoring barriers | Map each force and design specific interventions for Anxiety and Habit |
-| Do you know the emotional and social dimensions of the job? | Your product may win functionally but lose on experience | Conduct discovery interviews focused on feelings and social context around the decision |
-| Have you identified non-obvious competitors from other categories? | You have blind spots in your competitive landscape | List everything a customer could "hire" for the same job, including non-consumption |
-| Are you tracking Little Hire separately from Big Hire? | Acquisition problems become indistinguishable from retention problems | Create separate metrics for purchase conversion and repeated usage engagement |
-| Can your team explain how a feature helps accomplish the job? | You're building features without strategic grounding | Require every feature proposal to reference the specific job dimension it serves |
-| Have you interviewed customers about their purchase timeline? | Your understanding of the job is based on assumptions, not evidence | Conduct 10+ discovery interviews reconstructing the first-thought-to-usage journey |
-
-See: [references/diagnostics.md](references/diagnostics.md) for the full diagnostic checklist.
-
-## Examples and Case Studies
-
-See: [references/case-studies.md](references/case-studies.md) for detailed analyses (SNHU, American Girl, Intuit).
-
-## Reference Files
-
-- [innovation-process.md](references/innovation-process.md): Job hunting methodology, job atlas, prototype testing, job statements
-- [competitive-strategy.md](references/competitive-strategy.md): Non-obvious competition, jobs-based positioning, pricing strategy
-- [organizational-change.md](references/organizational-change.md): Overcoming objections, feature-factory trap, executive buy-in, change management
-- [diagnostics.md](references/diagnostics.md): Diagnostic checklist for evaluating products through the jobs lens
-- [case-studies.md](references/case-studies.md): Detailed analyses of SNHU, American Girl, Intuit, and more
-
-## About the Author
-
-Clayton M. Christensen (1952-2020) was the Kim B. Clark Professor of Business Administration at Harvard Business School and one of the most influential management thinkers of the modern era. He is best known for introducing the theory of disruptive innovation in his landmark book *The Innovator's Dilemma* (1997), which fundamentally changed how business leaders think about competition and market evolution. Christensen developed the Jobs to Be Done framework as a practical methodology for understanding customer motivation and driving successful innovation, detailed in *Competing Against Luck* (2016). He co-founded the innovation consulting firm Innosight and the Clayton Christensen Institute for Disruptive Innovation. Christensen was ranked the #1 management thinker in the world by Thinkers50 and received the award multiple times. His body of work, spanning nine books including *The Innovator's Solution* and *How Will You Measure Your Life?*, continues to shape product strategy, corporate innovation, and entrepreneurial thinking worldwide.
-
-## Further Reading
-
-This skill is based on the Jobs to Be Done framework developed by Clayton M. Christensen. For the complete methodology, case studies, and deeper insights, read the original book:
-
-- [*"Competing Against Luck: The Story of Innovation and Customer Choice"*](https://www.amazon.com/Competing-Against-Luck-Innovation-Customer/dp/0062435612?tag=wondelai00-20) by Clayton M. Christensen, Taddy Hall, Karen Dillon, and David S. Duncan
-
-## Overview
-
-Discover what customers truly need by analyzing the "job" they hire your product to do.
-
-## Prerequisites
-
-- Access to the API environment or API
-- Required CLI tools installed and authenticated
-- Familiarity with API concepts and terminology
-
-## Instructions
-
-1. Assess the current state of the API configuration
-2. Identify the specific requirements and constraints
-3. Apply the recommended patterns from this skill
-4. Validate the changes against expected behavior
-5. Document the configuration for team reference
-
-## Output
-
-- Configuration files or code changes applied to the project
-- Validation report confirming correct implementation
-- Summary of changes made and their rationale
-
-See [API implementation details](references/implementation.md) for output format specifications.
-
-## Error Handling
-
-| Error | Cause | Resolution |
-|-------|-------|------------|
-| Authentication failure | Invalid or expired credentials | Refresh tokens or re-authenticate with API |
-| Configuration conflict | Incompatible settings detected | Review and resolve conflicting parameters |
-| Resource not found | Referenced resource missing | Verify resource exists and permissions are correct |
-
-## Examples
-
-**Basic usage**: Apply jobs to be done to a standard project setup with default configuration options.
-
-**Advanced scenario**: Customize jobs to be done for production environments with multiple constraints and team-specific requirements.
-
-## Resources
-
-- Official API documentation
-- Community best practices and patterns
-- Related skills in this plugin pack
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

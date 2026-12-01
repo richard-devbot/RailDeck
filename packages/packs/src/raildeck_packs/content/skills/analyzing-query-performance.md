@@ -1,9 +1,17 @@
 ---
 id: analyzing-query-performance
+kind: skill
+version: "2.1.0"
 name: analyzing-query-performance
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [sql, tailwind]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 2000
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Execute use when you need to work with query optimization. This skill provides query performance analysis with comprehensive guidance and automation. Trigger with phrases like 'optimize queries', 'analyze performance', or 'improve query speed'."
 ---
 
@@ -82,3 +90,8 @@ Analyze slow database queries using execution plans, wait statistics, and I/O me
 - MySQL EXPLAIN output format: https://dev.mysql.com/doc/refman/8.0/en/explain-output.html
 - Use The Index, Luke (SQL indexing guide): https://use-the-index-luke.com/
 - pgMustard EXPLAIN visualizer: https://www.pgmustard.com/
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

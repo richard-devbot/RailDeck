@@ -1,12 +1,25 @@
 ---
 id: doc-coauthoring
+kind: skill
+version: "2.1.0"
 name: doc-coauthoring
-license: MIT
 stage_ids: [03-documentation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [aws, github-actions, security]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 3800
+license: MIT
+collection: general
 description: "Structured 3-stage workflow for co-authoring technical specs, proposals, ADRs, and architecture documentation."
 ---
 
 # Doc Co-Authoring Workflow
+
+## Mission & Activation
+- Structured 3-stage workflow for co-authoring technical specs, proposals, ADRs, and architecture documentation.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 This skill provides a structured workflow for guiding users through collaborative document creation. Act as an active guide, walking users through three stages: Context Gathering, Refinement & Structure, and Reader Testing.
 
@@ -20,17 +33,17 @@ This skill provides a structured workflow for guiding users through collaborativ
 **Initial offer:**
 Offer the user a structured workflow for co-authoring the document. Explain the three stages:
 
-1. **Context Gathering**: User provides all relevant context while Codex asks clarifying questions
+1. **Context Gathering**: User provides all relevant context while the agent asks clarifying questions
 2. **Refinement & Structure**: Iteratively build each section through brainstorming and editing
-3. **Reader Testing**: Test the doc with a fresh Codex (no context) to catch blind spots before others read it
+3. **Reader Testing**: Test the doc with a fresh the agent (no context) to catch blind spots before others read it
 
-Explain that this approach helps ensure the doc works well when others read it (including when they paste it into Codex). Ask if they want to try this workflow or prefer to work freeform.
+Explain that this approach helps ensure the doc works well when others read it (including when they paste it into the agent). Ask if they want to try this workflow or prefer to work freeform.
 
 If user declines, work freeform. If user accepts, proceed to Stage 1.
 
 ## Stage 1: Context Gathering
 
-**Goal:** Close the gap between what the user knows and what Codex knows, enabling smart guidance later.
+**Goal:** Close the gap between what the user knows and what the agent knows, enabling smart guidance later.
 
 ### Initial Questions
 
@@ -52,7 +65,7 @@ Inform them they can answer in shorthand or dump information however works best 
 **If user mentions editing an existing shared document:**
 - Use the appropriate integration to read the current state
 - Check for images without alt-text
-- If images exist without alt-text, explain that when others use Codex to understand the doc, Codex won't be able to see them. Ask if they want alt-text generated. If so, request they paste each image into chat for descriptive alt-text generation.
+- If images exist without alt-text, explain that when others use the agent to understand the doc, the agent won't be able to see them. Ask if they want alt-text generated. If so, request they paste each image into chat for descriptive alt-text generation.
 
 ### Info Dumping
 
@@ -72,7 +85,7 @@ Advise them not to worry about organizing it - just get it all out. Offer multip
 
 **If integrations are available** (e.g., Slack, Teams, Google Drive, SharePoint, or other MCP servers), mention that these can be used to pull in context directly.
 
-**If no integrations are detected and in Raildeck or Codex app:** Suggest they can enable connectors in their Codex settings to allow pulling context from messaging apps and document storage directly.
+**If no integrations are detected and in Raildeck or the agent app:** Suggest they can enable connectors in their the agent settings to allow pulling context from messaging apps and document storage directly.
 
 Inform them clarifying questions will be asked once they've done their initial dump.
 
@@ -80,7 +93,7 @@ Inform them clarifying questions will be asked once they've done their initial d
 
 - If user mentions team channels or shared documents:
   - If integrations available: Inform them the content will be read now, then use the appropriate integration
-  - If integrations not available: Explain lack of access. Suggest they enable connectors in Codex settings, or paste the relevant content directly.
+  - If integrations not available: Explain lack of access. Suggest they enable connectors in the agent settings, or paste the relevant content directly.
 
 - If user mentions entities/projects that are unknown:
   - Ask if connected tools should be searched to learn more
@@ -135,7 +148,7 @@ Ask if this structure works, or if they want to adjust it.
 Create the initial document structure with placeholder text for all sections.
 
 **If access to artifacts is available:**
-Use `create_file` to create an artifact. This gives both Codex and the user a scaffold to work from.
+Use `create_file` to create an artifact. This gives both the agent and the user a scaffold to work from.
 
 Inform them that the initial structure with placeholders for all sections will be created.
 
@@ -244,14 +257,14 @@ Ask if ready to move to Reader Testing, or if they want to refine anything else.
 
 ## Stage 3: Reader Testing
 
-**Goal:** Test the document with a fresh Codex (no context bleed) to verify it works for readers.
+**Goal:** Test the document with a fresh the agent (no context bleed) to verify it works for readers.
 
 **Instructions to user:**
 Explain that testing will now occur to see if the document actually works for readers. This catches blind spots - things that make sense to the authors but might confuse others.
 
 ### Testing Approach
 
-**If access to sub-agents is available (e.g., in Codex):**
+**If access to sub-agents is available (e.g., in the agent):**
 
 Perform the testing directly without user involvement.
 
@@ -263,11 +276,11 @@ Generate 5-10 questions that readers would realistically ask.
 
 ### Step 2: Test with Sub-Agent
 
-Announce that these questions will be tested with a fresh Codex instance (no context from this conversation).
+Announce that these questions will be tested with a fresh the agent instance (no context from this conversation).
 
 For each question, invoke a sub-agent with just the document content and the question.
 
-Summarize what Reader Codex got right/wrong for each question.
+Summarize what Reader the agent got right/wrong for each question.
 
 ### Step 3: Run Additional Checks
 
@@ -280,7 +293,7 @@ Summarize any issues found.
 ### Step 4: Report and Fix
 
 If issues found:
-Report that Reader Codex struggled with specific issues.
+Report that Reader the agent struggled with specific issues.
 
 List the specific issues.
 
@@ -303,84 +316,23 @@ Generate 5-10 questions that readers would realistically ask.
 ### Step 2: Setup Testing
 
 Provide testing instructions:
-1. Open a fresh Codex conversation: https://Raildeck
+1. Open a fresh the agent conversation: https://Raildeck
 2. Paste or share the document content (if using a shared doc platform with connectors enabled, provide the link)
-3. Ask Reader Codex the generated questions
+3. Ask Reader the agent the generated questions
 
-For each question, instruct Reader Codex to provide:
+For each question, instruct Reader the agent to provide:
 - The answer
 - Whether anything was ambiguous or unclear
 - What knowledge/context the doc assumes is already known
 
-Check if Reader Codex gives correct answers or misinterprets anything.
+Check if Reader the agent gives correct answers or misinterprets anything.
 
 ### Step 3: Additional Checks
 
-Also ask Reader Codex:
+Also ask Reader the agent:
 - "What in this doc might be ambiguous or unclear to readers?"
 - "What knowledge or context does this doc assume readers already have?"
-- "Are there any internal contradictions or inconsistencies?"
-
-### Step 4: Iterate Based on Results
-
-Ask what Reader Codex got wrong or struggled with. Indicate intention to fix those gaps.
-
-Loop back to refinement for any problematic sections.
-
----
-
-### Exit Condition (Both Approaches)
-
-When Reader Codex consistently answers questions correctly and doesn't surface new gaps or ambiguities, the doc is ready.
-
-## Final Review
-
-When Reader Testing passes:
-Announce the doc has passed Reader Codex testing. Before completion:
-
-1. Recommend they do a final read-through themselves - they own this document and are responsible for its quality
-2. Suggest double-checking any facts, links, or technical details
-3. Ask them to verify it achieves the impact they wanted
-
-Ask if they want one more review, or if the work is done.
-
-**If user wants final review, provide it. Otherwise:**
-Announce document completion. Provide a few final tips:
-- Consider linking this conversation in an appendix so readers can see how the doc was developed
-- Use appendices to provide depth without bloating the main doc
-- Update the doc as feedback is received from real readers
-
-## Tips for Effective Guidance
-
-**Tone:**
-- Be direct and procedural
-- Explain rationale briefly when it affects user behavior
-- Don't try to "sell" the approach - just execute it
-
-**Handling Deviations:**
-- If user wants to skip a stage: Ask if they want to skip this and write freeform
-- If user seems frustrated: Acknowledge this is taking longer than expected. Suggest ways to move faster
-- Always give user agency to adjust the process
-
-**Context Management:**
-- Throughout, if context is missing on something mentioned, proactively ask
-- Don't let gaps accumulate - address them as they come up
-
-**Artifact Management:**
-- Use `create_file` for drafting full sections
-- Use `str_replace` for all edits
-- Provide artifact link after every change
-- Never use artifacts for brainstorming lists - that's just conversation
-
-**Quality over Speed:**
-- Don't rush through stages
-- Each iteration should make meaningful improvements
-- The goal is a document that actually works for readers
-## Completion Protocol
-
-STATUS: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
-
-DONE: workflow complete, deliverable produced.
-DONE_WITH_CONCERNS: complete but with issues the user should review.
-BLOCKED: state exactly what prevents completion.
-NEEDS_CONTEXT: ask ONE specific question to unblock.
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

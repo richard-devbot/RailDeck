@@ -1,10 +1,18 @@
 ---
 id: project-management
+kind: skill
+version: "2.1.0"
 name: project-management
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 800
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
-description: "6 project management agent skills and plugins for Codex, Codex, Gemini CLI, Cursor, OpenClaw. Senior PM, scrum master, Jira expert (JQL), Confluence expert, Atlassian admin, template creator. MCP integration for live Jira/Confluence automation."
+description: "6 project management agent skills and plugins for the agent, the agent, Gemini CLI, Cursor, OpenClaw. Senior PM, scrum master, Jira expert (JQL), Confluence expert, Atlassian admin, template creator. MCP integration for live Jira/Confluence automation."
 ---
 
 # Project Management Skills
@@ -13,14 +21,14 @@ description: "6 project management agent skills and plugins for Codex, Codex, Ge
 
 ## Quick Start
 
-### Codex
+### the agent
 ```
 /read project-management/jira-expert/SKILL.md
 ```
 
-### Codex CLI
+### the agent CLI
 ```bash
-npx agent-skills-cli add alirezarezvani/Codex-skills/project-management
+npx agent-skills-cli add alirezarezvani/the agent-skills/project-management
 ```
 
 ## Skills Overview
@@ -47,3 +55,8 @@ python3 scrum-master/scripts/velocity_analyzer.py --help
 
 - Load only the specific skill SKILL.md you need
 - Use MCP tools for live Jira/Confluence operations when available
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

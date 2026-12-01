@@ -1,9 +1,17 @@
 ---
 id: acceptance-orchestrator
+kind: skill
+version: "2.1.0"
 name: acceptance-orchestrator
+stage_ids: [09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: deployment_report.json
+token_budget: 1000
 license: MIT
 collection: devops-deployment
-stage_ids: [09-deployment]
 description: "Use when a coding task should be driven end-to-end from issue intake through implementation, review, deployment, and acceptance verification with minimal human re-intervention."
 ---
 
@@ -77,7 +85,7 @@ Fixed defaults:
    - Before any claim of completion, require `verification-before-completion`.
    - No success claim without fresh evidence.
 
-## Stop Conditions
+## Stop & Escalation Conditions
 
 Move to `accepted` only when every acceptance criterion has matching evidence.
 

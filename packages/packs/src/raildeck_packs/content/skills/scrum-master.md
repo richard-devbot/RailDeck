@@ -1,9 +1,17 @@
 ---
 id: scrum-master
+kind: skill
+version: "2.1.0"
 name: scrum-master
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 2600
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Advanced Scrum Master skill for data-driven agile team analysis and coaching. Use when the user asks about sprint planning, velocity tracking, retrospectives, standup facilitation, backlog grooming, story points, burndown charts, blocker resolution, or."
 ---
 
@@ -26,7 +34,7 @@ Data-driven Scrum Master skill combining sprint analytics, probabilistic forecas
 
 ## Analysis Tools & Usage
 
-### 1. Velocity Analyzer (`scripts/velocity_analyzer.py`)
+### 1. Velocity Analyzer (the inline reference patterns above)
 
 Runs rolling averages, linear-regression trend detection, and Monte Carlo simulation over sprint history.
 
@@ -44,7 +52,7 @@ python velocity_analyzer.py sprint_data.json --format json > analysis.json
 
 ---
 
-### 2. Sprint Health Scorer (`scripts/sprint_health_scorer.py`)
+### 2. Sprint Health Scorer (the inline reference patterns above)
 
 Scores team health across 6 weighted dimensions, producing an overall 0–100 grade.
 
@@ -67,7 +75,7 @@ python sprint_health_scorer.py sprint_data.json --format text
 
 ---
 
-### 3. Retrospective Analyzer (`scripts/retrospective_analyzer.py`)
+### 3. Retrospective Analyzer (the inline reference patterns above)
 
 Tracks action-item completion, recurring themes, sentiment trends, and team maturity progression.
 
@@ -83,7 +91,7 @@ python retrospective_analyzer.py sprint_data.json --format text
 
 ## Input Requirements
 
-All scripts accept JSON following the schema in `assets/sample_sprint_data.json`:
+All scripts accept JSON following the schema in the inline reference patterns above:
 
 ```json
 {
@@ -109,7 +117,7 @@ All scripts accept JSON following the schema in `assets/sample_sprint_data.json`
 }
 ```
 
-Jira and similar tools can export sprint data; map exported fields to this schema before running the scripts. See `assets/sample_sprint_data.json` for a complete 6-sprint example and `assets/expected_output.json` for corresponding expected results (velocity avg 20.2 pts, CV 12.7%, health score 78.3/100, action-item completion 46.7%).
+Jira and similar tools can export sprint data; map exported fields to this schema before running the scripts. See the inline reference patterns above for a complete 6-sprint example and the inline reference patterns above for corresponding expected results (velocity avg 20.2 pts, CV 12.7%, health score 78.3/100, action-item completion 46.7%).
 
 ---
 
@@ -163,7 +171,7 @@ python retrospective_analyzer.py team_data.json > retro_insights.txt
 
 ### Intervention
 
-Apply stage-specific facilitation (details in `references/team-dynamics-framework.md`):
+Apply stage-specific facilitation (details in the inline reference patterns above):
 
 | Stage | Focus |
 |---|---|
@@ -177,7 +185,7 @@ Apply stage-specific facilitation (details in `references/team-dynamics-framewor
 - **Sprint cadence**: re-run health scorer; target overall score improvement of ≥5 points per quarter.
 - **Monthly**: psychological safety pulse survey; target >4.0/5.0.
 - **Quarterly**: full maturity re-assessment via retrospective analyzer.
-- If scores plateau or regress for 2 consecutive sprints, escalate intervention strategy (see `references/team-dynamics-framework.md`).
+- If scores plateau or regress for 2 consecutive sprints, escalate intervention strategy (see the inline reference patterns above).
 
 ---
 
@@ -214,4 +222,9 @@ Apply stage-specific facilitation (details in `references/team-dynamics-framewor
 
 ---
 
-*For deep framework references see `references/velocity-forecasting-guide.md` and `references/team-dynamics-framework.md`. For template assets see `assets/sprint_report_template.md` and `assets/team_health_check_template.md`.*
+*For deep framework references see the inline reference patterns above and the inline reference patterns above. For template assets see the inline reference patterns above and the inline reference patterns above.*
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

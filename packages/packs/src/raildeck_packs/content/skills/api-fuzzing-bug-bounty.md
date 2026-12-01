@@ -1,9 +1,17 @@
 ---
 id: api-fuzzing-bug-bounty
+kind: skill
+version: "2.1.0"
 name: api-fuzzing-bug-bounty
+stage_ids: [12-security-threat-model, 13-compliance-checker]
+roles: [builder, validator]
+visibility: all
+stack_tags: [compliance, graphql, rest, security, tailwind]
+routing_tier: library
+output_schema: threat_model.json
+token_budget: 3000
 license: MIT
 collection: security-compliance
-stage_ids: [12-security-threat-model, 13-compliance-checker]
 description: "This skill should be used when the user asks to 'test API security', 'fuzz APIs', 'find IDOR vulnerabilities', 'test REST API', 'test GraphQL', 'API penetration testing', 'bug bounty API testing', or needs guidance on API security assessment techniques."
 ---
 
@@ -432,3 +440,8 @@ curl -X POST https://target.com/graphql \
 | GraphQL introspection disabled | Use clairvoyance for schema reconstruction |
 | Rate limited | Use IP rotation or batch requests |
 | Can't find endpoints | Check Swagger, archive.org, JS files |
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

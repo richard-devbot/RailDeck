@@ -1,9 +1,17 @@
 ---
 id: docs-search
+kind: skill
+version: "2.1.0"
 name: docs-search
+stage_ids: [03-documentation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [rest]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 1000
 license: MIT
 collection: documentation-writing
-stage_ids: [03-documentation]
 description: "Search auto-generated codebase documentation for function signatures, API docs, class definitions, and code comments."
 ---
 
@@ -84,3 +92,8 @@ docs-index-delta.sh
 ## Full AI Maestro Experience
 
 This skill is part of the [AI Maestro](https://github.com/23blocks-OS/ai-maestro) platform, which provides **6 skills** for AI agent orchestration: messaging, memory, docs, graph, planning, and agent management.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

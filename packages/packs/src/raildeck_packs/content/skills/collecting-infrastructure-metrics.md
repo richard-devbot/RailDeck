@@ -1,9 +1,17 @@
 ---
 id: collecting-infrastructure-metrics
+kind: skill
+version: "2.1.0"
 name: collecting-infrastructure-metrics
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [docker, ml, sql]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1400
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Collect comprehensive infrastructure performance metrics across compute, storage, network, containers, load balancers, and databases. Use when monitoring system performance or troubleshooting infrastructure issues."
 ---
 
@@ -62,7 +70,7 @@ This skill can be integrated with other plugins for deployment, configuration ma
 - Access to infrastructure monitoring systems (Prometheus, Datadog, CloudWatch)
 - System permissions for metrics agent installation
 - Network access to monitored infrastructure components
-- Storage for metrics data in <playbook-dir>/metrics/
+- Storage for metrics data in ./metrics/
 
 ## Instructions
 
@@ -96,3 +104,8 @@ If metrics collection fails:
 - Datadog agent configuration guides
 - AWS CloudWatch metrics reference
 - Infrastructure monitoring best practices
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

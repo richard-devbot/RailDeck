@@ -1,9 +1,17 @@
 ---
 id: mermaid-diagram-specialist
+kind: skill
+version: "2.1.0"
 name: mermaid-diagram-specialist
+stage_ids: [03-documentation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 3800
 license: MIT
 collection: documentation-writing
-stage_ids: [03-documentation]
 description: "Mermaid diagram specialist for creating flowcharts, sequence diagrams, ERDs,"
 ---
 
@@ -563,49 +571,7 @@ flowchart TD
 7. **Levels**: Use appropriate abstraction level for audience
 8. **Updates**: Keep diagrams in sync with code
 9. **Comments**: Add comments in mermaid code for maintainability
-10. **Testing**: Verify diagrams render in target platform
-
-## Common Patterns
-
-### API Request Flow
-
-```mermaid
-sequenceDiagram
-    Client->>+API: GET /resource
-    API->>+Service: fetchResource()
-    Service->>+Model: findById()
-    Model->>+DB: SELECT query
-    DB-->>-Model: Row data
-    Model-->>-Service: Entity
-    Service-->>-API: DTO
-    API-->>-Client: JSON response
-```
-
-### Error Handling Flow
-
-```mermaid
-flowchart TD
-    Request[Incoming Request] --> Validate{Valid?}
-    Validate -->|No| ValidationError[Validation Error]
-    ValidationError --> ErrorHandler[Error Handler]
-    Validate -->|Yes| Process[Process Request]
-    Process --> DB{DB Success?}
-    DB -->|No| DBError[Database Error]
-    DBError --> ErrorHandler
-    DB -->|Yes| Success[Success Response]
-    ErrorHandler --> LogError[Log Error]
-    LogError --> ErrorResponse[Error Response]
-```
-
-## Notes
-
-- Mermaid renders in GitHub, GitLab, Notion, and most markdown viewers
-- Live editor available at mermaid.live
-- Maximum complexity: Keep under 20 nodes for readability
-- Use subgraphs for grouping related nodes
-- Test rendering in target platform before committing
-- Keep diagram source in markdown files, not images
-- Version control diagrams with code
-- Update diagrams during code review
-
----
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

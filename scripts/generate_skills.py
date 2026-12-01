@@ -48,15 +48,18 @@ ANTIGRAVITY_RULES_MD = (
 )
 
 JIT_PLAYBOOKS_SECTION_MD = (
-    "\n## 5. JIT Stage Playbooks & Domain Skills\n\n"
-    "- Read `playbook_uri` from `run_status` / `task_detail` or fetch "
-    "`raildeck://playbook/stage/<stage_id>` via MCP `resources/read` to load stage rules JIT.\n"
+    "\n## 5. JIT Stage Playbooks, Cognitive Lenses & Domain Skills\n\n"
+    "- Read `playbook_uri`, `recommended_lens_uris`, and `recommended_skill_uris` from "
+    "`run_status`, `task_detail`, or `get_stage_playbook`, then pull them JIT via MCP "
+    "`resources/read` (`raildeck://playbook/stage/<id>`, `raildeck://playbook/lens/<id>`, "
+    "`raildeck://skill/<id>`).\n"
     "- Load cold playbook tools on demand via `discover_tools(names=[\"get_stage_playbook\", "
     "\"discover_skills\", \"get_skill_playbook\"])` while keeping upfront context minimal.\n"
     "- Builders never receive independent validator rubrics (`#483` isolation); only "
     "validator roles may inspect stage rubrics.\n"
-    "- Inspect playbooks and optional `raildeck-packs` from CLI via "
-    "`rdk playbook list`, `rdk playbook show <id>`, and `rdk packs search <query>`.\n"
+    "- Inspect playbooks, Cognitive Lenses, and optional `raildeck-packs` from CLI via "
+    "`rdk playbook list`, `rdk playbook lenses`, `rdk playbook show <id>`, and "
+    "`rdk packs search <query>`.\n"
 )
 
 

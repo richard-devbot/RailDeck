@@ -1,4 +1,4 @@
-"""Pure-stdlib loader and URI resolver for Raildeck core playbooks, rubrics, and skills.
+"""Pure-stdlib loader and URI resolver for Raildeck playbooks, lenses, rubrics, and skills.
 
 Enforces `#483` anti-leak isolation: validator-only stage rubrics (`rubrics/*.md`) are
 inaccessible unless `caller_role` is in `VALIDATOR_ROLES` (`validator`, `adjudicator`, `redteam`).
@@ -10,6 +10,13 @@ import hashlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+
+from raildeck.playbooks.frontmatter import (
+    PlaybookMeta,
+    extract_tier1_summary,
+    is_validator_only_visibility,
+    parse_frontmatter,
+)
 
 _PLAYBOOKS_ROOT = Path(__file__).resolve().parent
 
@@ -44,9 +51,30 @@ CORE_SKILL_IDS: tuple[str, ...] = (
     "document-release",
 )
 
+COGNITIVE_LENS_IDS: tuple[str, ...] = (
+    "office-hours",
+    "ceo-scope-review",
+    "design-ux-review",
+    "cso-security-audit",
+    "tdd-verification-loop",
+    "canary-release-check",
+    "retro-instinct-harvest",
+)
+
+LENS_STAGE_MAP: dict[str, tuple[str, ...]] = {
+    "office-hours": ("01-transcript", "02-requirements"),
+    "ceo-scope-review": ("02-requirements", "04-planning"),
+    "design-ux-review": ("04-planning", "06-architecture"),
+    "cso-security-audit": ("12-security-threat-model", "06-architecture"),
+    "tdd-verification-loop": ("07-code", "08-testing"),
+    "canary-release-check": ("09-deployment",),
+    "retro-instinct-harvest": ("11-feedback-loop",),
+}
+
 _CANONICAL_STAGE_SET = frozenset(CANONICAL_STAGE_IDS)
 _CORE_ROLE_SET = frozenset(CORE_ROLES)
 _CORE_SKILL_SET = frozenset(CORE_SKILL_IDS)
+_COGNITIVE_LENS_SET = frozenset(COGNITIVE_LENS_IDS)
 
 
 class RubricAccessError(PermissionError):
@@ -54,12 +82,12 @@ class RubricAccessError(PermissionError):
 
 
 class PlaybookNotFoundError(ValueError):
-    """Raised when a requested playbook, role, stage, skill, or URI does not exist."""
+    """Raised when a requested playbook, role, stage, lens, skill, or URI does not exist."""
 
 
 @dataclass(frozen=True, slots=True)
 class PlaybookDoc:
-    """Immutable, SHA-256-fingerprinted playbook, rubric, or skill Markdown document."""
+    """Immutable, SHA-256-fingerprinted playbook, lens, rubric, or skill Markdown document."""
 
     uri: str
     kind: str
@@ -68,6 +96,8 @@ class PlaybookDoc:
     sha256: str
     bytes_len: int
     content: str
+    meta: PlaybookMeta = PlaybookMeta()
+    tier1_summary: str = ""
 
 
 def _assert_validator_role(caller_role: str, target: str) -> str:
@@ -88,7 +118,7 @@ def _extract_title(content: str, fallback: str) -> str:
     return fallback
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=128)
 def _load_markdown(uri: str, kind: str, doc_id: str, rel_path: str) -> PlaybookDoc:
     target = (_PLAYBOOKS_ROOT / rel_path).resolve()
     if not target.is_relative_to(_PLAYBOOKS_ROOT) or not target.is_file():
@@ -96,7 +126,9 @@ def _load_markdown(uri: str, kind: str, doc_id: str, rel_path: str) -> PlaybookD
     raw = target.read_bytes()
     content = raw.decode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
-    title = _extract_title(content, doc_id)
+    meta, body = parse_frontmatter(content)
+    title = _extract_title(body, doc_id)
+    tier1 = extract_tier1_summary(body)
     return PlaybookDoc(
         uri=uri,
         kind=kind,
@@ -105,6 +137,8 @@ def _load_markdown(uri: str, kind: str, doc_id: str, rel_path: str) -> PlaybookD
         sha256=digest,
         bytes_len=len(raw),
         content=content,
+        meta=meta,
+        tier1_summary=tier1,
     )
 
 
@@ -168,6 +202,43 @@ def load_stage_rubric(stage_id: str, *, caller_role: str) -> PlaybookDoc:
     )
 
 
+def load_lens(lens_id: str, *, caller_role: str = "builder") -> PlaybookDoc:
+    """Load one of the 7 Raildeck first-class Cognitive Lenses."""
+    normalized = lens_id.strip().lower()
+    if normalized not in _COGNITIVE_LENS_SET:
+        raise PlaybookNotFoundError(
+            f"Unknown cognitive lens {lens_id!r}; expected one of {list(COGNITIVE_LENS_IDS)}"
+        )
+    doc = _load_markdown(
+        f"raildeck://playbook/lens/{normalized}",
+        "lens",
+        normalized,
+        f"lenses/{normalized}.md",
+    )
+    if is_validator_only_visibility(doc.meta.visibility):
+        _assert_validator_role(caller_role, normalized)
+    return doc
+
+
+def lenses_for_stage(stage_id: str, *, role: str | None = None) -> list[PlaybookDoc]:
+    """Return Cognitive Lenses attached to `stage_id`, optionally filtered by `role`."""
+    canonical = normalize_stage_id(stage_id)
+    role_norm = role.strip().lower() if isinstance(role, str) and role.strip() else None
+    matched: list[PlaybookDoc] = []
+    for lens_id in COGNITIVE_LENS_IDS:
+        try:
+            doc = load_lens(lens_id, caller_role=role_norm or "builder")
+        except RubricAccessError:
+            continue
+        stage_ids = doc.meta.stage_ids or LENS_STAGE_MAP.get(lens_id, ())
+        if canonical not in stage_ids:
+            continue
+        if role_norm is not None and doc.meta.roles and role_norm not in doc.meta.roles:
+            continue
+        matched.append(doc)
+    return matched
+
+
 def load_core_skill(skill_id: str) -> PlaybookDoc:
     """Load one of the 6 distilled Raildeck core workflow skills."""
     normalized = skill_id.strip().lower()
@@ -197,6 +268,7 @@ def _catalog_entry(doc: PlaybookDoc, visibility: str) -> dict[str, str | int]:
 
 def list_playbooks(
     *,
+    include_lenses: bool = True,
     include_rubrics: bool = False,
     caller_role: str = "builder",
 ) -> list[dict[str, str | int]]:
@@ -210,6 +282,14 @@ def list_playbooks(
         entries.append(_catalog_entry(load_core_role(role), "public"))
     for stage_id in CANONICAL_STAGE_IDS:
         entries.append(_catalog_entry(load_stage_playbook(stage_id), "public"))
+    if include_lenses:
+        for lens_id in COGNITIVE_LENS_IDS:
+            try:
+                doc = load_lens(lens_id, caller_role=caller_role)
+            except RubricAccessError:
+                continue
+            is_val = is_validator_only_visibility(doc.meta.visibility)
+            entries.append(_catalog_entry(doc, "validator_only" if is_val else "public"))
     for skill_id in CORE_SKILL_IDS:
         entries.append(_catalog_entry(load_core_skill(skill_id), "public"))
     if include_rubrics:
@@ -228,6 +308,11 @@ def resolve_playbook_uri(uri: str, *, caller_role: str = "builder") -> PlaybookD
         return load_core_role(cleaned.removeprefix("raildeck://playbook/core/"))
     if cleaned.startswith("raildeck://playbook/stage/"):
         return load_stage_playbook(cleaned.removeprefix("raildeck://playbook/stage/"))
+    if cleaned.startswith("raildeck://playbook/lens/"):
+        return load_lens(
+            cleaned.removeprefix("raildeck://playbook/lens/"),
+            caller_role=caller_role,
+        )
     if cleaned.startswith("raildeck://playbook/rubric/"):
         stage = cleaned.removeprefix("raildeck://playbook/rubric/")
         return load_stage_rubric(stage, caller_role=caller_role)
@@ -238,16 +323,20 @@ def resolve_playbook_uri(uri: str, *, caller_role: str = "builder") -> PlaybookD
 
 __all__ = [
     "CANONICAL_STAGE_IDS",
+    "COGNITIVE_LENS_IDS",
     "CORE_ROLES",
     "CORE_SKILL_IDS",
+    "LENS_STAGE_MAP",
     "PlaybookDoc",
     "PlaybookNotFoundError",
     "RubricAccessError",
     "STAGE_TASK_SUFFIXES",
     "VALIDATOR_ROLES",
+    "lenses_for_stage",
     "list_playbooks",
     "load_core_role",
     "load_core_skill",
+    "load_lens",
     "load_operating_standard",
     "load_stage_playbook",
     "load_stage_rubric",

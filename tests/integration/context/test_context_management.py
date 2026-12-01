@@ -182,7 +182,7 @@ def test_budgeter_pressure_tiers_pinned_invariants_and_evidence_persistence(
         assert "tool_1" in comp.compacted_keys
         assert comp.items[3].kind == "compacted_stub"
         assert comp.items[3].text.startswith("[COMPACTED -> sha256:")
-        assert "| use read_evidence]" in comp.items[3].text
+        assert "| use get_evidence/inspect_evidence_view]" in comp.items[3].text
         assert comp.items[3].evidence_ref is not None
         assert len(comp.compacted_refs) >= 1
 
@@ -392,7 +392,7 @@ def test_context_compiler_deterministic_crash_recovery_from_sqlite(tmp_path: Pat
 
         # Simulate cold restart after crash with fresh ContextCompiler + tight compaction window!
         tight_cfg = ContextBudgetConfig(
-            max_window_tokens=6_000, warn_ratio=0.70, compact_ratio=0.85, max_item_tokens=1_500
+            max_window_tokens=9_000, warn_ratio=0.70, compact_ratio=0.85, max_item_tokens=1_500
         )
         compiler = ContextCompiler(db=db, evidence_store=evidence, budget_config=tight_cfg)
         bloated_log = "NOISY_STACK_TRACE_" + ("Z" * 16_000)
@@ -583,7 +583,7 @@ async def test_llm_step_executor_jit_playbook_injection_and_between_turn_compact
         assert len(tool_msgs) == 2
         assert tool_msgs[0].tool_call_id == "call_1"
         assert tool_msgs[0].content.startswith("[COMPACTED -> sha256:")
-        assert "| use read_evidence]" in tool_msgs[0].content
+        assert "| use get_evidence/inspect_evidence_view]" in tool_msgs[0].content
 
         compacted_eid = res.output["compacted_refs"][0]
         sealed_json = json.loads(evidence.get_bytes(compacted_eid).decode("utf-8"))

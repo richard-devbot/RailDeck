@@ -1,9 +1,17 @@
 ---
 id: documentation-templates
+kind: skill
+version: "2.1.0"
 name: documentation-templates
+stage_ids: [03-documentation]
+roles: [builder, validator]
+visibility: all
+stack_tags: [ml, rest, tailwind]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 1200
 license: MIT
 collection: documentation-writing
-stage_ids: [03-documentation]
 description: "Documentation templates and structure guidelines. README, API docs, code comments, and AI-friendly documentation."
 ---
 
@@ -51,8 +59,8 @@ Brief one-line description.
 
 ## Documentation
 
-- [API Reference](./docs/api.md)
-- [Architecture](./docs/architecture.md)
+- API Reference
+- Architecture
 
 ## License
 
@@ -195,3 +203,8 @@ For RAG indexing:
 ---
 
 > **Remember:** Templates are starting points. Adapt to your project's needs.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -43,6 +43,14 @@ EXPECTED_PACK_IDS = {
     "drift-detection",
     "untrusted-pr-gate",
 }
+CORE_SHIPPED_SKILLS = {
+    "plan-eng-review",
+    "code-review-pr",
+    "investigate",
+    "security-owasp",
+    "qa-only",
+    "document-release",
+}
 FORBIDDEN_LEGACY_PATTERNS = (
     r"\brstack\b",
     r"\.rstack",
@@ -56,7 +64,17 @@ FORBIDDEN_LEGACY_PATTERNS = (
     r"CLAUDE_SKILL_DIR",
     r"AskUserQuestion",
     r"cat \[package-local path\]",
+    r"\bCodex\b",
+    r"\bClaude\s+Code\b",
+    r"\bGreptile\b",
+    r"<workspace>",
+    r"<playbook-dir>",
+    r"\ban DecisionQueue\b",
+    r"plugins/[a-z0-9-]+/[a-z0-9-]+/",
+    r"OPERATING-STANDARD\s+§7",
+    r"\bread_evidence\b",
 )
+RELATIVE_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\((?!https?://|mailto:|#|raildeck://)([^)\s]+)\)")
 FORBIDDEN_BINARY_EXTS = {
     ".ttf",
     ".otf",
@@ -98,12 +116,18 @@ def test_packs_catalog_completeness_isolation_and_clean_prose() -> None:
         get_pack("nonexistent-pack")
 
 
-def test_skills_catalog_excludes_arr_and_obsolete_and_serves_real_markdown() -> None:
+def test_skills_catalog_excludes_arr_obsolete_and_core_shadows() -> None:
     skills = list_skills()
-    assert len(skills) >= 80
+    assert len(skills) == 91
     skill_ids = {s["id"] for s in skills}
 
-    all_forbidden = PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS
+    # Reclaimed ECC playbooks present
+    assert {"api-design-principles", "auth-implementation-patterns"} <= skill_ids
+
+    # Zero core-skill shadowing (PB-008)
+    assert skill_ids.isdisjoint(CORE_SHIPPED_SKILLS)
+
+    all_forbidden = PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS | CORE_SHIPPED_SKILLS
     assert skill_ids.isdisjoint(all_forbidden)
     for forbidden in sorted(all_forbidden):
         assert forbidden not in skill_ids
@@ -125,26 +149,45 @@ def test_skills_catalog_excludes_arr_and_obsolete_and_serves_real_markdown() -> 
     assert list_skills(stage="99-nonexistent") == []
 
     assert get_skill("mcp-builder")["license"] == "Apache-2.0"
-    assert get_skill("code-review-pr")["license"] == "MIT"
+    assert get_skill("api-design-principles")["license"] == "MIT"
     assert get_skill("api-security-best-practices")["collection"] == "security-compliance"
 
-    # Every skill has a real, non-empty, SHA-256-verified Markdown body.
+    # Every skill has valid routing metadata and SHA-256-verified Markdown <= 16 KiB.
     for entry in skills:
+        assert entry["routing_tier"] in {"daily", "library"}
+        assert isinstance(entry["stack_tags"], list) and entry["stack_tags"]
         body = get_skill_body(entry["id"])
-        assert len(body.strip()) >= 500
-        assert hashlib.sha256(body.encode("utf-8")).hexdigest() == entry["sha256"]
+        raw = body.encode("utf-8")
+        assert 500 <= len(raw) <= 16_384
+        assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
 
 
-def test_specialists_catalog_and_verified_markdown_bodies() -> None:
+def test_specialists_catalog_expanded_to_61_with_readonly_reviewers() -> None:
     specialists = list_specialists()
-    assert 25 <= len(specialists) <= 45
+    assert len(specialists) == 61
     spec_ids = {s["id"] for s in specialists}
-    assert {"code-reviewer", "security-auditor", "backend-architect", "kubernetes-specialist"} <= (
-        spec_ids
-    )
+    expected_subset = {
+        "code-reviewer",
+        "security-auditor",
+        "backend-architect",
+        "kubernetes-specialist",
+        "llm-architect",
+        "ai-engineer",
+        "staff-engineer",
+        "graphql-architect",
+        "golang-pro",
+        "rust-engineer",
+        "react-specialist",
+        "nextjs-developer",
+        "django-developer",
+        "java-architect",
+        "bounty-hunter",
+        "penetration-tester",
+    }
+    assert expected_subset <= spec_ids
 
     arch_specs = list_specialists(stage="06-architecture")
-    assert len(arch_specs) >= 8
+    assert len(arch_specs) >= 12
     assert list_specialists(stage="06-ARCHITECTURE") == arch_specs
     assert list_specialists(stage="99-nonexistent") == []
 
@@ -153,11 +196,27 @@ def test_specialists_catalog_and_verified_markdown_bodies() -> None:
     reviewer["domain"] = "tampered"
     assert get_specialist("code-reviewer")["domain"] != "tampered"
 
+    # Reviewer safety checks
+    for rev_id in (
+        "accessibility-tester",
+        "architect-reviewer",
+        "bounty-hunter",
+        "penetration-tester",
+    ):
+        rev = get_specialist(rev_id)
+        assert rev["role_class"] == "reviewer"
+        rev_body = get_specialist_body(rev_id)
+        assert "remediate — apply" not in rev_body.lower()
+        assert "before writing tests" not in rev_body.lower()
+
     for spec in specialists:
+        assert spec["routing_tier"] in {"daily", "library"}
+        assert isinstance(spec["stack_tags"], list) and spec["stack_tags"]
         body = get_specialist_body(spec["id"])
+        raw = body.encode("utf-8")
         assert "## Voice" in body or "## Workflow" in body
-        assert len(body.strip()) >= 500
-        assert hashlib.sha256(body.encode("utf-8")).hexdigest() == spec["sha256"]
+        assert 500 <= len(raw) <= 16_384
+        assert hashlib.sha256(raw).hexdigest() == spec["sha256"]
 
     with pytest.raises(KeyError):
         get_specialist("nonexistent-specialist")
@@ -165,10 +224,11 @@ def test_specialists_catalog_and_verified_markdown_bodies() -> None:
         get_specialist_body("nonexistent-specialist")
 
 
-def test_compliance_maps_real_markdown_and_aliases() -> None:
+def test_compliance_maps_real_markdown_frontmatter_and_aliases() -> None:
     iso_full = get_compliance_map("compliance-iso-42001")
     iso_short = get_compliance_map("iso-42001")
     assert iso_full == iso_short
+    assert iso_full.startswith("---\n")
     assert "ISO/IEC 42001:2023" in iso_full
     assert "EvidenceStore" in iso_full
     assert "PolicyBroker" in iso_full
@@ -176,6 +236,7 @@ def test_compliance_maps_real_markdown_and_aliases() -> None:
     nist_full = get_compliance_map("compliance-nist-ai-rmf")
     nist_short = get_compliance_map("nist-ai-rmf")
     assert nist_full == nist_short
+    assert nist_full.startswith("---\n")
     assert "GOVERN" in nist_full
     assert "MEASURE" in nist_full
     assert "EvidenceStore" in nist_full
@@ -195,15 +256,19 @@ def test_sha256_integrity_and_path_traversal_guards() -> None:
         _read_verified_content("/etc/passwd", "0" * 64)
 
 
-def test_content_directory_zero_legacy_leaks_and_zero_binaries() -> None:
+def test_content_directory_154_clean_mds_zero_leaks_zero_dead_links() -> None:
     all_files = sorted(p for p in CONTENT_ROOT.rglob("*") if p.is_file())
-    assert len(all_files) >= 120
+    assert len(all_files) == 154
     for path in all_files:
         assert path.suffix.lower() == ".md", f"Non-Markdown file found: {path}"
         assert path.suffix.lower() not in FORBIDDEN_BINARY_EXTS
         assert path.name != "SKILL.md", f"Unexpected SKILL.md filename: {path}"
-        text = path.read_text(encoding="utf-8")
-        assert len(text.strip()) >= 500, f"Stub file too small: {path}"
+        raw = path.read_bytes()
+        assert 500 <= len(raw) <= 16_384, f"File out of size budget: {path} ({len(raw)} B)"
+        text = raw.decode("utf-8")
+        assert text.startswith("---\n"), f"Missing YAML frontmatter: {path}"
+        assert "## Stop & Escalation Conditions" in text, f"Missing Stop section: {path}"
+        assert not RELATIVE_LINK_RE.search(text), f"Dead relative link in {path}"
         for pattern in FORBIDDEN_LEGACY_PATTERNS:
             assert not re.search(pattern, text, re.I), (
                 f"Legacy leak matching {pattern!r} in {path.relative_to(CONTENT_ROOT)}"
@@ -211,11 +276,11 @@ def test_content_directory_zero_legacy_leaks_and_zero_binaries() -> None:
 
 
 def test_search_catalog_ranking_stage_filter_and_limits() -> None:
-    owasp_hits = search_catalog("security-owasp", limit=5)
-    assert owasp_hits
-    assert owasp_hits[0]["id"] == "security-owasp"
-    assert owasp_hits[0]["kind"] == "skill"
-    assert owasp_hits[0]["score"] >= 100
+    auth_hits = search_catalog("auth-implementation-patterns", limit=5)
+    assert auth_hits
+    assert auth_hits[0]["id"] == "auth-implementation-patterns"
+    assert auth_hits[0]["kind"] == "skill"
+    assert auth_hits[0]["score"] >= 100
 
     k8s_hits = search_catalog("kubernetes", limit=5)
     assert any(h["id"] == "kubernetes-specialist" and h["kind"] == "specialist" for h in k8s_hits)
@@ -236,10 +301,10 @@ def test_verify_spdx_clean_passes_and_checks_manifest_file() -> None:
     report = verify_spdx_clean()
     assert report["ok"] is True
     assert report["pack_count"] == 8
-    assert report["skill_count"] == len(list_skills())
-    assert report["specialist_count"] == len(list_specialists())
+    assert report["skill_count"] == 91
+    assert report["specialist_count"] == 61
     assert report["compliance_map_count"] == 2
-    assert report["excluded_count"] >= len(PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS)
+    assert report["excluded_count"] >= 72
     assert report["content_verified"] is True
     assert set(report["licenses"]).issubset(SPDX_ALLOWLIST)
 
@@ -247,7 +312,7 @@ def test_verify_spdx_clean_passes_and_checks_manifest_file() -> None:
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert "EXCLUDED_AUDIT" in raw
     assert "EXCLUDED_SKILLS" in raw
-    assert (PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS).issubset(
+    assert (PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS | CORE_SHIPPED_SKILLS).issubset(
         set(raw["EXCLUDED_AUDIT"])
     )
 
@@ -295,7 +360,11 @@ def test_packs_wheel_under_1500_kib_zero_deps_zero_binaries_and_zero_core_bloat(
 
         manifest_data = json.loads(zf.read("raildeck_packs/manifest.json").decode("utf-8"))
         wheel_skill_ids = {s["id"] for s in manifest_data["skills"]}
-        assert wheel_skill_ids.isdisjoint(PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS)
+        assert len(wheel_skill_ids) == 91
+        assert len(manifest_data["specialists"]) == 61
+        assert wheel_skill_ids.isdisjoint(
+            PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS | CORE_SHIPPED_SKILLS
+        )
 
     # Verify zero raildeck_packs bytes leak into core raildeck wheel.
     core_dir = tmp_path / "core"

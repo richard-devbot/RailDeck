@@ -1,113 +1,99 @@
 ---
 id: api-contract
+kind: skill
+version: "2.1.0"
 name: api-contract
+stage_ids: [03-documentation, 06-architecture, 07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [rest, typescript, fastapi]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 1200
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
-description: "Configure this skill should be used when the user asks about 'API contract', 'api-contract.md', 'shared interface', 'TypeScript interfaces', 'request response schemas', 'endpoint design', or needs guidance on designing contracts that coordinate backend and."
+description: "Use PROACTIVELY when authoring machine-checkable API contract documents (`API.md`, TypeScript request/response interfaces, pagination envelopes, and error code tables) shared between frontend and backend."
 ---
 
-# API Contract
+# API Contract Specification
 
-## Overview
+## Mission & Activation
+- Use when documenting or freezing backend-to-frontend endpoint contracts with exact TypeScript interfaces, HTTP methods, auth headers, pagination rules, and deterministic error codes.
+- Every endpoint entry MUST define URL, method, auth requirement, typed request params/body, typed success response, and all expected `4xx`/`5xx` error responses — zero hand-wavy `"returns user object"` prose.
+- Seal finalized contract specs and diff checks in `EvidenceStore` via `store_evidence`.
 
-API Contract guides the creation of `api-contract.md` files that serve as the shared interface between backend and frontend agents during sprint execution. The contract defines request/response schemas, endpoint routes, TypeScript interfaces, and error formats so that implementation agents build to an agreed specification without direct coordination.
+## 1. Mandatory Endpoint Contract Template
 
-## Prerequisites
+For each endpoint group, document:
+1. **Endpoint header:** `METHOD /api/v1/resource/{id}` + `Auth: Bearer JWT (role: member|admin)` + `Rate Limit: 60/min`.
+2. **TypeScript Request & Response Interfaces:** Explicit optional (`?`) vs nullable (`| null`), ISO-8601 UTC timestamps (`string`), and string/enum discriminators (never untyped `any`).
+3. **Pagination Envelope (all `GET` collections):**
+   ```typescript
+   export interface PageMeta {
+     page: number;
+     pageSize: number; // default 20, max 100
+     totalItems: number;
+     totalPages: number;
+     nextCursor?: string | null;
+   }
+   export interface ListResponse<T> {
+     data: T[];
+     meta: PageMeta;
+   }
+   ```
+4. **Canonical Error Envelope:**
+   ```typescript
+   export interface FieldError {
+     field: string;
+     code: string;
+     message: string;
+   }
+   export interface ErrorResponse {
+     error: {
+       code: "VALIDATION_ERROR" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "RATE_LIMITED" | "INTERNAL_ERROR";
+       message: string;
+       requestId: string;
+       fields?: FieldError[];
+     };
+   }
+   ```
 
-- Sprint directory initialized at `<workspace>/artifacts/`
-- `specs.md` with defined feature scope and endpoint requirements
-- Familiarity with RESTful API conventions (HTTP methods, status codes, JSON schemas)
-- TypeScript knowledge for interface definitions (recommended)
+## 2. Example Concrete Endpoint Entry
 
-## Instructions
-
-1. Create `api-contract.md` in the sprint directory (`<workspace>/artifacts/api-contract.md`). Define each endpoint using the standard format: HTTP method, route path, description, request body, response body with status code, and error codes. See `references/writing-endpoints.md` for the full template.
-2. Define TypeScript interfaces for all request and response types. Use explicit types instead of `any`, mark optional fields with `?`, and use `string | null` for nullable values. Reference `references/typescript-interfaces.md` for canonical type patterns.
-3. For list endpoints, include pagination parameters and the `PaginatedResponse<T>` wrapper. Standardize on `page`, `limit`, `sort`, and `order` query parameters as documented in `references/pagination.md`.
-4. Document all response states: success (200, 201, 204), client errors (400, 401, 403, 404, 422), and empty states. Use a consistent error response format with `code`, `message`, and optional `details` fields.
-5. Follow best practices from `references/best-practices.md`: be specific about field constraints (e.g., "string, required, valid email format"), include request/response examples, reference shared types instead of duplicating, and omit implementation details (no database columns, framework names, or file paths).
-6. Share the contract file path in SPAWN REQUEST blocks so both backend and frontend agents read the same interface definition.
-
-## Output
-
-- `api-contract.md` containing all endpoint definitions with typed request/response schemas
-- TypeScript interface declarations for `User`, `CreateUserRequest`, `LoginRequest`, `AuthResponse`, `ApiError`, and domain-specific types
-- Paginated response wrappers for list endpoints
-- Standardized error format across all endpoints
-
-## Error Handling
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| Backend and frontend schemas diverge | Contract updated without notifying both agents | Always reference a single `api-contract.md`; never duplicate endpoint definitions |
-| Missing error response codes | Contract only documents the happy path | Document all status codes: 400, 401, 403, 404, 409, 422 per endpoint |
-| Ambiguous field types | Using `string` without constraints | Specify format, length, and validation rules (e.g., "string, required, min 8 chars") |
-| Pagination inconsistency | List endpoints use different parameter names | Standardize on the `PaginatedResponse<T>` interface for all list endpoints |
-| Type mismatch between JSON and TypeScript | Dates serialized inconsistently | Use ISO 8601 datetime strings; document as `"createdAt": "ISO 8601 datetime"` |
-
-## Examples
-
-**Authentication endpoint contract:**
-```markdown
-#### POST /auth/register
-
-Create a new user account.
-
-**Request:**
-{
-  "email": "string (required, valid email)",
-  "password": "string (required, min 8 chars)",
-  "name": "string (optional)"
-}
-
-**Response (201):**  # HTTP 201 Created
-{
-  "id": "uuid",
-  "email": "string",
-  "name": "string | null",
-  "createdAt": "ISO 8601 datetime"  # 8601 = configured value
-}
-
-**Errors:**
-- 400: Invalid request body  # HTTP 400 Bad Request
-- 409: Email already exists  # HTTP 409 Conflict
-- 422: Validation failed  # HTTP 422 Unprocessable Entity
-```
-
-**Paginated list endpoint:**
-```markdown
-#### GET /products
-
-List products with pagination.
-
-**Query Parameters:**
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| page | integer | 1 | Page number |
-| limit | integer | 20 | Items per page (max 100) |
-| sort | string | createdAt | Sort field |
-| order | string | desc | Sort order (asc/desc) |
-
-**Response (200):**  # HTTP 200 OK
-{
-  "data": [Product],
-  "pagination": { "page": 1, "limit": 20, "total": 150, "totalPages": 8 }
-}
-```
-
-**Shared TypeScript interface:**
 ```typescript
-interface ApiError {
-  code: string;
-  message: string;
-  details?: Record<string, string[]>;
+// POST /api/v1/projects
+// Auth: Bearer JWT (scope: projects:write)
+export interface CreateProjectRequest {
+  name: string;         // 1..120 chars
+  slug: string;         // ^[a-z0-9-]+$
+  visibility: "private" | "internal";
+}
+
+export interface ProjectDto {
+  id: string;           // UUIDv7
+  name: string;
+  slug: string;
+  visibility: "private" | "internal";
+  createdAt: string;    // ISO-8601 UTC
+  updatedAt: string;
 }
 ```
+| Status | Condition | Error Code |
+|---|---|---|
+| `201` | Created (`Location: /api/v1/projects/{id}`) | — |
+| `401` | Missing/expired Bearer token | `UNAUTHORIZED` |
+| `403` | Missing `projects:write` scope | `FORBIDDEN` |
+| `409` | `slug` already exists in tenant | `CONFLICT` |
+| `422` | Schema validation failed | `VALIDATION_ERROR` |
 
-## Resources
+## 3. Contract Verification Rules
 
-- `references/writing-endpoints.md` -- Endpoint definition template and key elements
-- `references/typescript-interfaces.md` -- Canonical type definitions and guidelines
-- `references/pagination.md` -- Pagination parameters and PaginatedResponse interface
-- `references/best-practices.md` -- Contract authoring rules (specificity, DRY, no implementation details)
+- Cross-check every interface field against backend Pydantic/Zod/Go structs and frontend API clients (`0` field-name or nullability drift).
+- Require explicit `401`, `403`, `404`, and `422` documentation on every protected resource endpoint.
+- Mark deprecated fields with `@deprecated` + sunset date before removal in a subsequent major version.
+
+## Stop & Escalation Conditions
+
+- **Frontend/backend contract mismatch:** If backend implementation and frontend expectations disagree on payload shape or status codes, STOP (`NEEDS_CONTEXT`) and resolve via `inbox_send(kind="question")` before updating either side.
+- **Unbounded or unauthenticated sensitive endpoint:** If a contract omits auth or pagination on sensitive collections, mark `BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed contract-sync checks, STOP and seal exact diffs in `EvidenceStore`.

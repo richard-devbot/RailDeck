@@ -1,9 +1,17 @@
 ---
 id: aws-cost-optimizer
+kind: skill
+version: "2.1.0"
 name: aws-cost-optimizer
+stage_ids: [09-deployment]
+roles: [builder, validator]
+visibility: all
+stack_tags: [aws]
+routing_tier: library
+output_schema: deployment_report.json
+token_budget: 1800
 license: MIT
 collection: devops-deployment
-stage_ids: [09-deployment]
 description: "Comprehensive AWS cost analysis and optimization recommendations using AWS CLI and Cost Explorer"
 ---
 
@@ -169,7 +177,7 @@ aws cloudwatch get-metric-statistics \
 
 ## Integration with Kiro CLI
 
-This skill works seamlessly with Kiro CLI's AWS integration:
+This skill works direct with Kiro CLI's AWS integration:
 
 ```bash
 # Use Kiro to analyze costs
@@ -192,3 +200,8 @@ kiro-cli chat "Create a cost optimization plan using aws-cost-optimizer"
 - [AWS Cost Optimization Best Practices](https://aws.amazon.com/pricing/cost-optimization/)
 - [AWS Well-Architected Framework - Cost Optimization](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html)
 - [AWS Cost Explorer API](https://docs.aws.amazon.com/cost-management/latest/APIReference/Welcome.html)
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,15 +1,25 @@
 ---
 id: authentication-validator
+kind: skill
+version: "2.1.0"
 name: authentication-validator
+stage_ids: [12-security-threat-model, 13-compliance-checker]
+roles: [builder, validator]
+visibility: all
+stack_tags: [compliance, rest, security]
+routing_tier: library
+output_schema: threat_model.json
+token_budget: 1000
 license: MIT
 collection: security-compliance
-stage_ids: [12-security-threat-model, 13-compliance-checker]
-description: "This skill enables Codex to validate authentication implementations against security best practices and industry standards. It analyzes various authentication methods, including JWT, OAuth, session-based authentication, and API keys."
+description: "This skill enables the agent to validate authentication implementations against security best practices and industry standards. It analyzes various authentication methods, including JWT, OAuth, session-based authentication, and API keys."
 ---
+
+# Authentication Validator
 
 ## Overview
 
-This skill allows Codex to assess the security of authentication mechanisms in a system or application. It provides a detailed report highlighting potential vulnerabilities and offering recommendations for improvement based on established security principles.
+This skill allows the agent to assess the security of authentication mechanisms in a system or application. It provides a detailed report highlighting potential vulnerabilities and offering recommendations for improvement based on established security principles.
 
 ## How It Works
 
@@ -54,3 +64,8 @@ The skill will:
 ## Integration
 
 This skill can be used in conjunction with other security-related plugins to provide a comprehensive security assessment of an application. For example, it can be used alongside a code analysis plugin to identify potential code-level vulnerabilities related to authentication.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,9 +1,17 @@
 ---
 id: broken-authentication
+kind: skill
+version: "2.1.0"
 name: broken-authentication
+stage_ids: [12-security-threat-model, 13-compliance-checker]
+roles: [builder, validator]
+visibility: all
+stack_tags: [compliance, security]
+routing_tier: library
+output_schema: threat_model.json
+token_budget: 3400
 license: MIT
 collection: security-compliance
-stage_ids: [12-security-threat-model, 13-compliance-checker]
 description: "This skill should be used when the user asks to 'test for broken authentication vulnerabilities', 'assess session management security', 'perform credential stuffing tests', 'evaluate password policies', 'test for session fixation', or 'identify."
 ---
 
@@ -91,7 +99,6 @@ Test for username enumeration vulnerabilities:
 # Compare responses for valid vs invalid usernames
 # Invalid: "Invalid username" vs Valid: "Invalid password"
 # Check timing differences, response codes, registration messages
-```
 
 # Password reset
 "Email sent if account exists" (secure)
@@ -475,3 +482,8 @@ https://target.com/reset?token=a1b2c3d4e5f6&email=admin@example.com
 | Session analysis inconclusive | Collect 1000+ tokens; use statistical tools; check for timestamps; compare accounts |
 | MFA cannot be bypassed | Document as secure; test backup/recovery mechanisms; check MFA fatigue; verify enrollment |
 | Account lockout prevents testing | Request multiple test accounts; test threshold first; use slower timing |
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,9 +1,17 @@
 ---
 id: cost-optimization
+kind: skill
+version: "2.1.0"
 name: cost-optimization
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 2000
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
 description: "Optimize cloud costs through resource rightsizing, tagging strategies, reserved instances, and spending analysis. Use when reducing cloud expenses, analyzing infrastructure costs, or implementing c..."
 ---
 
@@ -21,7 +29,7 @@ Strategies and patterns for optimizing cloud costs across AWS, Azure, and GCP.
 - Clarify goals, constraints, and required inputs.
 - Apply relevant best practices and validate outcomes.
 - Provide actionable steps and verification.
-- If detailed examples are required, open `resources/implementation-playbook.md`.
+- If detailed examples are required, open the inline reference patterns above.
 
 ## Purpose
 
@@ -178,7 +186,7 @@ resource "aws_instance" "example" {
 }
 ```
 
-**Reference:** See `references/tagging-standards.md`
+**Reference:** See the inline reference patterns above
 
 ## Cost Monitoring
 
@@ -281,10 +289,15 @@ resource "aws_cloudwatch_metric_alarm" "cpu_high" {
 
 ## Reference Files
 
-- `references/tagging-standards.md` - Tagging conventions
-- `assets/cost-analysis-template.xlsx` - Cost analysis spreadsheet
+- the inline reference patterns above - Tagging conventions
+- the inline reference patterns above - Cost analysis spreadsheet
 
 ## Related Skills
 
 - `terraform-module-library` - For resource provisioning
 - `multi-cloud-architecture` - For cloud selection
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,4 +1,4 @@
-"""JIT Context Pack Compiler with playbook injection, OKF recall, and crash recovery (L4)."""
+"""JIT Context Pack Compiler with playbook, lens, skill routing, OKF, and crash recovery (L4)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from raildeck.contracts import (
     InboxMessage,
     canonical_sha256,
 )
+from raildeck.contracts.limits import DEFAULT_LIMIT_REGISTRY
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.okf_fts5 import OkfKnowledgeStore, OkfSearchHit
@@ -33,6 +34,12 @@ from raildeck.runtime.context.budgeter import (
     ContextBudgeter,
     ContextItem,
     PressureLevel,
+    estimate_tokens,
+)
+from raildeck.runtime.context.skill_router import (
+    DomainSkillRouter,
+    RoutedExpertise,
+    RoutingRequest,
 )
 
 if TYPE_CHECKING:
@@ -62,6 +69,7 @@ class ContextCompileRequest:
     constraints: tuple[str, ...] = ()
     unread_messages: tuple[InboxMessage, ...] = ()
     extra_items: tuple[ContextItem, ...] = ()
+    stack_tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,19 @@ class CompiledContextPack:
     playbook_uris: tuple[str, ...]
     pack_sha256: str
     warnings: tuple[str, ...] = ()
+    recommended_lens_uris: tuple[str, ...] = ()
+    recommended_skill_uris: tuple[str, ...] = ()
+    detected_stack_tags: tuple[str, ...] = ()
+
+
+def _resolve_stack_tags(explicit: tuple[str, ...], workspace: str) -> tuple[str, ...]:
+    if explicit:
+        return explicit
+    if not workspace:
+        return ()
+    from raildeck.runtime.stages.stack_probe import detect_stack_tags
+
+    return detect_stack_tags(workspace)
 
 
 def _normalize_role(role: str | AgentRole) -> str:
@@ -84,8 +105,7 @@ def _normalize_role(role: str | AgentRole) -> str:
 
 def _load_playbooks(stage_id: str, role_str: str) -> tuple[list[ContextItem], tuple[str, ...]]:
     core_name = (
-        "orchestrator"
-        if role_str == "orchestrator"
+        "orchestrator" if role_str == "orchestrator"
         else ("validator" if role_str in RUBRIC_ALLOWED_ROLES else "builder")
     )
     docs: list[tuple[str, str, PlaybookDoc]] = [
@@ -103,6 +123,31 @@ def _load_playbooks(stage_id: str, role_str: str) -> tuple[list[ContextItem], tu
         for k, kind, d in docs
     ]
     return items, tuple(d.uri for _, _, d in docs)
+
+
+def _inject_routed_expertise(routed: RoutedExpertise, budget_tokens: int) -> list[ContextItem]:
+    """Progressive Tier-2 full -> Tier-1 compact card + URI -> URI-only injection."""
+    items: list[ContextItem] = []
+    spent = 0
+    for doc in (*routed.lenses, *routed.skills):
+        is_lens = doc.kind == "lens"
+        kind = "cognitive_lens" if is_lens else "domain_skill"
+        key = f"{'lens' if is_lens else 'skill'}:{doc.id}"
+        header = f"## {doc.title} [{doc.uri}] (sha256:{doc.sha256[:12]})"
+        full_text = f"{header}\n{doc.content}"
+        full_tok = estimate_tokens(full_text)
+        if spent + full_tok <= budget_tokens:
+            items.append(ContextItem(key, kind, full_text, pinned=False))
+            spent += full_tok
+            continue
+        if doc.tier1_summary:
+            pull = f"Pull full protocol via resources/read: {doc.uri}"
+            card = f"{header}\n{doc.tier1_summary}\n{pull}"
+            card_tok = estimate_tokens(card)
+            if spent + card_tok <= budget_tokens:
+                items.append(ContextItem(key, kind, card, pinned=False))
+                spent += card_tok
+    return items
 
 
 def _is_rubric_record(rec: EvidenceRecord) -> bool:
@@ -126,14 +171,13 @@ def _is_rubric_row(eid: str, kind: str, meta_raw: str, store: EvidenceStore | No
 
 def _load_run_task_items(
     db: KernelDatabase, req: ContextCompileRequest
-) -> tuple[list[ContextItem], str]:
+) -> tuple[list[ContextItem], str, str]:
     items: list[ContextItem] = []
     workspace = req.workspace_root
     run_row = db.query_one("SELECT * FROM runs WHERE run_id = ?", (req.run_id,))
     task_row = db.query_one("SELECT * FROM tasks WHERE task_id = ?", (req.task_id,))
-    obj = [req.task_objective] if req.task_objective else (
-        [str(task_row["title"])] if task_row is not None else []
-    )
+    objective = req.task_objective or (str(task_row["title"]) if task_row is not None else "")
+    obj = [objective] if objective else []
     if run_row is not None:
         workspace = workspace or str(run_row["workspace_root"])
         obj.append(f"Run: {req.run_id} | Stage: {req.stage_id} | Spec: {run_row['spec_digest']}")
@@ -141,8 +185,9 @@ def _load_run_task_items(
         items.append(ContextItem("task_objective", "task_objective", "\n".join(obj), pinned=True))
     constraints = list(req.constraints)
     if run_row is not None:
-        auto, iso = run_row["autonomy_level"], run_row["isolation_tier"]
-        constraints.append(f"Autonomy: {auto} | Isolation: {iso}")
+        constraints.append(
+            f"Autonomy: {run_row['autonomy_level']} | Isolation: {run_row['isolation_tier']}"
+        )
     if task_row is not None:
         ceiling = json.loads(str(task_row["budget_ceiling_json"]))
         eff = ",".join(sorted(str(e) for e in ceiling.get("allowed_effects", ())))
@@ -150,7 +195,7 @@ def _load_run_task_items(
     if constraints:
         body = "Active Constraints:\n" + "\n".join(f"- {c}" for c in constraints)
         items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
-    return items, workspace
+    return items, workspace, objective
 
 
 def _format_dor_row(r: sqlite3.Row) -> str:
@@ -266,11 +311,17 @@ def _load_okf_item(
 
 
 def _pack_digest(
-    req: ContextCompileRequest, role: str, uris: tuple[str, ...], blocks: tuple[ContextItem, ...]
+    req: ContextCompileRequest,
+    role: str,
+    uri_groups: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]],
+    blocks: tuple[ContextItem, ...],
 ) -> str:
+    uris, lens_uris, skill_uris = uri_groups
     return canonical_sha256({
         "run_id": req.run_id, "task_id": req.task_id, "stage_id": req.stage_id, "role": role,
         "playbook_uris": list(uris),
+        "recommended_lens_uris": list(lens_uris),
+        "recommended_skill_uris": list(skill_uris),
         "blocks": [
             (b.key, b.kind, b.pinned, b.text, b.evidence_ref.evidence_id if b.evidence_ref else "")
             for b in blocks
@@ -293,6 +344,7 @@ class ContextCompiler:
         self._evidence_store = evidence_store
         self._okf_store = okf_store
         self._budget_config = budget_config if budget_config is not None else ContextBudgetConfig()
+        self._router = DomainSkillRouter()
 
     def compile(
         self, run_id: str, task_id: str, stage_id: str, role: str | AgentRole
@@ -303,25 +355,33 @@ class ContextCompiler:
     def compile_request(
         self, request: ContextCompileRequest, *,
         db: KernelDatabase | None = None, evidence_store: EvidenceStore | None = None,
+        routed_budget_tokens: int | None = None,
     ) -> CompiledContextPack:
         """Compile from a full `ContextCompileRequest` with optional store overrides."""
         active_db = db if db is not None else self._db
         active_ev = evidence_store if evidence_store is not None else self._evidence_store
         role_str = _normalize_role(request.role)
         items, uris = _load_playbooks(request.stage_id, role_str)
-        workspace = request.workspace_root
+        workspace, objective = request.workspace_root, request.task_objective
         if active_db is not None:
-            rt_items, workspace = _load_run_task_items(active_db, request)
+            rt_items, workspace, objective = _load_run_task_items(active_db, request)
             items.extend(rt_items)
             items.extend(_load_dor_and_gates(active_db, request.run_id))
             items.extend(_load_recovery_items(active_db, request, role_str, active_ev))
         else:
-            if request.task_objective:
-                obj = f"Task Objective:\n{request.task_objective}"
-                items.append(ContextItem("task_objective", "task_objective", obj, pinned=True))
+            if objective:
+                obj_txt = f"Task Objective:\n{objective}"
+                items.append(ContextItem("task_objective", "task_objective", obj_txt, pinned=True))
             if request.constraints:
                 body = "Active Constraints:\n" + "\n".join(f"- {c}" for c in request.constraints)
                 items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
+        stack_tags = _resolve_stack_tags(request.stack_tags, workspace)
+        route_req = RoutingRequest(request.stage_id, role_str, stack_tags, objective)
+        routed = self._router.route(route_req)
+        exp_budget = DEFAULT_LIMIT_REGISTRY.get("routed_expertise_budget_tokens").resolve(
+            call_value=routed_budget_tokens
+        )
+        items.extend(_inject_routed_expertise(routed, exp_budget))
         if inbox_item := _load_inbox_item(active_db, request):
             items.append(inbox_item)
         if self._okf_store is not None and (
@@ -329,15 +389,16 @@ class ContextCompiler:
         ):
             items.append(okf_item)
         items.extend(request.extra_items)
-
         compacted = ContextBudgeter(
             self._budget_config, evidence_store=active_ev, run_id=request.run_id
         ).compact_items(items)
         system_prompt = "\n\n".join(b.text for b in compacted.items if b.kind in _PLAYBOOK_KINDS)
-        digest = _pack_digest(request, role_str, uris, compacted.items)
+        uri_groups = (uris, routed.lens_uris, routed.skill_uris)
+        digest = _pack_digest(request, role_str, uri_groups, compacted.items)
         return CompiledContextPack(
             system_prompt, compacted.items, compacted.total_tokens, compacted.pressure,
             compacted.compacted_refs, uris, digest, compacted.warnings,
+            routed.lens_uris, routed.skill_uris, routed.detected_stack_tags,
         )
 
     def compile_for_step(

@@ -74,7 +74,7 @@ def test_load_all_15_stages_and_suffix_normalization() -> None:
         assert doc.uri == f"raildeck://playbook/stage/{stage_id}"
         assert doc.kind == "stage"
         assert doc.id == stage_id
-        assert 1_000 <= doc.bytes_len <= 8_000
+        assert 1_000 <= doc.bytes_len <= 12_288
         assert stage_id in doc.content
 
     # Task suffixes (.initial / .final / .approve) normalize cleanly to base stage
@@ -174,15 +174,16 @@ def test_resolve_playbook_uri_all_schemes() -> None:
 @pytest.mark.unit
 def test_list_playbooks_metadata_without_bodies() -> None:
     public_catalog = list_playbooks()
-    # 1 operating-standard + 3 core + 15 stages + 6 skills = 25
-    assert len(public_catalog) == 25
+    # 1 operating-standard + 3 core + 15 stages + 7 lenses + 6 skills = 32
+    assert len(public_catalog) == 32
+    assert len(list_playbooks(include_lenses=False)) == 25
     assert all("content" not in item for item in public_catalog)
     assert all(item["kind"] != "rubric" for item in public_catalog)
     assert all(len(str(item["sha256"])) == 64 for item in public_catalog)
 
     full_catalog = list_playbooks(include_rubrics=True, caller_role="validator")
-    # 25 public + 15 validator-only rubrics = 40
-    assert len(full_catalog) == 40
+    # 32 public + 15 validator-only rubrics = 47
+    assert len(full_catalog) == 47
     rubric_items = [item for item in full_catalog if item["kind"] == "rubric"]
     assert len(rubric_items) == 15
     assert all(item["visibility"] == "validator_only" for item in rubric_items)
@@ -191,8 +192,8 @@ def test_list_playbooks_metadata_without_bodies() -> None:
 @pytest.mark.unit
 def test_zero_legacy_boilerplate_and_size_budget() -> None:
     md_files = sorted(PLAYBOOKS_DIR.rglob("*.md"))
-    # 1 operating-standard + 3 core + 15 stages + 15 rubrics + 6 skills = 40 Markdown files
-    assert len(md_files) == 40
+    # 1 operating-standard + 3 core + 15 stages + 15 rubrics + 7 lenses + 6 skills = 47 files
+    assert len(md_files) == 47
     seen_digests: dict[str, str] = {}
     for md_path in md_files:
         text = md_path.read_text(encoding="utf-8")

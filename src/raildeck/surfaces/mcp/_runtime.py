@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import secrets
 from pathlib import Path
 from typing import Any
 
-from raildeck.surfaces.mcp.catalog import (
-    load_optional_packs_catalog,
-    search_skills_and_packs,
+import raildeck.surfaces.mcp.catalog as mcp_catalog
+from raildeck.surfaces.mcp.playbook_resources import (
+    handle_playbook_tool,
+    read_playbook_resource,
+    recommend_for_stage,
+    stage_playbook_uri,
 )
 from raildeck.surfaces.mcp.registry import HUMAN_ONLY_FORBIDDEN_TOOLS, TOOL_REGISTRY
 
@@ -20,53 +22,6 @@ _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) |
 )
 _MCP_ENVELOPE_RESERVE = 1024
 _MIN_DELIVERY_BUDGET = 4096
-
-
-def _stage_playbook_uri(stage: str | None) -> str | None:
-    if not isinstance(stage, str) or not stage.strip():
-        return None
-    from raildeck.playbooks.loader import PlaybookNotFoundError, normalize_stage_id
-
-    try:
-        canonical = normalize_stage_id(stage)
-    except PlaybookNotFoundError:
-        canonical = stage.strip().lower()
-    return f"raildeck://playbook/stage/{canonical}"
-
-
-def _fetch_pack_markdown(entry_id: str, kind: str) -> dict[str, Any]:
-    packs_mod = load_optional_packs_catalog()
-    if packs_mod is None:
-        raise ValueError(
-            f"Optional package raildeck-packs is required for {kind} {entry_id!r} "
-            "(install with: pip install raildeck[packs])."
-        )
-    if kind == "skill":
-        meta = packs_mod.get_skill(entry_id)
-        eid, title = str(meta["id"]), str(meta.get("name") or meta["id"])
-        body, uri = str(packs_mod.get_skill_body(entry_id)), f"raildeck://skill/{eid}"
-    elif kind == "specialist":
-        meta = packs_mod.get_specialist(entry_id)
-        eid, title = str(meta["id"]), str(meta.get("name") or meta["id"])
-        body = str(packs_mod.get_specialist_body(entry_id))
-        uri = f"raildeck://playbook/specialist/{eid}"
-    elif kind == "compliance":
-        eid = title = entry_id.strip()
-        body = str(packs_mod.get_compliance_map(entry_id))
-        uri = f"raildeck://playbook/compliance/{eid}"
-    else:
-        raise ValueError(f"Unsupported skill playbook kind: {kind!r}")
-    raw = body.encode("utf-8")
-    return {
-        "id": eid,
-        "kind": kind,
-        "source": "raildeck-packs",
-        "uri": uri,
-        "title": title,
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "bytes_len": len(raw),
-        "content": body,
-    }
 
 
 def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
@@ -224,55 +179,25 @@ class LazyMcpRuntime:
         raise KeyError(f"No handler registered for tool {name}")
 
     def _playbook_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        import raildeck.playbooks.loader as pl
-
-        if name == "get_stage_playbook":
-            role = str(args.get("role") or "builder").strip().lower()
-            doc, std = pl.load_stage_playbook(str(args["stage_id"])), pl.load_operating_standard()
-            out: dict[str, Any] = {
-                "stage_id": doc.id,
-                "role": role,
-                "playbook_uri": doc.uri,
-                "title": doc.title,
-                "sha256": doc.sha256,
-                "bytes_len": doc.bytes_len,
-                "content": doc.content,
-                "operating_standard": {"uri": std.uri, "title": std.title, "sha256": std.sha256},
-                "rubric_included": False,
-            }
-            if role in pl.VALIDATOR_ROLES:
-                rub = pl.load_stage_rubric(doc.id, caller_role=role)
-                out["rubric_included"] = True
-                out["rubric"] = {
-                    "uri": rub.uri, "title": rub.title,
-                    "sha256": rub.sha256, "content": rub.content,
-                }
-            return out
-        if name == "discover_skills":
-            raw_st = args.get("stage")
-            stage = raw_st.strip() if isinstance(raw_st, str) and raw_st.strip() else None
-            return search_skills_and_packs(
-                str(args.get("query") or ""), stage=stage, limit=int(args.get("limit") or 10)
-            )
-        skill_id = str(args["skill_id"]).strip()
-        kind = str(args.get("kind") or "skill").strip().lower()
-        if kind == "skill" and skill_id.lower() in pl.CORE_SKILL_IDS:
-            sdoc = pl.load_core_skill(skill_id)
-            return {
-                "id": sdoc.id, "kind": "skill", "source": "core", "uri": sdoc.uri,
-                "title": sdoc.title, "sha256": sdoc.sha256,
-                "bytes_len": sdoc.bytes_len, "content": sdoc.content,
-            }
-        return _fetch_pack_markdown(skill_id, kind)
+        return handle_playbook_tool(
+            name,
+            args,
+            self.workspace_root,
+            packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
+        )
 
     def _workflow_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import TaskState
 
         if name == "task_detail":
             task = self._tasks.get_task(str(args["task_id"]))
+            recs = recommend_for_stage(
+                self.workspace_root, task.stage, task.role.value, task.title
+            )
             out: dict[str, Any] = {
                 "task": task.model_dump(mode="json"),
-                "playbook_uri": _stage_playbook_uri(task.stage),
+                "playbook_uri": stage_playbook_uri(task.stage),
+                **recs,
             }
             if args.get("include_attempts"):
                 out["attempts"] = [
@@ -301,11 +226,13 @@ class LazyMcpRuntime:
         counts: dict[str, int] = {}
         for t in tasks:
             counts[t.state.value] = counts.get(t.state.value, 0) + 1
+        recs = recommend_for_stage(self.workspace_root, run.stage, "builder")
         base: dict[str, Any] = {
             "run_id": run.run_id,
             "state": run.state.value,
             "stage": run.stage,
-            "playbook_uri": _stage_playbook_uri(run.stage),
+            "playbook_uri": stage_playbook_uri(run.stage),
+            **recs,
             "revision": run.revision,
             "autonomy_level": run.autonomy_level.value,
             "task_counts": counts,
@@ -518,31 +445,6 @@ class LazyMcpRuntime:
         row = self._db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC LIMIT 1")
         return None if row is None else str(row["run_id"])
 
-    def _read_playbook_resource(self, uri: str) -> dict[str, Any]:
-        from raildeck.playbooks.loader import PlaybookNotFoundError, resolve_playbook_uri
-
-        def _md(res_uri: str, text: str, meta: dict[str, Any]) -> dict[str, Any]:
-            item = {"uri": res_uri, "mimeType": "text/markdown", "text": text, "_meta": meta}
-            return {"contents": [item]}
-
-        for prefix, kind in (
-            ("raildeck://playbook/specialist/", "specialist"),
-            ("raildeck://playbook/compliance/", "compliance"),
-        ):
-            if uri.startswith(prefix):
-                item = _fetch_pack_markdown(uri.removeprefix(prefix), kind)
-                meta = {"sha256": item["sha256"], "kind": kind, "source": "raildeck-packs"}
-                return _md(uri, item["content"], meta)
-        try:
-            doc = resolve_playbook_uri(uri, caller_role="builder")
-            return _md(doc.uri, doc.content, {"sha256": doc.sha256, "kind": doc.kind, "id": doc.id})
-        except PlaybookNotFoundError:
-            if not uri.startswith("raildeck://skill/"):
-                raise
-            item = _fetch_pack_markdown(uri.removeprefix("raildeck://skill/"), "skill")
-            meta = {"sha256": item["sha256"], "kind": "skill", "source": "raildeck-packs"}
-            return _md(uri, item["content"], meta)
-
     def read_resource(self, uri: str) -> dict[str, Any]:
         if uri == GATE_REVIEW_UI_URI:
             html = (
@@ -555,7 +457,9 @@ class LazyMcpRuntime:
                 "contents": [{"uri": uri, "mimeType": "text/html+mcp", "text": html, "_meta": meta}]
             }
         if uri.startswith(("raildeck://playbook/", "raildeck://skill/")):
-            return self._read_playbook_resource(uri)
+            return read_playbook_resource(
+                uri, packs_loader=lambda: mcp_catalog.load_optional_packs_catalog()
+            )
         self.ensure()
         if uri.startswith("raildeck://evidence/"):
             raw = self._evidence.get_bytes(uri.removeprefix("raildeck://evidence/"))

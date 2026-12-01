@@ -1,9 +1,17 @@
 ---
 id: roadmap-communicator
+kind: skill
+version: "2.1.0"
 name: roadmap-communicator
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 1000
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Use when preparing roadmap narratives, release notes, changelogs, or stakeholder updates tailored for executives, engineering teams, and customers."
 ---
 
@@ -34,7 +42,7 @@ Use this skill for:
 - Best for outcome-led planning and cross-team alignment.
 - Groups initiatives by problem space or strategic objective.
 
-See `references/roadmap-templates.md` for templates.
+See the inline reference patterns above for templates.
 
 ## Stakeholder Update Patterns
 
@@ -52,7 +60,7 @@ See `references/roadmap-templates.md` for templates.
 - What is available now vs upcoming
 - Clear expectation setting
 
-See `references/communication-templates.md` for reusable templates.
+See the inline reference patterns above for reusable templates.
 
 ## Release Notes Guidance
 
@@ -94,3 +102,8 @@ Features:
 - [ ] Terminology is consistent across artifacts.
 - [ ] Risks and dependencies are not hidden.
 - [ ] Next actions and owners are specified.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

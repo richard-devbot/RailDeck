@@ -18,6 +18,9 @@ PINNED_INVARIANT_KINDS: frozenset[str] = frozenset({
     "task_objective", "constraints", "dor_decisions", "gate_digest",
 })
 EVICTABLE_PRIORITY_KINDS: frozenset[str] = frozenset({"tool_output", "log", "prior_turn"})
+SECONDARY_EVICTION_KINDS: frozenset[str] = frozenset(
+    {"domain_skill", "cognitive_lens", "advisory_okf"}
+)
 _COMPACTED_PREFIX = "[COMPACTED -> sha256:"
 
 
@@ -133,18 +136,28 @@ def _seal_to_stub(
     else:
         evidence_id = f"ev_{digest}"
     ref = EvidenceRef(kind="retained-evidence", evidence_id=evidence_id)
-    stub = f"{_COMPACTED_PREFIX}{digest} | {len(raw_bytes)}B | use read_evidence]"
+    uri_hint = f" | uri={meta['uri']}" if meta.get("uri") else ""
+    stub = (
+        f"{_COMPACTED_PREFIX}{digest} | {len(raw_bytes)}B"
+        f"{uri_hint} | use get_evidence/inspect_evidence_view]"
+    )
     return stub, ref
 
 
 def _eviction_order(items: Sequence[ContextItem]) -> list[int]:
     primary: list[int] = []
     secondary: list[int] = []
+    tertiary: list[int] = []
     for idx, item in enumerate(items):
         if item.pinned or item.text.startswith(_COMPACTED_PREFIX):
             continue
-        (primary if item.kind in EVICTABLE_PRIORITY_KINDS else secondary).append(idx)
-    return primary + secondary
+        if item.kind in EVICTABLE_PRIORITY_KINDS:
+            primary.append(idx)
+        elif item.kind in SECONDARY_EVICTION_KINDS:
+            secondary.append(idx)
+        else:
+            tertiary.append(idx)
+    return primary + secondary + tertiary
 
 
 def compact_items(
@@ -178,9 +191,13 @@ def compact_items(
         item = working[idx]
         if current_tokens < cfg.compact_threshold and item.tokens <= cfg.max_item_tokens:
             continue
-        stub, ref = _seal_to_stub(
-            item.text, {"key": item.key, "item_kind": item.kind}, evidence_store, run_id
-        )
+        meta = {"key": item.key, "item_kind": item.kind}
+        if item.kind in {"cognitive_lens", "domain_skill"} and "[raildeck://" in item.text:
+            start = item.text.index("[raildeck://") + 1
+            end = item.text.find("]", start)
+            if end > start:
+                meta["uri"] = item.text[start:end]
+        stub, ref = _seal_to_stub(item.text, meta, evidence_store, run_id)
         replacement = ContextItem(
             key=item.key, kind="compacted_stub", text=stub, pinned=False, evidence_ref=ref
         )

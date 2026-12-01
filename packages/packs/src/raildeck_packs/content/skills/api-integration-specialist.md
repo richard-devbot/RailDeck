@@ -1,9 +1,17 @@
 ---
 id: api-integration-specialist
+kind: skill
+version: "2.1.0"
 name: api-integration-specialist
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [graphql, rest, security]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 2600
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Expert in integrating third-party APIs with proper authentication, error handling, rate limiting, and retry logic. Use when integrating REST APIs, GraphQL endpoints, webhooks, or external services."
 ---
 
@@ -378,3 +386,8 @@ async function sendSMS(to, body) {
 - Check network connectivity
 
 When integrating APIs, prioritize security, reliability, and maintainability. Always test error scenarios and edge cases before production deployment.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

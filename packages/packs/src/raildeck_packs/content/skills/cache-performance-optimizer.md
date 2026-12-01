@@ -1,15 +1,25 @@
 ---
 id: cache-performance-optimizer
+kind: skill
+version: "2.1.0"
 name: cache-performance-optimizer
+stage_ids: [08-testing, 14-cost-estimation]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: test_report.json
+token_budget: 1000
 license: MIT
 collection: performance-monitoring
-stage_ids: [08-testing, 14-cost-estimation]
-description: "This skill enables Codex to analyze and improve application caching strategies. It optimizes cache hit rates, TTL configurations, cache key design, and invalidation strategies."
+description: "This skill enables the agent to analyze and improve application caching strategies. It optimizes cache hit rates, TTL configurations, cache key design, and invalidation strategies."
 ---
+
+# Cache Performance Optimizer
 
 ## Overview
 
-This skill empowers Codex to diagnose and resolve caching-related performance issues. It guides users through a comprehensive optimization process, ensuring efficient use of caching resources.
+This skill empowers the agent to diagnose and resolve caching-related performance issues. It guides users through a comprehensive optimization process, ensuring efficient use of caching resources.
 
 ## How It Works
 
@@ -51,3 +61,8 @@ The skill will:
 ## Integration
 
 This skill can integrate with code analysis tools to automatically identify caching implementations and configuration. It can also work with monitoring tools to track cache hit rates and performance metrics.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

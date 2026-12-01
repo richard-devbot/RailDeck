@@ -1,9 +1,17 @@
 ---
 id: api-design
+kind: skill
+version: "2.1.0"
 name: api-design
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [rest]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 3600
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "REST API design patterns including resource naming, status codes, pagination, filtering, error responses, versioning, and rate limiting for production APIs."
 ---
 
@@ -524,3 +532,8 @@ Before shipping a new endpoint:
 - [ ] Response does not leak internal details (stack traces, SQL errors)
 - [ ] Consistent naming with existing endpoints (camelCase vs snake_case)
 - [ ] Documented (OpenAPI/Swagger spec updated)
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

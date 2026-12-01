@@ -362,7 +362,7 @@ def test_cli_playbook_and_packs_subcommands_and_cold_start() -> None:
     )
     assert pb_list.returncode == 0, pb_list.stderr
     listed = json.loads(pb_list.stdout)
-    assert listed["ok"] is True and listed["count"] == 25
+    assert listed["ok"] is True and listed["count"] == 32
 
     pb_builder = subprocess.run(
         _rdk_cmd("playbook", "show", "07-code", "--role", "builder", "--json"),

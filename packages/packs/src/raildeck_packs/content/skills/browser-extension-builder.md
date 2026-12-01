@@ -1,9 +1,17 @@
 ---
 id: browser-extension-builder
+kind: skill
+version: "2.1.0"
 name: browser-extension-builder
+stage_ids: [07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [playwright, tailwind]
+routing_tier: library
+output_schema: code_report.json
+token_budget: 1800
 license: MIT
 collection: code-patterns
-stage_ids: [07-code]
 description: "Expert in building browser extensions that solve real problems - Chrome, Firefox, and cross-browser extensions. Covers extension architecture, manifest v3, content scripts, popup UIs, monetization strategies, and Chrome Web Store publishing."
 ---
 
@@ -262,3 +270,8 @@ Update quickly when broken.
 ## Related Skills
 
 Works well with: `frontend`, `micro-saas-launcher`, `personal-tool-builder`
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

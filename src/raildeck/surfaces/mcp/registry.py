@@ -44,7 +44,7 @@ _TIERS = (
 )
 _DIRECTIONS = ("manager_to_agent", "agent_to_manager", "agent_to_agent")
 _INBOX_KINDS = ("whisper", "pause", "resume", "question", "status", "escalation")
-_SKILL_KINDS = ("skill", "specialist", "compliance")
+_SKILL_KINDS = ("skill", "specialist", "compliance", "lens")
 
 
 @dataclass(frozen=True)
@@ -545,8 +545,8 @@ def _playbook_specs() -> tuple[McpToolSpec, ...]:
             "Fetch the full scrubbed Markdown playbook body and SHA-256 digest for a core "
             "Raildeck skill or an optional raildeck-packs skill, specialist, or compliance map.",
             {
-                "skill_id": _s("Core skill ID or optional raildeck-packs entry identifier."),
-                "kind": _e("Entry kind: skill, specialist, or compliance.", _SKILL_KINDS),
+                "skill_id": _s("Core skill/lens ID or optional raildeck-packs entry identifier."),
+                "kind": _e("Entry kind: skill, specialist, compliance, or lens.", _SKILL_KINDS),
             },
             ("skill_id",),
         ),

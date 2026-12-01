@@ -1,82 +1,57 @@
 ---
 id: crafting-effective-readmes
+kind: skill
+version: "2.1.0"
 name: crafting-effective-readmes
+stage_ids: [03-documentation, 10-summary]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: library
+output_schema: documentation.json
+token_budget: 1000
 license: MIT
 collection: documentation-writing
-stage_ids: [03-documentation]
-description: "Use when writing or improving README files. Not all READMEs are the same — provides templates and guidance matched to your audience and project type."
+description: "Use PROACTIVELY when writing or auditing a repository README.md so developers can understand purpose, install, run, and verify the project in under 2 minutes."
 ---
 
 # Crafting Effective READMEs
 
-## Overview
+## Mission & Activation
+- Use when creating a new `README.md` or auditing an existing README for accuracy, scannability, working commands, and missing operational context.
+- Optimize for the reader's first 60 seconds: clear one-sentence value proposition, copy-pasteable quickstart verified against the real repo, exact prerequisites, and zero marketing filler.
+- Seal command verification logs in `EvidenceStore` via `store_evidence`.
 
-READMEs answer questions your audience will have. Different audiences need different information - a contributor to an OSS project needs different context than future-you opening a config folder.
+## 1. Section Checklist by Project Type
 
-**Always ask:** Who will read this, and what do they need to know?
+| Section | Open Source | Internal Service | Personal / Tool | Config Repo |
+|---|---|---|---|---|
+| **Title + 1-line summary** | Required | Required | Required | Required |
+| **Quickstart / Usage example** | Required | Required | Required | Brief |
+| **Prerequisites & Install** | Required | Required | Required | No |
+| **Configuration / Env Vars** | If applicable | Required | Optional | Required |
+| **Architecture / Layout** | Optional | Required | Optional | Required (`What's Here`) |
+| **Testing & Verification** | Required | Required | Optional | Optional |
+| **Troubleshooting / Gotchas** | Optional | Required | Optional | Required |
+| **Contributing & License** | Required | Internal link | Optional | No |
 
-## Process
+## 2. Standard-README Structure & Rules
 
-### Step 1: Identify the Task
+1. **Opening (Above the Fold):** Project name + 1–2 concrete sentences stating *what it does*, *who it is for*, and *what problem it solves*. Skip generic hype adjectives.
+2. **Working Quickstart:** Provide the shortest exact sequence of commands to install, configure, and run a verifiable smoke check. Test every command directly in the repo before committing.
+3. **Configuration Table:** Document every required/optional environment variable (`Name | Required | Default | Purpose`) without ever pasting real secrets.
+4. **Development & Tests:** State exact test, lint, and build commands matching `pyproject.toml`, `package.json`, or `Makefile`.
+5. **Links & Maintenance:** Every relative link (`docs/...`) must resolve to an existing file in the repository; avoid duplicating fast-changing API internals that belong in generated docs.
 
-**Ask:** "What README task are you working on?"
+## 3. Anti-Patterns to Reject
 
-| Task | When |
-|------|------|
-| **Creating** | New project, no README yet |
-| **Adding** | Need to document something new |
-| **Updating** | Capabilities changed, content is stale |
-| **Reviewing** | Checking if README is still accurate |
+- Outdated install commands referencing renamed packages, deleted scripts, or wrong Node/Python versions.
+- Wall-of-text paragraphs before the first code block or usage example.
+- Dead badges, broken local image paths, or `TBD` / `Coming soon` placeholder sections.
+- Copy-pasting internal agent instructions or secret `.env` values into public READMEs.
 
-### Step 2: Task-Specific Questions
+## Stop & Escalation Conditions
 
-**Creating initial README:**
-1. What type of project? (see Project Types below)
-2. What problem does this solve in one sentence?
-3. What's the quickest path to "it works"?
-4. Anything notable to highlight?
-
-**Adding a section:**
-1. What needs documenting?
-2. Where should it go in the existing structure?
-3. Who needs this info most?
-
-**Updating existing content:**
-1. What changed?
-2. Read current README, identify stale sections
-3. Propose specific edits
-
-**Reviewing/refreshing:**
-1. Read current README
-2. Check against actual project state (package.json, main files, etc.)
-3. Flag outdated sections
-4. Update "Last reviewed" date if present
-
-### Step 3: Always Ask
-
-After drafting, ask: **"Anything else to highlight or include that I might have missed?"**
-
-## Project Types
-
-| Type | Audience | Key Sections | Template |
-|------|----------|--------------|----------|
-| **Open Source** | Contributors, users worldwide | Install, Usage, Contributing, License | `templates/oss.md` |
-| **Personal** | Future you, portfolio viewers | What it does, Tech stack, Learnings | `templates/personal.md` |
-| **Internal** | Teammates, new hires | Setup, Architecture, Runbooks | `templates/internal.md` |
-| **Config** | Future you (confused) | What's here, Why, How to extend, Gotchas | `templates/xdg-config.md` |
-
-**Ask the user** if unclear. Don't assume OSS defaults for everything.
-
-## Essential Sections (All Types)
-
-Every README needs at minimum:
-
-1. **Name** - Self-explanatory title
-2. **Description** - What + why in 1-2 sentences  
-3. **Usage** - How to use it (examples help)
-
-## References
-
-- `section-checklist.md` - Which sections to include by project type
-- `style-guide.md` - Common README mistakes and prose guidance
-- `using-references.md` - Guide to deeper reference materials
+- **Failing quickstart command:** If documented install or test commands fail in the current workspace, STOP and fix or escalate (`BLOCKED`) rather than publishing unverified commands.
+- **Ambiguous license or distribution scope:** If license terms or public/internal visibility are undecided, mark `NEEDS_CONTEXT` and ask via `inbox_send(kind="question")`.
+- **3-strike rule:** After 3 failed link/command verification attempts, STOP and seal exact stderr in `EvidenceStore`.

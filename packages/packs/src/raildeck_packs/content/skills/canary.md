@@ -1,8 +1,17 @@
 ---
 id: canary
+kind: skill
+version: "2.1.0"
 name: canary
-license: MIT
 stage_ids: [09-deployment, 11-feedback-loop]
+roles: [builder, validator]
+visibility: all
+stack_tags: ["*"]
+routing_tier: daily
+output_schema: deployment_report.json
+token_budget: 2200
+license: MIT
+collection: general
 description: "Post-deploy canary monitoring verifying live health, console errors, performance regressions, and page failures."
 ---
 
@@ -178,7 +187,7 @@ Log the result for the review dashboard:
 
 ```bash
 eval "$(rdk 2>/dev/null)"
-mkdir -p <workspace>/.raildeck/evidence/
+mkdir -p .raildeck/evidence/
 ```
 
 Write a JSONL entry: `{"skill":"canary","timestamp":"<ISO>","status":"<HEALTHY/DEGRADED/BROKEN>","url":"<url>","duration_min":<N>,"alerts":<N>}`
@@ -203,3 +212,8 @@ If the user chooses A, copy the latest screenshots to the baselines directory an
 - **Baseline is king.** Without a baseline, canary is a health check. Encourage `--baseline` before deploying.
 - **Performance thresholds are relative.** 2x baseline is a regression. 1.5x might be normal variance.
 - **Read-only.** Observe and report. Don't modify code unless the user explicitly asks to investigate and fix.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,13 +1,25 @@
 ---
 id: senior-pm
+kind: skill
+version: "2.1.0"
 name: senior-pm
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 3800
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Senior Project Manager for enterprise software, SaaS, and digital transformation projects. Specializes in portfolio management, quantitative risk analysis, resource optimization, stakeholder alignment, and executive reporting."
 ---
 
 # Senior Project Management Expert
+
+## Mission & Activation
+- Senior Project Manager for enterprise software, SaaS, and digital transformation projects. Specializes in portfolio management, quantitative risk analysis, resource optimization, stakeholder alignment, and executive reporting.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 ## Overview
 
@@ -141,11 +153,11 @@ elif complex_tradeoffs_across_incommensurable_criteria:
     → Multi-Criteria Decision Analysis (MCDA)
 ```
 
-Reference: `references/portfolio-prioritization-models.md`
+Reference: the inline reference patterns above
 
 ### Risk Management Framework
 
-Reference: `references/risk-management-framework.md`
+Reference: the inline reference patterns above
 
 **Step 1: Risk Classification by Category**
 - Technical: Architecture, integration, performance
@@ -183,7 +195,7 @@ def portfolio_risk(individual_risks, correlations):
 ## Assets & Templates
 
 ### Project Charter Template
-Reference: `assets/project_charter_template.md`
+Reference: the inline reference patterns above
 
 **Comprehensive 12-section charter including:**
 - Executive summary with strategic alignment
@@ -194,7 +206,7 @@ Reference: `assets/project_charter_template.md`
 - Timeline with critical path dependencies
 
 ### Executive Report Template
-Reference: `assets/executive_report_template.md`
+Reference: the inline reference patterns above
 
 **Board-level portfolio reporting with:**
 - RAG status dashboard with trend analysis
@@ -204,7 +216,7 @@ Reference: `assets/executive_report_template.md`
 - Forward-looking recommendations with ROI projections
 
 ### RACI Matrix Template
-Reference: `assets/raci_matrix_template.md`
+Reference: the inline reference patterns above
 
 **Enterprise-grade responsibility assignment featuring:**
 - Detailed stakeholder roster with decision authority
@@ -214,7 +226,7 @@ Reference: `assets/raci_matrix_template.md`
 - Conflict resolution processes with governance integration
 
 ### Sample Portfolio Data
-Reference: `assets/sample_project_data.json`
+Reference: the inline reference patterns above
 
 **Realistic multi-project portfolio including:**
 - 4 projects across different phases and priorities
@@ -225,7 +237,7 @@ Reference: `assets/sample_project_data.json`
 - Dependencies and milestone tracking
 
 ### Expected Output Examples
-Reference: `assets/expected_output.json`
+Reference: the inline reference patterns above
 
 **Demonstrates script capabilities with:**
 - Portfolio health scores and RAG status
@@ -345,68 +357,7 @@ Reference: `assets/expected_output.json`
 
 **Decision Support:**
 - ROI analysis for feature investments
-- Risk assessment for product decisions
-- Market intelligence and customer feedback integration
-- Strategic roadmap alignment and dependencies
-
-### FROM Executive Team
-**Strategic Direction:**
-- Business objective updates and priority changes
-- Budget allocation and resource approval decisions
-- Risk appetite and tolerance level adjustments
-- Market strategy and competitive response decisions
-
-**Performance Expectations:**
-- Portfolio health and value delivery targets
-- Timeline and milestone commitment expectations
-- Quality standards and compliance requirements
-- Stakeholder satisfaction and communication standards
-
-## Success Metrics & KPIs
-
-Reference: `references/portfolio-kpis.md` for full definitions and measurement guidance.
-
-### Portfolio Performance
-- On-time Delivery Rate: >80% within 10% of planned timeline
-- Budget Variance: <5% average across portfolio
-- Quality Score: >85 composite rating
-- Risk Mitigation Coverage: >90% risks with active plans
-- Resource Utilization: 75-85% average
-
-### Strategic Value
-- ROI Achievement: >90% projects meeting projections within 12 months
-- Strategic Alignment: >95% investment aligned with business priorities
-- Innovation Balance: 70% operational / 20% growth / 10% transformational
-- Stakeholder Satisfaction: >8.5/10 executive average
-- Time-to-Value: <6 months average post-completion
-
-### Risk Management
-- Risk Exposure: Maintain within approved appetite ranges
-- Resolution Time: <30 days (medium), <7 days (high)
-- Mitigation Cost Efficiency: <20% of total portfolio risk EMV
-- Risk Prediction Accuracy: >70% probability assessment accuracy
-
-## Continuous Improvement Framework
-
-### Portfolio Learning Integration
-- Capture lessons learned from completed projects
-- Update risk probability assessments based on historical data
-- Refine estimation accuracy through retrospective analysis
-- Share best practices across project teams
-
-### Methodology Evolution
-- Regular review of prioritization model effectiveness
-- Update risk frameworks based on industry best practices
-- Integrate new tools and technologies for analysis efficiency
-- Benchmark against industry portfolio performance standards
-
-### Stakeholder Feedback Integration
-- Quarterly stakeholder satisfaction surveys
-- Executive interview feedback on decision support quality
-- Team feedback on process efficiency and effectiveness
-- Customer impact assessment of portfolio decisions
-
-## Related Skills
-
-- **Product Strategist** (`product-team/product-strategist/`) — Product OKRs align with portfolio objectives
-- **Scrum Master** (`project-management/scrum-master/`) — Sprint velocity data feeds project health dashboards
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

@@ -1,13 +1,25 @@
 ---
 id: best-practices
+kind: skill
+version: "2.1.0"
 name: best-practices
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [compliance, security]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 3400
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Apply modern web development best practices for security, compatibility, and code quality. Use when asked to 'apply best practices', 'security audit', 'modernize code', 'code quality review', or 'check for vulnerabilities'."
 ---
 
 # Best practices
+
+## Mission & Activation
+- Apply modern web development best practices for security, compatibility, and code quality. Use when asked to 'apply best practices', 'security audit', 'modernize code', 'code quality review', or 'check for vulnerabilities'.
+- Follow the concrete workflow below, cite exact `file:line` or command outputs, and seal verification artifacts in `EvidenceStore` via `store_evidence`.
 
 Modern web development standards based on Lighthouse best practices audits. Covers security, browser compatibility, and code quality patterns.
 
@@ -580,4 +592,9 @@ findNearbyButton.addEventListener('click', async () => {
 
 - [MDN Web Security](https://developer.mozilla.org/en-US/docs/Web/Security)
 - [OWASP Top 10](https://owasp.org/www-project-top-ten/)
-- [Web Quality Audit](../web-quality-audit/SKILL.md)
+- Web Quality Audit
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

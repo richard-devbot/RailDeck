@@ -15,6 +15,7 @@ from typing import Any
 from raildeck.contracts import utc_now
 from raildeck.contracts.stages import DecisionQuestion, EnvironmentReport
 from raildeck.kernel.decisions import DecisionQueueStore
+from raildeck.runtime.stages.stack_probe import detect_stack_tags
 
 _SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
@@ -230,9 +231,11 @@ def probe_environment(workspace_root: Path) -> EnvironmentReport:
     }
     recommended = _recommend_profile(resolved, languages, capabilities)
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    stack_tags = detect_stack_tags(resolved)
     return EnvironmentReport(
         workspace_root=str(resolved), git_clean=git_clean, python_version=py_ver,
-        detected_languages=languages, test_commands=test_commands,
+        detected_languages=languages, detected_stack_tags=stack_tags,
+        test_commands=test_commands,
         recommended_profile=recommended, capabilities=capabilities, checked_at=utc_now(),
     )
 

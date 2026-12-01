@@ -67,6 +67,7 @@ def _build_plan(root: Path, skip_external: bool) -> list[tuple[str, list[str] | 
         ("limits", [py, "scripts/verify/numeric_limits.py"]),
         ("clones", [py, "scripts/verify/check_clones.py"]),
         ("licenses", [py, "scripts/verify/verify_licenses.py"]),
+        ("playbooks", [py, "scripts/verify/verify_playbooks.py"]),
     ]
     gen_schemas = root / "scripts/generate_schemas.py"
     if gen_schemas.exists():

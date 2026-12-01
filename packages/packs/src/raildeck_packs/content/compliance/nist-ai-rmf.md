@@ -1,11 +1,27 @@
+---
+id: nist-ai-rmf
+kind: compliance
+version: "2.1.0"
+name: compliance-nist-ai-rmf
+stage_ids: [02-requirements, 04-planning, 12-security-threat-model, 13-compliance-checker]
+roles: [builder, validator, orchestrator, adjudicator]
+visibility: all
+stack_tags: [compliance, security, ml]
+routing_tier: library
+output_schema: compliance_report.json
+token_budget: 1400
+license: MIT
+description: "Use PROACTIVELY when mapping NIST AI RMF 1.0 core functions (GOVERN, MAP, MEASURE, MANAGE) onto verifiable Raildeck PolicyBroker, EvidenceStore, ApprovalStore, and drift-scan artifacts."
+---
+
 # NIST AI RMF 1.0 -> Raildeck Evidence Mapping
 
-<!-- License: MIT | Owner: Raildeck Governance Packs (Richardson Gunde) -->
+## Mission & Audit Scope
+- Maps the four core functions of NIST AI RMF 1.0 (**GOVERN**, **MAP**, **MEASURE**, **MANAGE**) onto machine-verified Raildeck run artifacts.
+- Introduces zero extra blocking rules; substantiates risk management claims with sealed `EvidenceStore` digests, `PolicyBroker` logs, `ApprovalStore` SoD gates, and drift reports.
+- Inspect live artifacts via `run_status`, `list_approvals`, `verify_evidence`, and `inspect_evidence_view`.
 
-This governance pack maps the four core functions of the NIST AI Risk Management Framework
-(**GOVERN**, **MAP**, **MEASURE**, **MANAGE**) onto the verifiable artifacts produced by a
-governed Raildeck run. It introduces no extra blocking enforcement — it makes existing
-Raildeck evidence directly citable in a compliance or risk review.
+## Function-to-Evidence Matrix
 
 | NIST AI RMF Function | What the Reviewer Asks | Raildeck Evidence & Controls |
 | --- | --- | --- |
@@ -23,8 +39,10 @@ Raildeck evidence directly citable in a compliance or risk review.
 
 ## Using This Mapping in a Review
 
-Collect the run status, traceability drift scan, attestation verification report, and
-approval ledger via Raildeck CLI (`rdk status --json`, `rdk approve list --json`) or the Hub
-`/api/security` endpoint and attach them to the review packet. That substantiates the
-**GOVERN**, **MAP**, **MEASURE**, and **MANAGE** rows with machine-verified, current evidence
-rather than manual screenshots.
+Collect the run status, traceability drift scan, attestation verification report, and approval ledger via Raildeck CLI (`rdk status --json`, `rdk approve list --json`) or MCP governance tools (`run_status`, `inspect_evidence_view`, `verify_evidence`) and attach them to the review packet. That substantiates the **GOVERN**, **MAP**, **MEASURE**, and **MANAGE** rows with cryptographic, current evidence rather than manual screenshots.
+
+## Stop & Escalation Conditions
+
+- **Missing or tampered evidence digest:** If `verify_evidence` fails on any artifact cited under `GOVERN`, `MAP`, `MEASURE`, or `MANAGE`, record `FAIL` and escalate via `inbox_send(kind="escalation")` (`DecisionQueueStore`).
+- **Missing organizational risk tolerance:** If deployment context, risk appetite, or prohibited use cases are undefined, mark `NEEDS_CONTEXT` and ask via `inbox_send(kind="question")`.
+- **Unverified controls:** If a function lacks generated evidence for the current run, record `UNAVAILABLE` honestly — never fabricate compliance coverage.

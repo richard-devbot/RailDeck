@@ -1,9 +1,17 @@
 ---
 id: cc-skill-coding-standards
+kind: skill
+version: "2.1.0"
 name: cc-skill-coding-standards
+stage_ids: [07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [java, javascript, react, typescript]
+routing_tier: daily
+output_schema: code_report.json
+token_budget: 3200
 license: MIT
 collection: code-patterns
-stage_ids: [07-code]
 description: "Universal coding standards, best practices, and patterns for TypeScript, JavaScript, React, and Node.js development."
 ---
 
@@ -522,3 +530,8 @@ setTimeout(callback, DEBOUNCE_DELAY_MS)
 ```
 
 **Remember**: Code quality is not negotiable. Clear, maintainable code enables rapid development and confident refactoring.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

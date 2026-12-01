@@ -1,9 +1,17 @@
 ---
 id: bash-linux
+kind: skill
+version: "2.1.0"
 name: bash-linux
+stage_ids: [00-environment, 07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [bash, python, tailwind]
+routing_tier: library
+output_schema: environment.json
+token_budget: 1400
 license: MIT
 collection: automation
-stage_ids: [00-environment, 07-code]
 description: "Bash/Linux terminal patterns. Critical commands, piping, error handling, scripting. Use when working on macOS or Linux systems."
 ---
 
@@ -200,3 +208,8 @@ trap cleanup EXIT
 ---
 
 > **Remember:** Bash is text-based. Use `&&` for success chains, `set -e` for safety, and quote your variables!
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

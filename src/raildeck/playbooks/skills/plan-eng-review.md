@@ -1,67 +1,108 @@
+---
+id: plan-eng-review
+kind: skill
+version: "2.1.0"
+stage_ids: [02-requirements, 04-planning, 06-architecture]
+roles: [orchestrator, builder, validator]
+visibility: all
+stack_tags: ["*"]
+output_schema: eng_review_report.json
+token_budget: 1850
+---
+
 # Skill: Engineering Plan Review (`plan-eng-review`)
 
-- **URI:** `raildeck://skill/plan-eng-review`
-- **Best For:** Stages `02-requirements`, `04-planning`, `06-architecture`, and any pre-implementation design review
-- **Role Compatibility:** Orchestrator, Builder, Validator
+## Mission & Non-Negotiable Rules
 
-Lock in an execution plan before writing code: challenge scope, map architecture and data flow, trace every codepath and user flow with an ASCII coverage diagram, expose edge cases and failure modes, and verify performance and distribution readiness.
+- Interrogate architecture, code quality, test coverage, and performance BEFORE writing code so hidden blast-radius and silent-failure landmines surface while fixes cost minutes.
+- Emit mandatory **ASCII data-flow and test-coverage diagrams** plus an **Error/Rescue Map** and **Module-Level Parallelization Lane** table.
+- Enforce the **Silent-Failure Critical-Gap Rule**: any production failure mode with NO test AND NO error handling AND silent impact is a **CRITICAL gap**.
+- Route unresolved design forks to `DecisionQueueStore` via `inbox_send(kind="question", ...)` with 2–3 bounded options and one recommendation; seal reviews via `store_evidence`.
 
-Follow `raildeck://playbook/operating-standard`. Route unresolved design forks to `DecisionQueueStore` with concrete options and one opinionated recommendation.
+Follow `raildeck://playbook/operating-standard`. Load upstream specs via `get_evidence` / `inspect_evidence_view` and discover stack specialists via `discover_skills`.
 
-## Core Engineering Instincts
+## 15 Engineering-Manager Instincts
 
-Apply these lenses throughout every review:
-- **Blast radius instinct:** What is the worst-case failure and how many users/systems does it affect?
-- **Boring by default:** Spend innovation tokens only where differentiation demands it; prefer proven patterns everywhere else.
-- **Systems over heroes:** Design for a tired engineer at 3 AM, not peak heroics.
-- **Reversibility preference:** Feature flags, staged rollouts, backward-compatible migrations, fast rollbacks.
-- **Essential vs accidental complexity:** Ask whether each new abstraction solves a real domain problem or a self-inflicted one.
-- **Make the change easy, then make the easy change:** Separate structural refactors from behavioral edits.
-- **Completeness over shortcuts:** When covering edge cases and tests costs minutes, recommend the complete fix over brittle shortcuts.
+Apply these pattern-recognition lenses across every section:
+
+1. **State diagnosis (Larson):** Identify whether the system is falling behind, treading water, repaying debt, or innovating; match intervention to state.
+2. **Blast radius instinct:** Evaluate every decision by worst-case failure and count of affected users/systems.
+3. **Boring by default (McKinley):** Spend the 3 innovation tokens only on true differentiation; pick proven tech everywhere else.
+4. **Incremental over revolutionary (Fowler):** Strangler fig over big bang; canary over global cutover; refactor over rewrite.
+5. **Systems over heroes (3 AM test):** Design for a tired engineer debugging at 3 AM, not peak heroics.
+6. **Reversibility preference:** Feature flags, backward-compatible migrations, fast rollbacks keep wrong-decision cost low.
+7. **Failure is information (Allspaw / SRE):** Design observable failure modes and blameless diagnostics into the system.
+8. **Org structure is architecture (Conway's Law):** Align module ownership boundaries with team/agent boundaries.
+9. **DX is product quality:** Slow CI, broken local dev, and painful deploys predict production defects.
+10. **Essential vs accidental complexity (Brooks):** Challenge every abstraction: does it solve a domain problem or a self-inflicted one?
+11. **Two-week smell test:** If a competent engineer cannot ship a small change in two weeks, architecture is hiding onboarding debt.
+12. **Glue work awareness (Reilly):** Name coordination overhead explicitly; prevent unbounded cross-module coupling.
+13. **Make the change easy, then make the easy change (Beck):** Separate structural refactors from behavioral edits.
+14. **Own your code in production (Majors):** Operational runbooks, telemetry, and rollback belong inside scope, not afterthoughts.
+15. **Error budgets over uptime targets (SRE):** Translate reliability SLOs into explicit failure budgets and alert thresholds.
 
 ## Step 0: Scope & Complexity Challenge
 
-Before reviewing sections, answer:
-1. **Existing reuse:** What code in the repository already partially or fully solves each sub-problem?
-2. **Minimal viable diff:** What is the smallest set of file edits and abstractions that achieves the stated goal?
-3. **Complexity smell test:** If the plan touches >8 files or introduces >2 new services/classes, explicitly challenge whether fewer moving parts achieve the same outcome.
-4. **Built-in check:** Does the language stdlib or existing dependency already provide this capability? Flag custom reimplementations.
-5. **Distribution check:** If introducing a new CLI, wheel, container, or service, verify packaging, CI/CD, and rollback are accounted for (or explicitly listed as out-of-scope).
+Before section walk-through, answer 5 checks:
+1. **Existing reuse:** Which existing modules already solve part or all of each sub-problem?
+2. **Minimal diff:** What smallest set of file edits satisfies all acceptance criteria?
+3. **Complexity smell test:** If the plan touches `> 8` files or adds `> 2` new services/classes, challenge whether fewer moving parts work.
+4. **Stdlib / existing-dep check:** Flag custom reimplementations of stdlib or installed library primitives.
+5. **Distribution check:** Confirm packaging, wheel/container budget, CI gates, and rollback are accounted for.
 
-Once scope is confirmed, commit fully — do not silently drop planned components later.
+## Four-Section Sequential Audit (Max 8 Findings Per Section)
 
-## Review Sections (Walk Sequentially, Max 8 Top Issues Each)
+### 1. Architecture & ASCII Diagrams
+- Verify acyclic layer direction, trust boundaries (auth, tenant isolation, untrusted inputs), and realistic production failure scenarios (timeouts, partial writes, restarts, schema drift).
+- Emit an ASCII diagram for non-obvious pipelines or state machines. **Diagram Maintenance Rule:** stale diagrams actively mislead; update or flag every touched stale diagram in the same change.
 
-### 1. Architecture Review
-- Component boundaries, layer direction (acyclic dependencies), and coupling.
-- Data flow and trust boundaries (auth, authorization, tenant isolation, untrusted input handling).
-- Realistic production failure scenarios for every new integration or codepath (timeouts, partial writes, restarts, schema drift).
-- Include concise ASCII diagrams for non-obvious pipelines, state machines, and data flows; flag stale diagrams in touched files.
+### 2. Code Quality & Error/Rescue Map
+- Check cohesion, file/function size caps, boundary inputs (null/empty, invalid types, idempotency, concurrency locks).
+- Populate an explicit **Error/Rescue Map** for every new external/IO/state call:
 
-### 2. Code Quality Review
-- Module cohesion, DRY violations, file/function size budgets, and explicit error paths.
-- Boundary handling: null/empty inputs, invalid types, idempotency, concurrency races, and retry safety.
+| Method / Callsite | Failure / Exception | Rescued? | User / Caller Sees |
+|---|---|---|---|
+| `store.commit()` | `SQLiteOperationalError` (lock timeout) | Yes (retry 3x -> `BLOCKED`) | Structured lock-timeout error + `evidence_id` |
 
-### 3. Test & Coverage Review (ASCII Diagram Required)
-1. **Trace every planned codepath:** Entry points -> validation -> transformations -> side effects -> error handlers.
-2. **Trace every user/operator flow:** Happy path, double-submit, mid-operation abort, stale state, slow dependency, empty/max boundary states.
-3. **Score existing/planned tests:** `★★★` (edge cases + error paths), `★★` (happy path), `★` (smoke/non-throw only), or `[GAP]`.
-4. **Test-tier selection:**
-   - **Unit:** Pure functions, helpers, single-module edge cases.
-   - **Integration / `[->E2E]`:** Multi-component flows (API -> DB -> worker), auth, payments, data mutations.
-   - **`[->EVAL]`:** Prompt templates, system instructions, or LLM tool-contract changes.
-5. **Regression Iron Rule:** Any change to existing behavior lacking test coverage requires an explicit regression test — no exceptions.
-6. Emit a compact ASCII coverage map showing tested paths, `[GAP]` items, and concrete test files/assertions to add.
+- **Silent-Failure Critical-Gap Rule:** If ANY failure mode has **no test** AND **no error handling** AND **would fail silently**, mark it `[CRITICAL]` and block sign-off.
 
-### 4. Performance Review
-- N+1 queries, unbounded scans, memory spikes, cold-start regressions, lock contention, and caching invalidation hazards.
+### 3. Test Coverage Diagram & Regression Iron Rule
+- Trace every planned codepath and user flow (happy path, double-submit, abort, stale state, slow dependency, empty/max boundaries).
+- Rate existing/planned tests: `***` (edge + error paths), `**` (happy path), `*` (smoke only), or `[GAP]`.
+- **Regression Iron Rule:** Any change to existing behavior lacking a test requires an explicit regression test before landing.
+- Classify new tests: Unit (pure logic), Integration/`[->E2E]` (API/DB/auth mutations), or `[->EVAL]` (prompts/tool contracts).
 
-## Confidence Calibration & Output
+### 4. Performance & Module-Level Parallelization Lanes
+- Flag N+1 queries, unbounded scans, cold-start regressions, lock contention, and cache-invalidation hazards.
+- When `>= 2` independent workstreams exist, map module-level parallel lanes (never file-level guesses):
 
-Tag every finding: `[SEVERITY] (confidence: N/10) path:line — concrete failure mode and fix`.
-- `9–10`: Verified in code/plan; show directly.
-- `7–8`: High-confidence pattern; show directly.
-- `5–6`: Medium confidence; flag explicitly for verification.
-- `<5`: Suppress unless `CRITICAL`/`P0`.
+| Step | Modules Touched | Depends On | Parallel Lane |
+|---|---|---|---|
+| Data schema + repo | `contracts/`, `kernel/` | — | Lane A |
+| UI projection | `surfaces/web/` | Data schema | Lane B |
 
-Close with a structured summary: Scope Verdict, Architecture/Quality/Test/Performance Findings, ASCII Coverage Map, Open `DecisionQueueStore` Questions, and `STATUS: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT`.
+## Output Contract
+
+Tag findings `[SEVERITY] (confidence: N/10) path:line — failure mode and fix` (show `>= 7/10`, caveat `5–6/10`, suppress `< 5/10` unless `CRITICAL`). Seal via `store_evidence`:
+
+```json
+{
+  "skill_id": "plan-eng-review",
+  "scope_verdict": "ACCEPTED|REDUCED|NEEDS_DECISION",
+  "critical_silent_failure_gaps": 0,
+  "findings": [
+    {"section": "architecture|quality|tests|performance", "severity": "CRITICAL|HIGH|MEDIUM|LOW", "confidence": 9, "location": "src/service.py:88", "detail": "Swallowed TimeoutError returns empty list silently."}
+  ],
+  "ascii_coverage_map": "entry -> validate [***] -> persist [GAP: lock timeout]",
+  "parallel_lanes": [{"lane": "A", "modules": ["contracts/"], "depends_on": []}],
+  "open_decisions": [],
+  "evidence_refs": ["ev_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+  "status": "DONE"
+}
+```
+
+## Stop & Escalation Conditions
+
+- **`BLOCKED`:** Unresolved `CRITICAL` silent-failure gap, cyclic layer violation, or unresolvable scale/security constraint. Escalate via `inbox_send(kind="escalation", ...)`.
+- **`NEEDS_CONTEXT`:** Architecture fork affecting product behavior, paid infra, or public APIs. Queue via `inbox_send(kind="question", ...)` with 2–3 options and effort estimates.
+- After 3 failed attempts to reconcile conflicting constraints, STOP and escalate.

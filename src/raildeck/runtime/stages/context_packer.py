@@ -214,7 +214,7 @@ class StageContextPacker:
             base.artifacts, base.delivery_page, base.total_bytes, base.truncated, compiled,
         )
 
-    def read_evidence(
+    def inspect_evidence_view(
         self,
         evidence_id: str,
         *,
@@ -232,4 +232,20 @@ class StageContextPacker:
             evidence_id,
             offset=offset,
             limit=bounded_limit,
+        )
+
+    def read_evidence(
+        self,
+        evidence_id: str,
+        *,
+        allowed_ids: frozenset[str],
+        offset: int = 0,
+        limit: int = 16_384,
+    ) -> DeliveryPage:
+        """Backwards-compatible alias for `inspect_evidence_view`."""
+        return self.inspect_evidence_view(
+            evidence_id,
+            allowed_ids=allowed_ids,
+            offset=offset,
+            limit=limit,
         )

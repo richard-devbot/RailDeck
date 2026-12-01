@@ -1,9 +1,17 @@
 ---
 id: analyzing-database-indexes
+kind: skill
+version: "2.1.0"
 name: analyzing-database-indexes
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [sql, tailwind]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 2200
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "Process use when you need to work with database indexing. This skill provides index design and optimization with comprehensive guidance and automation. Trigger with phrases like 'create indexes', 'optimize indexes', or 'improve query performance'."
 ---
 
@@ -97,3 +105,8 @@ Analyze database index usage, identify missing indexes causing sequential scans,
 - pg_stat_user_indexes: https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ALL-INDEXES-VIEW
 - MySQL index optimization: https://dev.mysql.com/doc/refman/8.0/en/optimization-indexes.html
 - Dexter (automatic PostgreSQL index advisor): https://github.com/ankane/dexter
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

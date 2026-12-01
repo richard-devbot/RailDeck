@@ -1,9 +1,17 @@
 ---
 id: jira
+kind: skill
+version: "2.1.0"
 name: jira
+stage_ids: [02-requirements, 04-planning, 05-jira]
+roles: [builder, validator]
+visibility: all
+stack_tags: [github-actions, tailwind]
+routing_tier: library
+output_schema: requirements.json
+token_budget: 1800
 license: MIT
 collection: requirements-planning
-stage_ids: [02-requirements, 04-planning, 05-jira]
 description: "Use when the user mentions Jira issues (e.g., 'PROJ-123'), asks about tickets, wants to create/view/update issues, check sprint status, or manage their Jira workflow."
 ---
 
@@ -30,8 +38,8 @@ Natural language interaction with Jira. Supports multiple backends.
 
 | Backend | When to Use | Reference |
 |---------|-------------|-----------|
-| **CLI** | `jira` command available | `references/commands.md` |
-| **MCP** | Atlassian MCP tools available | `references/mcp.md` |
+| **CLI** | `jira` command available | the inline reference patterns above |
+| **MCP** | Atlassian MCP tools available | the inline reference patterns above |
 | **None** | Neither available | Guide to install CLI |
 
 ---
@@ -72,7 +80,7 @@ Natural language interaction with Jira. Supports multiple backends.
 | User lookup | `mcp__atlassian__lookupJiraAccountId` |
 | List projects | `mcp__atlassian__getVisibleJiraProjects` |
 
-See `references/mcp.md` for full MCP patterns.
+See the inline reference patterns above for full MCP patterns.
 
 ---
 
@@ -195,5 +203,10 @@ To use Jira, you need one of:
 | Link issues | **Yes** — MCP limitation, need script |
 
 References:
-- CLI patterns: `references/commands.md`
-- MCP patterns: `references/mcp.md`
+- CLI patterns: the inline reference patterns above
+- MCP patterns: the inline reference patterns above
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.

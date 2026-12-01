@@ -188,6 +188,7 @@ def _score_entry(
     )
     desc_blob = str(entry.get("description", "")).lower()
     stages = {str(st).lower() for st in entry.get("stage_ids", [])}
+    tags = {str(t).lower() for t in entry.get("stack_tags", [])}
 
     if not query_norm:
         return 10 if (stage_key is None or stage_key in stages) else 0
@@ -205,6 +206,8 @@ def _score_entry(
             score += 20
         if tok in title_blob:
             score += 12
+        if tok in tags:
+            score += 10
         if tok in desc_blob:
             score += 6
         if any(tok in st for st in stages):
@@ -271,6 +274,12 @@ def _validate_entries(
             raise ValueError(f"{kind_label} {eid!r} has non-allowlisted SPDX license {spdx!r}")
         if require_content:
             _read_verified_content(str(entry.get("content_path", "")), str(entry.get("sha256", "")))
+            tier = str(entry.get("routing_tier", ""))
+            if tier not in {"daily", "library"}:
+                raise ValueError(f"{kind_label} {eid!r} has invalid routing_tier: {tier!r}")
+            tags = entry.get("stack_tags")
+            if not isinstance(tags, list) or not tags:
+                raise ValueError(f"{kind_label} {eid!r} must declare non-empty stack_tags.")
         seen_ids.add(eid)
         licenses.add(spdx)
     return licenses

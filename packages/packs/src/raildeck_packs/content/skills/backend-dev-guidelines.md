@@ -1,306 +1,117 @@
 ---
 id: backend-dev-guidelines
+kind: skill
+version: "2.1.0"
 name: backend-dev-guidelines
+stage_ids: [06-architecture, 07-code]
+roles: [builder, validator]
+visibility: all
+stack_tags: [typescript, express, prisma, postgres, rest]
+routing_tier: daily
+output_schema: code_report.json
+token_budget: 1800
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
-description: "Comprehensive backend development guide for Node.js/Express/TypeScript microservices."
+description: "Use PROACTIVELY when building or reviewing Node.js, Express, TypeScript, or Prisma backend services requiring layered routing, Zod validation, typed errors, DI services, and repository isolation."
 ---
 
-# Backend Development Guidelines
+# Backend Development Guidelines (Node.js / Express / TypeScript)
 
-## Purpose
+## Mission & Activation
+- Use when creating or refactoring Node.js/Express/TypeScript microservices, REST controllers, Prisma repositories, middleware, or Zod input validators.
+- Enforce strict 4-layer separation (`Routes -> Controllers -> Services -> Repositories`), centralized config access (never direct `process.env` in handlers), Zod validation at every boundary, and structured async error propagation.
+- Seal typecheck, lint, and integration test outputs in `EvidenceStore` via `store_evidence`.
 
-Establish consistency and best practices across backend microservices (blog-api, auth-service, notifications-service) using modern Node.js/Express/TypeScript patterns.
+## 1. Layered Request Architecture
 
-## When to Use This Skill
-
-Automatically activates when working on:
-- Creating or modifying routes, endpoints, APIs
-- Building controllers, services, repositories
-- Implementing middleware (auth, validation, error handling)
-- Database operations with Prisma
-- Error tracking with Sentry
-- Input validation with Zod
-- Configuration management
-- Backend testing and refactoring
-
----
-
-## Quick Start
-
-### New Backend Feature Checklist
-
-- [ ] **Route**: Clean definition, delegate to controller
-- [ ] **Controller**: Extend BaseController
-- [ ] **Service**: Business logic with DI
-- [ ] **Repository**: Database access (if complex)
-- [ ] **Validation**: Zod schema
-- [ ] **Sentry**: Error tracking
-- [ ] **Tests**: Unit + integration tests
-- [ ] **Config**: Use unifiedConfig
-
-### New Microservice Checklist
-
-- [ ] Directory structure (see [architecture-overview.md](architecture-overview.md))
-- [ ] instrument.ts for Sentry
-- [ ] unifiedConfig setup
-- [ ] BaseController class
-- [ ] Middleware stack
-- [ ] Error boundary
-- [ ] Testing framework
-
----
-
-## Architecture Overview
-
-### Layered Architecture
-
-```
-HTTP Request
-    ↓
-Routes (routing only)
-    ↓
-Controllers (request handling)
-    ↓
-Services (business logic)
-    ↓
-Repositories (data access)
-    ↓
-Database (Prisma)
+```text
+HTTP Request -> Security/Auth Middleware -> Route (wiring only) -> Controller (HTTP parse/format)
+             -> Service (business rules, DI) -> Repository (Prisma/DB queries) -> Response / Error Middleware
 ```
 
-**Key Principle:** Each layer has ONE responsibility.
+| Layer | Responsibility | Forbidden |
+|---|---|---|
+| **Routes** (`*.routes.ts`) | Bind URL, HTTP verb, auth/rate-limit middleware, controller method | Business logic, direct DB queries, inline `try/catch` clutter |
+| **Controllers** (`*.controller.ts`) | Validate `req.params`/`query`/`body` with Zod, call Service, return HTTP status + JSON | Raw Prisma calls, cross-service orchestration, `process.env` reads |
+| **Services** (`*.service.ts`) | Domain invariants, transaction boundaries, external API calls via injected dependencies | Express `req`/`res` objects, HTTP status codes |
+| **Repositories** (`*.repository.ts`) | Parameterized Prisma/SQL queries, explicit `select`, pagination, optimistic locking | Domain policy decisions, HTTP formatting |
 
-See [architecture-overview.md](architecture-overview.md) for complete details.
-
----
-
-## Directory Structure
-
-```
-service/src/
-├── config/              # UnifiedConfig
-├── controllers/         # Request handlers
-├── services/            # Business logic
-├── repositories/        # Data access
-├── routes/              # Route definitions
-├── middleware/          # Express middleware
-├── types/               # TypeScript types
-├── validators/          # Zod schemas
-├── utils/               # Utilities
-├── tests/               # Tests
-├── instrument.ts        # Sentry (FIRST IMPORT)
-├── app.ts               # Express setup
-└── server.ts            # HTTP server
-```
-
-**Naming Conventions:**
-- Controllers: `PascalCase` - `UserController.ts`
-- Services: `camelCase` - `userService.ts`
-- Routes: `camelCase + Routes` - `userRoutes.ts`
-- Repositories: `PascalCase + Repository` - `UserRepository.ts`
-
----
-
-## Core Principles (7 Key Rules)
-
-### 1. Routes Only Route, Controllers Control
+## 2. Routing, BaseController & Typed Error Middleware
 
 ```typescript
-// ❌ NEVER: Business logic in routes
-router.post('/submit', async (req, res) => {
-    // 200 lines of logic
-});
+// errors.ts
+export class AppError extends Error {
+  constructor(public readonly code: string, message: string, public readonly statusCode = 500, public readonly details?: unknown) {
+    super(message);
+  }
+}
+export class ValidationError extends AppError {
+  constructor(details: unknown) { super("VALIDATION_ERROR", "Invalid request payload", 422, details); }
+}
+export class NotFoundError extends AppError {
+  constructor(entity: string, id: string) { super("NOT_FOUND", `${entity} ${id} not found`, 404); }
+}
 
-// ✅ ALWAYS: Delegate to controller
-router.post('/submit', (req, res) => controller.submit(req, res));
-```
+// base.controller.ts
+import type { NextFunction, Request, Response } from "express";
+export abstract class BaseController {
+  protected handle(fn: (req: Request, res: Response) => Promise<void>) {
+    return (req: Request, res: Response, next: NextFunction): void => {
+      Promise.resolve(fn(req, res)).catch(next);
+    };
+  }
+  protected ok<T>(res: Response, data: T, status = 200): void { res.status(status).json({ data }); }
+}
 
-### 2. All Controllers Extend BaseController
-
-```typescript
-export class UserController extends BaseController {
-    async getUser(req: Request, res: Response): Promise<void> {
-        try {
-            const user = await this.userService.findById(req.params.id);
-            this.handleSuccess(res, user);
-        } catch (error) {
-            this.handleError(error, res, 'getUser');
-        }
-    }
+// error.middleware.ts (register LAST in app.ts)
+export function errorBoundary(err: unknown, req: Request, res: Response, _next: NextFunction): void {
+  const requestId = req.headers["x-request-id"] ?? "unknown";
+  if (err instanceof AppError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message, details: err.details, requestId });
+    return;
+  }
+  logger.error({ err, requestId, path: req.path }, "Unhandled backend exception");
+  res.status(500).json({ error: "INTERNAL_ERROR", message: "Unexpected server error", requestId });
 }
 ```
 
-### 3. All Errors to Sentry
+## 3. Input Validation (Zod) & Unified Config
+
+- Validate **every** request boundary (`body`, `query`, `params`) with `z.object(...).strict()` (reject unknown fields to stop mass-assignment).
+- Centralize environment parsing once at boot in `config.ts` using a Zod schema; fail fast at startup if any required variable is missing. Never scatter `process.env.FOO` across services.
 
 ```typescript
-try {
-    await operation();
-} catch (error) {
-    Sentry.captureException(error);
-    throw error;
-}
-```
+import { z } from "zod";
+export const CreateUserSchema = z.object({
+  email: z.string().email().max(254),
+  name: z.string().trim().min(1).max(120),
+  role: z.enum(["member", "admin"]).default("member"),
+}).strict();
 
-### 4. Use unifiedConfig, NEVER process.env
-
-```typescript
-// ❌ NEVER
-const timeout = process.env.TIMEOUT_MS;
-
-// ✅ ALWAYS
-import { config } from './config/unifiedConfig';
-const timeout = config.timeouts.default;
-```
-
-### 5. Validate All Input with Zod
-
-```typescript
-const schema = z.object({ email: z.string().email() });
-const validated = schema.parse(req.body);
-```
-
-### 6. Use Repository Pattern for Data Access
-
-```typescript
-// Service → Repository → Database
-const users = await userRepository.findActive();
-```
-
-### 7. Comprehensive Testing Required
-
-```typescript
-describe('UserService', () => {
-    it('should create user', async () => {
-        expect(user).toBeDefined();
-    });
+export const ConfigSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DATABASE_URL: z.string().url(),
+  JWT_SECRET: z.string().min(32),
 });
+export const config = ConfigSchema.parse(process.env);
 ```
 
----
+## 4. Service DI, Repository & Prisma Discipline
 
-## Common Imports
+- Inject repositories and external clients via constructor parameters (`constructor(private readonly users: UserRepository)`) so unit tests swap fakes without module monkey-patching.
+- Always bound `findMany` with `take <= 100`, explicit `orderBy`, and `select` (never leak `passwordHash` or internal tokens).
+- Wrap multi-step writes in `prisma.$transaction(async (tx) => ...)`; avoid long external HTTP calls inside DB transactions.
+- Use `AsyncLocalStorage` middleware to propagate `requestId` and `actorId` into structured JSON logs and error tracking (`captureException` with sanitized context — zero secrets/PII in breadcrumbs).
 
-```typescript
-// Express
-import express, { Request, Response, NextFunction, Router } from 'express';
+## 5. Testing Strategy
 
-// Validation
-import { z } from 'zod';
+- **Unit tests (Services):** Inject in-memory/mock repositories; test every domain invariant, edge case, and thrown `AppError` subclass.
+- **Integration tests (Routes + DB):** Exercise real Express middleware stack against an isolated test DB or transactional rollback; assert exact status codes (`200/201/401/403/404/422`) and response JSON shapes.
+- **Async hygiene:** Never leave floating promises or empty `catch {}` blocks; handle `SIGINT`/`SIGTERM` by closing HTTP server and calling `prisma.$disconnect()`.
 
-// Database
-import { PrismaClient } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+## Stop & Escalation Conditions
 
-// Sentry
-import * as Sentry from '@sentry/node';
-
-// Config
-import { config } from './config/unifiedConfig';
-
-// Middleware
-import { SSOMiddlewareClient } from './middleware/SSOMiddleware';
-import { asyncErrorWrapper } from './middleware/errorBoundary';
-```
-
----
-
-## Quick Reference
-
-### HTTP Status Codes
-
-| Code | Use Case |
-|------|----------|
-| 200 | Success |
-| 201 | Created |
-| 400 | Bad Request |
-| 401 | Unauthorized |
-| 403 | Forbidden |
-| 404 | Not Found |
-| 500 | Server Error |
-
-### Service Templates
-
-**Blog API** (✅ Mature) - Use as template for REST APIs
-**Auth Service** (✅ Mature) - Use as template for authentication patterns
-
----
-
-## Anti-Patterns to Avoid
-
-❌ Business logic in routes
-❌ Direct process.env usage
-❌ Missing error handling
-❌ No input validation
-❌ Direct Prisma everywhere
-❌ console.log instead of Sentry
-
----
-
-## Navigation Guide
-
-| Need to... | Read this |
-|------------|-----------|
-| Understand architecture | [architecture-overview.md](architecture-overview.md) |
-| Create routes/controllers | [routing-and-controllers.md](routing-and-controllers.md) |
-| Organize business logic | [services-and-repositories.md](services-and-repositories.md) |
-| Validate input | [validation-patterns.md](validation-patterns.md) |
-| Add error tracking | [sentry-and-monitoring.md](sentry-and-monitoring.md) |
-| Create middleware | [middleware-guide.md](middleware-guide.md) |
-| Database access | [database-patterns.md](database-patterns.md) |
-| Manage config | [configuration.md](configuration.md) |
-| Handle async/errors | [async-and-errors.md](async-and-errors.md) |
-| Write tests | [testing-guide.md](testing-guide.md) |
-| See examples | [complete-examples.md](complete-examples.md) |
-
----
-
-## Resource Files
-
-### [architecture-overview.md](architecture-overview.md)
-Layered architecture, request lifecycle, separation of concerns
-
-### [routing-and-controllers.md](routing-and-controllers.md)
-Route definitions, BaseController, error handling, examples
-
-### [services-and-repositories.md](services-and-repositories.md)
-Service patterns, DI, repository pattern, caching
-
-### [validation-patterns.md](validation-patterns.md)
-Zod schemas, validation, DTO pattern
-
-### [sentry-and-monitoring.md](sentry-and-monitoring.md)
-Sentry init, error capture, performance monitoring
-
-### [middleware-guide.md](middleware-guide.md)
-Auth, audit, error boundaries, AsyncLocalStorage
-
-### [database-patterns.md](database-patterns.md)
-PrismaService, repositories, transactions, optimization
-
-### [configuration.md](configuration.md)
-UnifiedConfig, environment configs, secrets
-
-### [async-and-errors.md](async-and-errors.md)
-Async patterns, custom errors, asyncErrorWrapper
-
-### [testing-guide.md](testing-guide.md)
-Unit/integration tests, mocking, coverage
-
-### [complete-examples.md](complete-examples.md)
-Full examples, refactoring guide
-
----
-
-## Related Skills
-
-- **database-verification** - Verify column names and schema consistency
-- **error-tracking** - Sentry integration patterns
-- **skill-developer** - Meta-skill for creating and managing skills
-
----
-
-**Skill Status**: COMPLETE ✅
-**Line Count**: < 500 ✅
-**Progressive Disclosure**: 11 resource files ✅
+- **Missing schema or auth boundary:** If route authorization, tenant isolation, or DB migration ownership is unspecified, STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")`.
+- **Breaking DB migration or config secret gap:** If a change requires destructive column drops or undocumented production secrets, mark `BLOCKED` and request review via `DecisionQueueStore` (`inbox_send`).
+- **3-strike rule:** After 3 failed typecheck/integration runs on the same error signature, STOP and escalate with sealed command logs in `EvidenceStore`.

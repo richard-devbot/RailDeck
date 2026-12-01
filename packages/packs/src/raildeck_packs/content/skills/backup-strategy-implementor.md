@@ -1,15 +1,25 @@
 ---
 id: backup-strategy-implementor
+kind: skill
+version: "2.1.0"
 name: backup-strategy-implementor
+stage_ids: [06-architecture]
+roles: [builder, validator]
+visibility: all
+stack_tags: [sql]
+routing_tier: library
+output_schema: system_design.json
+token_budget: 1000
 license: MIT
 collection: architecture-design
-stage_ids: [06-architecture]
 description: "This skill implements backup strategies for databases and applications. It generates configuration files and setup code to ensure data protection and disaster recovery."
 ---
 
+# Backup Strategy Implementor
+
 ## Overview
 
-This skill empowers Codex to generate and implement robust backup strategies for databases and applications. It provides ready-to-use configurations and setup scripts, streamlining the process of data protection and disaster recovery.
+This skill empowers the agent to generate and implement robust backup strategies for databases and applications. It provides ready-to-use configurations and setup scripts, streamlining the process of data protection and disaster recovery.
 
 ## How It Works
 
@@ -52,3 +62,8 @@ The skill will:
 ## Integration
 
 This skill can be integrated with other tools and plugins, such as infrastructure-as-code tools (e.g., Terraform, CloudFormation) to automate the deployment and configuration of backup infrastructure. It can also work with monitoring tools to provide alerts on backup failures.
+
+## Stop & Escalation Conditions
+- **Missing context or ambiguous requirements:** STOP (`NEEDS_CONTEXT`) and escalate via `inbox_send(kind="question")` (`DecisionQueueStore`) rather than guessing.
+- **Blocked or unsafe change:** If required tools/tests fail to run or a change risks data loss or security regression, record `UNAVAILABLE`/`BLOCKED` and escalate via `DecisionQueueStore`.
+- **3-strike rule:** After 3 failed attempts on the same normalized error signature, STOP and seal exact command outputs in `EvidenceStore`.
