@@ -302,7 +302,9 @@ def _patch_toml(text: str | None, patch: ServerPatch) -> str:
     out: list[str] = []
     cursor = 0
     for idx, (start, end) in enumerate(spans):
-        out.extend(lines[cursor:start])
+        gap = lines[cursor:start]
+        if idx == 0 or any(ln.strip() for ln in gap):
+            out.extend(gap)
         if idx == 0:
             out.append(rendered)
         cursor = end

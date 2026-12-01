@@ -4,14 +4,81 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  iron-laws:
-    name: ${{ matrix.os }} / py${{ matrix.python-version }}
+  static-gates:
+    name: Static Iron-Law Gates (11/11 + Playbooks + JS)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js for static JS syntax check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Sync dependencies
+        run: uv sync --dev
+
+      - name: Run 11 Static Iron-Law CI Gates
+        run: uv run python scripts/ci/static_check_report.py
+
+      - name: Upload static check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-check-report
+          path: .cache/static-checks/report.json
+          if-no-files-found: ignore
+
+      - name: Verify playbooks and optional packs (PB-001..PB-014)
+        run: uv run python scripts/verify/verify_playbooks.py --include-packs
+
+      - name: Verify generated JSON schemas, MCP catalog, skills, and registry
+        run: |
+          uv run python scripts/generate_schemas.py --check
+          uv run python scripts/record_mcp_catalog.py --check
+          uv run python scripts/generate_skills.py --check
+          uv run python scripts/verify_registry.py
+
+      - name: Verify POSIX installer syntax
+        run: /bin/sh -n install.sh
+
+      - name: Syntax-check all 11 Hub & Studio3D JavaScript files
+        run: |
+          JS_FILES=(
+            src/raildeck/surfaces/hub/static/agents-panel.js
+            src/raildeck/surfaces/hub/static/governance-panel.js
+            src/raildeck/surfaces/hub/static/live-studio.js
+            src/raildeck/surfaces/hub/static/sandbox.js
+            src/raildeck/surfaces/hub/static/trust-ops-panel.js
+            src/raildeck/surfaces/hub/static/ui-behaviors.js
+            src/raildeck/surfaces/hub/static/workspace-panel.js
+            packages/studio3d/src/raildeck_studio3d/client/boot.js
+            packages/studio3d/src/raildeck_studio3d/client/glb-loader.js
+            packages/studio3d/src/raildeck_studio3d/client/hud-inspector.js
+            packages/studio3d/src/raildeck_studio3d/client/office-scene.js
+          )
+          test "${#JS_FILES[@]}" -eq 11
+          for js in "${JS_FILES[@]}"; do
+            node --check "$js"
+          done
+          echo "Verified ${#JS_FILES[@]} JavaScript files with node --check."
+
+  test-suite:
+    name: Tests (${{ matrix.os }} / py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,24 +95,143 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Sync core dependencies
+        run: uv sync --dev
+
+      - name: Run unit test suite (core-only, 0 inherited failures)
+        run: uv run pytest -m unit
+
+      - name: Run integration test suite (core-only)
+        run: uv run pytest -m integration
+
+      - name: Install optional workspace packages (packs & studio3d)
+        if: matrix.os == 'ubuntu-latest'
+        run: uv pip install --no-deps -e packages/packs -e packages/studio3d
+
+      - name: Run optional package tests (packs & studio3d)
+        if: matrix.os == 'ubuntu-latest'
+        run: uv run pytest packages/packs/tests packages/studio3d/tests
+
+      - name: Run live test suite on Linux
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: uv run pytest -m live -k "not test_live_docker_uid_65534_container_when_host_has_docker"
+
+      - name: Live Docker Tier-2 container validator proof (UID 65534, --network none, --read-only)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          docker pull alpine:3.20
+          PINNED_IMAGE="$(docker inspect --format='{{index .RepoDigests 0}}' alpine:3.20)"
+          echo "Running live DockerValidatorBackend against ${PINNED_IMAGE}"
+          uv run python - "${PINNED_IMAGE}" <<'PY'
+          import asyncio
+          import shutil
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          from raildeck.contracts import AgentRole, BudgetCeiling, IsolationTier, ToolEffect, ValidationVerdict
+          from raildeck.governance import PolicyContext
+          from raildeck.runtime.validator import DockerValidatorBackend, DockerValidatorConfig, ValidationRequest
+
+          pinned_image = sys.argv[1]
+          docker_bin = shutil.which("docker")
+          assert docker_bin is not None, "docker binary missing on ubuntu-latest"
+
+          async def _prove() -> None:
+              with tempfile.TemporaryDirectory(prefix="rdk-docker-ci-") as tmp:
+                  ws = Path(tmp)
+                  cfg = DockerValidatorConfig(
+                      image=pinned_image,
+                      workspace_dir=ws,
+                      docker_binary=docker_bin,
+                  )
+                  backend = DockerValidatorBackend(cfg)
+                  assert backend.isolation_tier is IsolationTier.TIER_2_CONTAINER
+                  ctx = PolicyContext(
+                      run_id="ci-docker-live",
+                      task_id="t-docker-uid",
+                      stage="08-testing",
+                      actor_id="validator",
+                      role=AgentRole.VALIDATOR,
+                      budget_ceiling=BudgetCeiling(
+                          allowed_effects=frozenset({ToolEffect.READ}),
+                          allowed_paths=(str(ws),),
+                      ),
+                      workspace_root=str(ws),
+                      registered_tools=frozenset({"validator.run"}),
+                  )
+                  outcome = await backend.validate(
+                      ValidationRequest(
+                          run_id="ci-docker-live",
+                          task_id="t-docker-uid",
+                          check_name="docker-tier2-uid-65534",
+                          command=("id", "-u"),
+                          workspace_dir=ws,
+                          policy_ctx=ctx,
+                      )
+                  )
+                  assert outcome.verdict is ValidationVerdict.PASS, outcome
+                  assert outcome.stdout.strip() == "65534", outcome.stdout
+                  print(f"Live Docker Tier-2 proof PASS: uid={outcome.stdout.strip()} image={pinned_image}")
+
+          asyncio.run(_prove())
+          PY
+
+  wheels-and-licenses:
+    name: Build & Verify All 3 Wheels (SPDX + Metadata)
+    runs-on: ubuntu-latest
+    needs: [static-gates]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
       - name: Sync dependencies
         run: uv sync --dev
 
-      - name: Run Iron-Law static gates
-        run: uv run python scripts/ci/static_check_report.py
+      - name: Build all 3 wheels (raildeck, raildeck-packs, raildeck-studio3d)
+        run: |
+          rm -rf dist
+          uv run python scripts/run_exclusive.py --lock build -- uv run python -m build --wheel --no-isolation . --outdir dist
+          uv run python scripts/run_exclusive.py --lock build -- uv run python -m build --wheel --no-isolation packages/packs --outdir dist
+          uv run python scripts/run_exclusive.py --lock build -- uv run python -m build --wheel --no-isolation packages/studio3d --outdir dist
+          ls -lh dist/
 
-      - name: Upload static check report
-        if: always()
+      - name: Verify <3 MiB, 0 GLBs, and SPDX allowlist across all 3 wheels
+        run: uv run python scripts/verify/verify_licenses.py --wheel dist
+
+      - name: Verify README.md embedded in core wheel METADATA and <850 KiB budget
+        run: |
+          uv run python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          wheels = sorted(Path("dist").glob("raildeck-*.whl"))
+          assert len(wheels) == 1, f"Expected 1 core wheel, got {wheels}"
+          core = wheels[0]
+          size_bytes = core.stat().st_size
+          assert size_bytes < 850 * 1024, f"Core wheel {size_bytes} B exceeds 850 KiB budget"
+          with zipfile.ZipFile(core) as zf:
+              meta_names = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+              assert len(meta_names) == 1, meta_names
+              meta = zf.read(meta_names[0]).decode("utf-8")
+              assert "Description-Content-Type: text/markdown" in meta
+              assert "# Raildeck (`rdk`)" in meta
+              assert "Responsible Harness Agent-OS for Agentic Auto-SDLC" in meta
+              assert "AGENTS.md" not in meta.splitlines()[:20]
+          print(f"Core wheel verified: {core.name} ({size_bytes} B, {size_bytes / 1024:.1f} KiB)")
+          PY
+
+      - name: Upload built wheels
         uses: actions/upload-artifact@v4
         with:
-          name: static-check-report-${{ matrix.os }}-py${{ matrix.python-version }}
-          path: .cache/static-checks/report.json
-          if-no-files-found: ignore
-
-      - name: Run unit tests (0 inherited failures)
-        run: uv run pytest -m unit
-
-      - name: Build wheel and enforce <3 MB + SPDX gate
-        run: |
-          uv run python scripts/run_exclusive.py --lock build -- uv run python -m build --wheel --outdir dist
-          uv run python scripts/verify/verify_licenses.py --wheel dist
+          name: raildeck-wheels
+          path: dist/*.whl
