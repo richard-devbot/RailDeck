@@ -124,7 +124,9 @@ class _PlaybookAwareTransport(ErrorRecoveryTransport):
         params: dict[str, Any],
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if method == "resources/list":
-            resources = [*list_mcp_app_resources(), *list_playbook_resources()]
+            ws_root = getattr(self.runtime, "workspace_root", None)
+            pb_res = list_playbook_resources(workspace_root=ws_root)
+            resources = [*list_mcp_app_resources(), *pb_res]
             return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}}, []
         if method == "resources/templates/list":
             resp, notes = super()._dispatch(req_id, method, params)

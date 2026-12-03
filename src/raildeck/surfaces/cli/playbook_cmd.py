@@ -12,6 +12,43 @@ from typing import Any
 _PACKS_HINT = "pip install raildeck[packs]"
 _ROLES = ("builder", "validator", "orchestrator", "adjudicator", "redteam")
 _PACK_KINDS = ("skill", "specialist", "compliance")
+_PRACTICE_CORE_IDS: dict[str, frozenset[str]] = {
+    "product-delivery": frozenset({
+        "orchestrator", "office-hours", "ceo-scope-review",
+        "01-transcript", "02-requirements", "04-planning", "05-jira", "10-summary",
+    }),
+    "architecture-design": frozenset({
+        "design-ux-review", "plan-eng-review", "04-planning", "06-architecture",
+    }),
+    "app-engineering": frozenset({
+        "builder", "tdd-verification-loop", "code-review-pr", "investigate", "07-code",
+    }),
+    "platform-infra-netsec": frozenset({"00-environment", "06-architecture", "09-deployment"}),
+    "qa-sdet-verification": frozenset({"validator", "qa-only", "08-testing", "11-feedback-loop"}),
+    "security-appsec-redteam": frozenset({
+        "cso-security-audit", "security-owasp",
+        "06-architecture", "07-code", "12-security-threat-model",
+    }),
+    "grc-compliance-finops": frozenset({
+        "04-planning", "13-compliance-checker", "14-cost-estimation",
+    }),
+    "release-sre-delivery": frozenset({
+        "canary-release-check", "retro-instinct-harvest", "document-release",
+        "03-documentation", "09-deployment", "10-summary", "11-feedback-loop",
+    }),
+}
+
+
+def _validate_practice(raw: Any) -> tuple[str | None, str | None]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None, None
+    from raildeck.playbooks.frontmatter import CANONICAL_PRACTICES
+
+    cleaned = raw.strip().lower()
+    if cleaned not in CANONICAL_PRACTICES:
+        valid = ", ".join(sorted(CANONICAL_PRACTICES))
+        return None, f"Unknown practice {cleaned!r}. Valid practices: {valid}"
+    return cleaned, None
 
 
 def _load_packs() -> Any | None:
@@ -38,10 +75,19 @@ def _missing_packs(as_json: bool) -> int:
 
 
 def _handle_playbook_list(args: argparse.Namespace) -> int:
+    practice, err = _validate_practice(getattr(args, "practice", None))
+    if err is not None:
+        return _emit_error(err, bool(args.as_json), code=2)
     loader = importlib.import_module("raildeck.playbooks.loader")
     items: list[dict[str, Any]] = loader.list_playbooks(include_rubrics=False)
+    if practice is not None:
+        allowed_ids = _PRACTICE_CORE_IDS[practice]
+        items = [it for it in items if str(it.get("id", "")) in allowed_ids]
     if args.as_json:
-        print(json.dumps({"ok": True, "count": len(items), "playbooks": items}, indent=2))
+        out: dict[str, Any] = {"ok": True, "count": len(items), "playbooks": items}
+        if practice is not None:
+            out["practice"] = practice
+        print(json.dumps(out, indent=2))
         return 0
     for item in items:
         print(f"{item['kind']:<18} {item['id']:<26} {item['uri']}  ({item['bytes_len']} B)")
@@ -132,40 +178,59 @@ def _handle_playbook_show(args: argparse.Namespace) -> int:
 
 
 def _handle_packs_list(args: argparse.Namespace) -> int:
+    practice, err = _validate_practice(getattr(args, "practice", None))
+    if err is not None:
+        return _emit_error(err, bool(args.as_json), code=2)
     packs = _load_packs()
     if packs is None:
         return _missing_packs(bool(args.as_json))
     stage = args.stage.strip() if isinstance(args.stage, str) and args.stage.strip() else None
-    skills, specialists, gov_packs = (
-        packs.list_skills(stage=stage), packs.list_specialists(stage=stage), packs.list_packs()
-    )
+    skills = packs.list_skills(stage=stage, practice=practice)
+    specialists = packs.list_specialists(stage=stage, practice=practice)
+    gov_packs = packs.list_packs(practice=practice)
+    cmaps = packs.list_compliance_maps(stage=stage, practice=practice)
     payload = {
-        "ok": True, "stage": stage,
-        "counts": {"skills": len(skills), "specialists": len(specialists), "packs": len(gov_packs)},
+        "ok": True, "stage": stage, "practice": practice,
+        "counts": {
+            "skills": len(skills), "specialists": len(specialists),
+            "packs": len(gov_packs), "compliance_maps": len(cmaps),
+        },
         "skills": skills, "specialists": specialists, "packs": gov_packs,
+        "compliance_maps": cmaps,
     }
     if args.as_json:
         print(json.dumps(payload, indent=2))
         return 0
+    scope = f" [{practice}]" if practice else ""
     print(
-        f"raildeck-packs: {len(skills)} skills, {len(specialists)} specialists, "
+        f"raildeck-packs{scope}: {len(skills)} skills, {len(specialists)} specialists, "
         f"{len(gov_packs)} packs"
     )
     for item in skills[:15]:
         print(f"  skill       {item['id']:<28} {item.get('name', '')}")
     for item in specialists[:15]:
         print(f"  specialist  {item['id']:<28} {item.get('name', '')}")
+    for item in cmaps[:15]:
+        print(f"  compliance  {item['id']:<28} {item.get('name', '')}")
     return 0
 
 
 def _handle_packs_search(args: argparse.Namespace) -> int:
+    practice, err = _validate_practice(getattr(args, "practice", None))
+    if err is not None:
+        return _emit_error(err, bool(args.as_json), code=2)
     packs = _load_packs()
     if packs is None:
         return _missing_packs(bool(args.as_json))
     stage = args.stage.strip() if isinstance(args.stage, str) and args.stage.strip() else None
-    hits = packs.search_catalog(str(args.query), stage=stage, limit=int(args.limit))
+    hits = packs.search_catalog(
+        str(args.query), stage=stage, practice=practice, limit=int(args.limit)
+    )
     if args.as_json:
-        out = {"ok": True, "query": args.query, "count": len(hits), "hits": hits}
+        out = {
+            "ok": True, "query": args.query, "practice": practice,
+            "count": len(hits), "hits": hits,
+        }
         print(json.dumps(out, indent=2))
         return 0
     if not hits:
@@ -218,6 +283,7 @@ def register(subparsers: Any) -> None:
     pb_sub = pb.add_subparsers(dest="playbook_action", metavar="<action>")
 
     pb_list = pb_sub.add_parser("list", help="List core playbooks, roles, stages, lenses, skills.")
+    pb_list.add_argument("--practice", default=None, help="Filter by enterprise practice ID.")
     pb_list.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     pb_list.set_defaults(handler=_handle_playbook_list)
 
@@ -238,12 +304,14 @@ def register(subparsers: Any) -> None:
 
     pk_list = pk_sub.add_parser("list", help="List installed raildeck-packs entries.")
     pk_list.add_argument("--stage", default=None, help="Filter by SDLC stage ID.")
+    pk_list.add_argument("--practice", default=None, help="Filter by enterprise practice ID.")
     pk_list.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     pk_list.set_defaults(handler=_handle_packs_list)
 
     pk_search = pk_sub.add_parser("search", help="Search raildeck-packs by keyword.")
     pk_search.add_argument("query", help="Search query string.")
     pk_search.add_argument("--stage", default=None, help="Filter by SDLC stage ID.")
+    pk_search.add_argument("--practice", default=None, help="Filter by enterprise practice ID.")
     pk_search.add_argument("--limit", type=int, default=10, help="Max search hits.")
     pk_search.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     pk_search.set_defaults(handler=_handle_packs_search)

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import raildeck.surfaces.mcp.catalog as mcp_catalog
+from raildeck.surfaces.mcp._skills_tool import execute_propose_skill
 from raildeck.surfaces.mcp.playbook_resources import (
     handle_playbook_tool,
     read_playbook_resource,
@@ -20,8 +21,7 @@ GATE_REVIEW_UI_URI = "ui://raildeck/gate-review"
 _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) | frozenset(
     TOOL_REGISTRY
 )
-_MCP_ENVELOPE_RESERVE = 1024
-_MIN_DELIVERY_BUDGET = 4096
+_MCP_ENVELOPE_RESERVE, _MIN_DELIVERY_BUDGET = 1024, 4096
 _RESERVED_INBOX_SENDERS: frozenset[str] = frozenset(
     {"manager", "human", "approver", "kernel", "system"}
 )
@@ -34,16 +34,9 @@ def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
         f"Retained evidence {ev_id} (truncated={bool(page.get('truncated'))}, "
         f"delivered_bytes={int(page.get('byte_length', 0))}). Resource: {res_link}"
     )
+    link = {"type": "resource_link", "uri": res_link, "name": ev_id, "mimeType": "application/json"}
     return {
-        "content": [
-            {"type": "text", "text": summary},
-            {
-                "type": "resource_link",
-                "uri": res_link,
-                "name": ev_id,
-                "mimeType": "application/json",
-            },
-        ],
+        "content": [{"type": "text", "text": summary}, link],
         "structuredContent": page,
         "isError": False,
     }
@@ -209,7 +202,13 @@ class LazyMcpRuntime:
         if name in {"run_status", "run_summary", "list_tasks", "task_detail", "list_attempts"}:
             return self._workflow_tool(name, args)
         if name in {"get_stage_playbook", "discover_skills", "get_skill_playbook"}:
-            return self._playbook_tool(name, args)
+            return handle_playbook_tool(
+                name, args, self.workspace_root,
+                packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
+                session_role=self._session_role,
+            )
+        if name == "propose_skill":
+            return execute_propose_skill(self, args)
         if name in {"dag_readiness", "arena_readiness", "task_status", "task_cancel"}:
             return self._dag_or_task_tool(name, args)
         if name in {"propose_action", "check_policy", "breaker_status", "budget_summary"}:
@@ -222,22 +221,13 @@ class LazyMcpRuntime:
             return self._inbox_tool(name, args)
         raise KeyError(f"No handler registered for tool {name}")
 
-    def _playbook_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        return handle_playbook_tool(
-            name,
-            args,
-            self.workspace_root,
-            packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
-            session_role=self._session_role,
-        )
-
     def _workflow_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import TaskState
 
         if name == "task_detail":
             task = self._tasks.get_task(str(args["task_id"]))
             recs = recommend_for_stage(
-                self.workspace_root, task.stage, task.role.value, task.title
+                self.workspace_root, task.stage, task.role.value, objective=task.title
             )
             out: dict[str, Any] = {
                 "task": task.model_dump(mode="json"),
@@ -565,6 +555,7 @@ class LazyMcpRuntime:
                 uri,
                 packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
                 session_role=self._session_role,
+                workspace_root=self.workspace_root,
             )
         self.ensure()
         if uri.startswith("raildeck://evidence/"):

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from raildeck.surfaces.mcp._skills_tool import propose_skill_schema_props
+
 TOOL_FAMILIES: tuple[str, ...] = (
     "core", "workflow", "evidence", "verification", "attestation",
     "governance", "inbox", "replay", "arena",
@@ -532,12 +534,13 @@ def _playbook_specs() -> tuple[McpToolSpec, ...]:
         ),
         _cold(
             ("discover_skills", "workflow", "read"),
-            "Search core Raildeck engineering skills and optional installed raildeck-packs "
-            "skills, specialists, and compliance maps by keyword and stage without dumping full "
-            "Markdown bodies into context.",
+            "Search core Raildeck engineering skills, workspace skills, and optional installed "
+            "raildeck-packs skills, specialists, and compliance maps by keyword, stage, and "
+            "practice without dumping full Markdown bodies into context.",
             {
-                "query": _s("Optional keyword query across core and pack skills.", min_len=0),
+                "query": _s("Optional keyword query across core, workspace & packs.", min_len=0),
                 "stage": _s("Optional SDLC stage slug filter (e.g. 07-code, 08-testing)."),
+                "practice": _s("Optional enterprise practice ID filter (e.g. app-engineering)."),
             },
         ),
         _cold(
@@ -550,6 +553,7 @@ def _playbook_specs() -> tuple[McpToolSpec, ...]:
             },
             ("skill_id",),
         ),
+        _cold(("propose_skill", "workflow", "write"), *propose_skill_schema_props()),
     )
 
 

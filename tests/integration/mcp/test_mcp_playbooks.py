@@ -65,7 +65,7 @@ def test_hot_cold_savings_over_97_pct_and_resources_list_lazy(tmp_path: Path) ->
         full_list, _ = full_tr.handle_message(_rpc("tools/list", req_id=2))
         assert hot_list is not None and full_list is not None
         assert tuple(t["name"] for t in hot_list["result"]["tools"]) == HOT_TOOL_NAMES
-        assert len(full_list["result"]["tools"]) == len(TOOL_SPECS) == 28
+        assert len(full_list["result"]["tools"]) == len(TOOL_SPECS) == 29
 
         reduction = 1.0 - (_wire_bytes(hot_list["result"]) / _wire_bytes(full_list["result"]))
         assert reduction >= 0.97, f"Expected >=97% upfront reduction, got {reduction:.4%}"

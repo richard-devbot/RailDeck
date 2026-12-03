@@ -42,7 +42,7 @@ def test_mcp_lens_resources_templates_and_483_denial(tmp_path: Path) -> None:
         hot_list, _ = tr.handle_message(_rpc("tools/list", req_id=1))
         assert hot_list is not None
         assert tuple(t["name"] for t in hot_list["result"]["tools"]) == HOT_TOOL_NAMES
-        assert len(TOOL_SPECS) == 28
+        assert len(TOOL_SPECS) == 29
 
         # Resource templates include Cognitive Lens URI template.
         tpl_resp, _ = tr.handle_message(_rpc("resources/templates/list", req_id=2))

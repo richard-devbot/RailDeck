@@ -30,6 +30,8 @@ RDK_TASK_LEASE_TTL_SECONDS = 300
 RDK_MAX_ROUTED_LENSES = 1
 RDK_MAX_ROUTED_SKILLS = 2
 RDK_ROUTED_EXPERTISE_BUDGET_TOKENS = 3_500
+RDK_MAX_SYNTHESIZED_SKILLS_PER_RUN = 2
+RDK_MAX_WORKSPACE_SKILLS = 30
 
 
 class LimitDetails(ContractModel):
@@ -347,34 +349,34 @@ DEFAULT_BUDGETS: tuple[ParameterBudget, ...] = (
         description="Worker lease duration in seconds before stale-lease reclamation.",
     ),
     ParameterBudget(
-        name="max_routed_lenses",
-        min_value=0,
-        max_value=2,
-        default_value=RDK_MAX_ROUTED_LENSES,
-        unit="count",
-        control_kind="parameter",
+        name="max_routed_lenses", min_value=0, max_value=2,
+        default_value=RDK_MAX_ROUTED_LENSES, unit="count", control_kind="parameter",
         env_var="RDK_MAX_ROUTED_LENSES",
         description="Maximum Cognitive Lenses routed per stage context pack (default 1).",
     ),
     ParameterBudget(
-        name="max_routed_skills",
-        min_value=0,
-        max_value=4,
-        default_value=RDK_MAX_ROUTED_SKILLS,
-        unit="count",
-        control_kind="parameter",
+        name="max_routed_skills", min_value=0, max_value=4,
+        default_value=RDK_MAX_ROUTED_SKILLS, unit="count", control_kind="parameter",
         env_var="RDK_MAX_ROUTED_SKILLS",
         description="Maximum stack-aware domain skills/specialists routed per stage (default 2).",
     ),
     ParameterBudget(
-        name="routed_expertise_budget_tokens",
-        min_value=500,
-        max_value=16_000,
-        default_value=RDK_ROUTED_EXPERTISE_BUDGET_TOKENS,
-        unit="tokens",
-        control_kind="parameter",
+        name="routed_expertise_budget_tokens", min_value=500, max_value=16_000,
+        default_value=RDK_ROUTED_EXPERTISE_BUDGET_TOKENS, unit="tokens", control_kind="parameter",
         env_var="RDK_ROUTED_EXPERTISE_BUDGET_TOKENS",
         description="Total token ceiling for inline routed lens and domain skill injection.",
+    ),
+    ParameterBudget(
+        name="max_synthesized_skills_per_run", min_value=0, max_value=10,
+        default_value=RDK_MAX_SYNTHESIZED_SKILLS_PER_RUN, unit="count",
+        control_kind="runtime_setting", env_var="RDK_MAX_SYNTHESIZED_SKILLS_PER_RUN",
+        description="Maximum workspace skills synthesized per run (anti-sprawl cap).",
+    ),
+    ParameterBudget(
+        name="max_workspace_skills", min_value=0, max_value=200,
+        default_value=RDK_MAX_WORKSPACE_SKILLS, unit="count",
+        control_kind="runtime_setting", env_var="RDK_MAX_WORKSPACE_SKILLS",
+        description="Hard ceiling on total active workspace skills in .raildeck/skills/.",
     ),
 )
 

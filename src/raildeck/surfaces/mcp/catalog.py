@@ -454,15 +454,18 @@ def playbook_resource_templates() -> list[dict[str, Any]]:
     return _pb_res.playbook_resource_templates()
 
 
-def list_playbook_resources() -> list[dict[str, Any]]:
-    """Build lightweight MCP resources/list metadata for core playbooks, lenses, and packs."""
-    return _pb_res.list_playbook_resources(packs_loader=load_optional_packs_catalog)
+def list_playbook_resources(workspace_root: Path | None = None) -> list[dict[str, Any]]:
+    """Build lightweight MCP resources/list metadata for core, workspace skills, and packs."""
+    return _pb_res.list_playbook_resources(
+        packs_loader=load_optional_packs_catalog, workspace_root=workspace_root
+    )
 
 
 def search_skills_and_packs(
-    query: str = "", *, stage: str | None = None, limit: int = 10
+    query: str = "", *, stage: str | None = None, limit: int = 10, practice: str | None = None
 ) -> dict[str, Any]:
     """Search core playbooks skills, lenses, and optional raildeck-packs."""
     return _pb_res.search_skills_and_packs(
-        query, stage=stage, limit=limit, packs_loader=load_optional_packs_catalog
+        query, stage=stage, limit=limit, practice=practice,
+        packs_loader=load_optional_packs_catalog,
     )

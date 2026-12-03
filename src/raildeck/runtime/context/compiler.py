@@ -376,7 +376,10 @@ class ContextCompiler:
                 body = "Active Constraints:\n" + "\n".join(f"- {c}" for c in request.constraints)
                 items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
         stack_tags = _resolve_stack_tags(request.stack_tags, workspace)
-        route_req = RoutingRequest(request.stage_id, role_str, stack_tags, objective)
+        ws_path = Path(workspace) if workspace else None
+        route_req = RoutingRequest(
+            request.stage_id, role_str, stack_tags, objective, workspace_root=ws_path
+        )
         routed = self._router.route(route_req)
         exp_budget = DEFAULT_LIMIT_REGISTRY.get("routed_expertise_budget_tokens").resolve(
             call_value=routed_budget_tokens

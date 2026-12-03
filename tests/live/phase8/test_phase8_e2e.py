@@ -398,7 +398,9 @@ def test_phase8_pillar4_packs_spdx_clean_and_studio3d_option_a_glb(
     report = raildeck_packs.verify_spdx_clean()
     assert report["ok"] is True
     assert report["pack_count"] == 8
-    assert report["skill_count"] >= 50
+    assert report["skill_count"] == 21
+    assert report["specialist_count"] == 31
+    assert report["practice_count"] == 8
     skill_ids = {s["id"] for s in raildeck_packs.list_skills()}
     assert skill_ids.isdisjoint({"docx", "pdf", "pptx", "xlsx", "gstack-upgrade", "canvas-design"})
     assert {"docx", "pdf", "pptx", "xlsx"}.issubset(set(raildeck_packs.excluded_skills()))

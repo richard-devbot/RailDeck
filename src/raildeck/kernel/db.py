@@ -188,6 +188,29 @@ _MIGRATION_V1_STATEMENTS: tuple[str, ...] = (
         created_at TEXT NOT NULL
     ) STRICT
     """,
+    """
+    CREATE TABLE IF NOT EXISTS workspace_skills (
+        skill_id TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        practice TEXT NOT NULL,
+        role_class TEXT NOT NULL,
+        status TEXT NOT NULL,
+        trust_tier TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        token_budget INTEGER NOT NULL,
+        trigger TEXT NOT NULL,
+        source_run_id TEXT NOT NULL,
+        source_evidence_id TEXT NOT NULL,
+        approved_by TEXT NOT NULL DEFAULT '',
+        approved_at TEXT,
+        rejection_reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        metadata_json TEXT NOT NULL
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ws_skills_status ON workspace_skills(status, practice)",
 )
 
 

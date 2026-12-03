@@ -54,6 +54,12 @@ from raildeck.kernel.tasks import (
     ValidationCommitResult,
     ValidationOutcomeInput,
 )
+from raildeck.kernel.workspace_skills import (
+    WorkspaceSkillApprovalError,
+    WorkspaceSkillNotFoundError,
+    WorkspaceSkillStore,
+    WorkspaceSkillTamperError,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -93,6 +99,10 @@ __all__ = [
     "TaskStore",
     "ValidationCommitResult",
     "ValidationOutcomeInput",
+    "WorkspaceSkillApprovalError",
+    "WorkspaceSkillNotFoundError",
+    "WorkspaceSkillStore",
+    "WorkspaceSkillTamperError",
     "atomic_write_bytes",
     "enforce_admission_limit",
     "fsync_directory",

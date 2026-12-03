@@ -262,7 +262,7 @@ def test_phase10_e2e_mcp_playbooks_resources_and_rubric_isolation(
             transport,
             13,
             "get_skill_playbook",
-            {"skill_id": "security-auditor", "kind": "specialist"},
+            {"skill_id": "appsec-threat-modeler", "kind": "specialist"},
         )
         assert spec_body["source"] == "raildeck-packs"
         assert len(spec_body["content"]) > 100
@@ -547,13 +547,14 @@ def test_phase10_e2e_real_packs_and_cli_playbook_surfaces(
     report = raildeck_packs.verify_spdx_clean()
     assert report["ok"] is True
     assert report["content_verified"] is True
-    assert report["skill_count"] >= 50
-    assert report["specialist_count"] >= 25
+    assert report["skill_count"] == 21
+    assert report["specialist_count"] == 31
+    assert report["practice_count"] == 8
     assert report["compliance_map_count"] == 2
 
     iso_md = raildeck_packs.get_compliance_map("iso-42001")
     nist_md = raildeck_packs.get_compliance_map("nist-ai-rmf")
-    spec_md = raildeck_packs.get_specialist_body("security-auditor")
+    spec_md = raildeck_packs.get_specialist_body("appsec-threat-modeler")
     first_skill_id = raildeck_packs.list_skills()[0]["id"]
     skill_md = raildeck_packs.get_skill_body(first_skill_id)
     for body in (iso_md, nist_md, spec_md, skill_md):

@@ -12,11 +12,11 @@ Measured on the `2.1.0` release wheel and live repository CI:
 
 | Metric | Verified Value |
 | :--- | :--- |
-| **Core Python wheel** | **~790 KiB** (`< 850 KiB` budget; `0 B` of bundled GLBs or JS bundlers) |
-| **Runtime dependencies** | **2** (`pydantic`, `filelock`) · **0** Node runtime · **~54 ms** CLI cold start |
-| **Upfront MCP token cut** | **98.39%** (**5** hot tools + **23** cold tools + JIT `raildeck://playbook/...` & `raildeck://skill/...` resources) |
-| **SDLC & adversarial depth** | **15** canonical SDLC stages · **15** `#483`-isolated validator rubrics · **7** `gstack`/`ECC` Cognitive Lenses · **6** distilled core workflow skills · stack-aware `DomainSkillRouter` |
-| **Static & test verification** | **11/11** CI Iron-Law gates (`verify_playbooks.py` `PB-001`..`PB-014` across **201** MDs) · **559+** passing tests (unit, integration, live) |
+| **Core Python wheel** | **~873 KiB** (`< 900 KiB` budget; `0 B` of bundled GLBs or JS bundlers) |
+| **Runtime dependencies** | **2** (`pydantic`, `filelock`) · **0** Node runtime · **~58 ms** CLI cold start |
+| **Upfront MCP token cut** | **98.39%** (**5** hot tools + **24** cold tools + JIT `raildeck://playbook/...`, `raildeck://skill/...` & `raildeck://skill/workspace/{id}` resources) |
+| **SDLC & enterprise depth** | **15** canonical SDLC stages · **15** `#483`-isolated validator rubrics · **7** `gstack`/`ECC` Cognitive Lenses · **6** core workflow skills · **8** enterprise practices / **54** canonical pack playbooks · governed `SkillSynthesizer` & `DomainSkillRouter` |
+| **Static & test verification** | **11/11** CI Iron-Law gates (`PB-001`..`PB-014` + CSO Phase-8 across **101** MDs) · **850+** passing tests (unit, integration, live) |
 
 ---
 
@@ -85,7 +85,29 @@ uv tool install raildeck
 /bin/sh ./install.sh --dry-run
 ```
 
-### 2. Wire Your Coding-Agent Harnesses & Verify the Live Broker
+### 2. Initialize a Workspace, Pick a Practice & Govern Workspace Skills
+
+```bash
+# 60-second golden onboarding: auto-detects greenfield/brownfield, initializes .raildeck/, prints next steps
+rdk init . --dry-run
+rdk init . --skip-setup
+
+# 2-second Enterprise Practice Picker (8 F5/Infosys practices, core spine, packs & workspace skills)
+rdk roles
+rdk packs list --practice security-appsec-redteam
+
+# Governed dynamic workspace skills (PB-001..PB-014 + CSO Phase-8 + human-only Gate 4 promotion)
+rdk skill propose org-strangler-rules --title "Org Strangler Rules" --practice architecture-design
+rdk skill approve org-strangler-rules --approved-by alice
+rdk skill export org-strangler-rules --format agentskills --output-dir .claude/skills
+```
+
+**3 Runnable 3-Minute Examples (offline, zero extra deps):**
+- [examples/greenfield-fastapi-api/](examples/greenfield-fastapi-api/README.md) — `SPEC.md` -> `rdk init --mode greenfield` -> express pipeline -> TDD verification -> offline DSSE attestation.
+- [examples/brownfield-feature-pr/](examples/brownfield-feature-pr/README.md) — `rdk init` + `rdk adopt` -> monotonic `allowed_paths` delta PR proving `PolicyBroker` protects unrelated auth & `.env`.
+- [examples/legacy-migration-strangler/](examples/legacy-migration-strangler/README.md) — read-only archaeology -> `.raildeck/skills/` template -> characterization test lock & dual-run parity cutover.
+
+### 3. Wire Your Coding-Agent Harnesses & Verify the Live Broker
 
 ```bash
 # Preview comment-preserving MCP edits across all detected clients (read-only)
@@ -98,13 +120,13 @@ rdk setup --all-detected
 rdk doctor --deep
 ```
 
-### 3. Scan a Brownfield Repository Read-Only
+### 4. Scan a Brownfield Repository Read-Only
 
 ```bash
 rdk adopt .
 ```
 
-### 4. Register a Named Human Approver Principal (for Hub Tier-2 Actions)
+### 5. Register a Named Human Approver Principal (for Hub Tier-2 Actions)
 
 ```bash
 # Register a human reviewer/releaser (stores only scrypt salt + hash; never prints secrets)
@@ -115,7 +137,7 @@ rdk principal add alice \
   --secret-env RDK_ALICE_SECRET
 ```
 
-### 5. Run an Express Governed Dry-Run Pipeline
+### 6. Run an Express Governed Dry-Run Pipeline
 
 ```bash
 rdk run start \
@@ -127,7 +149,7 @@ rdk run start \
 rdk run status
 ```
 
-### 6. Launch the Zero-Node Command Deck
+### 7. Launch the Zero-Node Command Deck
 
 ```bash
 rdk deck
@@ -135,7 +157,7 @@ rdk deck
 # (Bare http://127.0.0.1:8770 fails closed with HTTP 401 until the launch code is redeemed.)
 ```
 
-### 7. Optional Packs & Studio 3D Local GLB Import (Option A)
+### 8. Optional Packs & Studio 3D Local GLB Import (Option A)
 
 ```bash
 pip install "raildeck[packs,studio3d]"
@@ -145,7 +167,7 @@ rdk studio3d assets import /path/to/glbs
 rdk studio3d assets status
 ```
 
-### 8. Shadow-Audit a Legacy `.rstack` Directory
+### 9. Shadow-Audit a Legacy `.rstack` Directory
 
 ```bash
 rdk import rstack ./.rstack --shadow
@@ -159,9 +181,9 @@ Raildeck ships first-class plugin manifests, hook bridges, and comment-preservin
 
 | Harness | Config File | Default MCP Profile | Lifecycle Hook Bridge | Enforcement Tier | Setup Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity** | `~/.gemini/antigravity/mcp_config.json` | `hot-cold` (5 hot / 23 cold) | `rdk-hook --harness antigravity` (`PreToolUse`, `PostToolUse`) | `tier_2_host_hook` | [Antigravity](docs/QUICKSTART-HARNESSES.md#1-antigravity) |
-| **Claude Code** | `~/.claude.json` | `hot-cold` (5 hot / 23 cold) | `rdk-hook --harness claude-code` (`PreToolUse`, `PostToolUse`) | `tier_2_host_hook` | [Claude Code](docs/QUICKSTART-HARNESSES.md#2-claude-code) |
-| **Codex** | `~/.codex/config.toml` | `hot-cold` (5 hot / 23 cold) | `rdk-hook --harness codex` | `tier_2_host_hook` | [Codex](docs/QUICKSTART-HARNESSES.md#3-codex) |
+| **Antigravity** | `~/.gemini/antigravity/mcp_config.json` | `hot-cold` (5 hot / 24 cold) | `rdk-hook --harness antigravity` (`PreToolUse`, `PostToolUse`) | `tier_2_host_hook` | [Antigravity](docs/QUICKSTART-HARNESSES.md#1-antigravity) |
+| **Claude Code** | `~/.claude.json` | `hot-cold` (5 hot / 24 cold) | `rdk-hook --harness claude-code` (`PreToolUse`, `PostToolUse`) | `tier_2_host_hook` | [Claude Code](docs/QUICKSTART-HARNESSES.md#2-claude-code) |
+| **Codex** | `~/.codex/config.toml` | `hot-cold` (5 hot / 24 cold) | `rdk-hook --harness codex` | `tier_2_host_hook` | [Codex](docs/QUICKSTART-HARNESSES.md#3-codex) |
 | **Cursor** | `~/.cursor/mcp.json` | `full` (`core,workflow,evidence,verification`) | `rdk-hook --harness cursor` (`beforeShellExecution`, `beforeMCPExecution`, `afterFileEdit`) | `tier_2_host_hook` | [Cursor](docs/QUICKSTART-HARNESSES.md#4-cursor) |
 | **Gemini CLI** | `~/.gemini/settings.json` | `full` (`core,workflow,evidence,verification`) | `rdk-hook --harness gemini-cli` (`BeforeTool`, `AfterTool`) | `tier_2_host_hook` | [Gemini CLI](docs/QUICKSTART-HARNESSES.md#5-gemini-cli) |
 | **`sh` / Generic MCP** | `server.json` / `plugins/agent-plugin/mcp.json` | `hot-cold` (stdio or Streamable HTTP) | `rdk hook --harness <name>` | `tier_1_kernel` / `tier_2_host_hook` | [sh / Generic MCP](docs/QUICKSTART-HARNESSES.md#6-sh--generic-mcp) |
@@ -188,7 +210,7 @@ Engineering invariants and the 10 Iron Laws live in [AGENTS.md](AGENTS.md). Run 
 # All 11 static Iron-Law gates (architecture, boundaries, guards, ceilings, limits, clones, licenses, playbooks, schemas, ruff, mypy)
 uv run python scripts/ci/static_check_report.py
 
-# Prompt quality linter (PB-001..PB-014) across core + optional packs (201 MDs)
+# Prompt quality linter (PB-001..PB-014 + CSO Phase-8) across core + optional packs (101 MDs)
 uv run python scripts/verify/verify_playbooks.py --include-packs
 
 # Registry, schema, MCP catalog, and generated plugin drift checks

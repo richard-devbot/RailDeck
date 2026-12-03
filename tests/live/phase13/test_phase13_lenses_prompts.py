@@ -160,14 +160,14 @@ def test_phase13_mcp_lens_routing_resources_and_483_denial(tmp_path: Path) -> No
 
 
 def test_phase13_verify_playbooks_gate_passes_all_core_and_pack_mds() -> None:
-    """Prove Gate #11 passes with 0 errors across all 47 core + 154 pack MDs."""
+    """Prove Gate #11 passes with 0 errors across all 47 core + 54 pack MDs."""
     pb_root = _REPO_ROOT / "src/raildeck/playbooks"
     core_mds = list(pb_root.rglob("*.md"))
     assert len(core_mds) == 47
 
     packs_content = _REPO_ROOT / "packages/packs/src/raildeck_packs/content"
     pack_mds = list(packs_content.rglob("*.md"))
-    assert len(pack_mds) == 154
+    assert len(pack_mds) == 54
 
     proc = subprocess.run(
         [

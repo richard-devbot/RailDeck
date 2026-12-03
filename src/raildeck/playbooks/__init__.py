@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 from raildeck.playbooks.frontmatter import (
+    CANONICAL_PRACTICES,
     CANONICAL_STACK_TAGS,
     DOMAIN_VERTICALS,
+    VALID_SKILL_STATUSES,
     PlaybookFrontmatter,
     PlaybookMeta,
     estimate_markdown_tokens,
     extract_tier1_summary,
     is_validator_only_visibility,
     parse_frontmatter,
+)
+from raildeck.playbooks.linter import (
+    DEFAULT_MCP_TOOLS,
+    LintFinding,
+    LintReport,
+    lint_playbook_markdown,
+    lint_repository,
 )
 from raildeck.playbooks.loader import (
     CANONICAL_STAGE_IDS,
@@ -36,24 +45,31 @@ from raildeck.playbooks.loader import (
 )
 
 __all__ = [
+    "CANONICAL_PRACTICES",
     "CANONICAL_STACK_TAGS",
     "CANONICAL_STAGE_IDS",
     "COGNITIVE_LENS_IDS",
     "CORE_ROLES",
     "CORE_SKILL_IDS",
+    "DEFAULT_MCP_TOOLS",
     "DOMAIN_VERTICALS",
     "LENS_STAGE_MAP",
+    "STAGE_TASK_SUFFIXES",
+    "VALIDATOR_ROLES",
+    "VALID_SKILL_STATUSES",
+    "LintFinding",
+    "LintReport",
     "PlaybookDoc",
     "PlaybookFrontmatter",
     "PlaybookMeta",
     "PlaybookNotFoundError",
     "RubricAccessError",
-    "STAGE_TASK_SUFFIXES",
-    "VALIDATOR_ROLES",
     "estimate_markdown_tokens",
     "extract_tier1_summary",
     "is_validator_only_visibility",
     "lenses_for_stage",
+    "lint_playbook_markdown",
+    "lint_repository",
     "list_playbooks",
     "load_core_role",
     "load_core_skill",

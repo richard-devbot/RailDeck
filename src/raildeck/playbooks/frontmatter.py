@@ -20,6 +20,22 @@ DOMAIN_VERTICALS: frozenset[str] = frozenset({
     "healthcare", "fintech", "government", "education", "manufacturing", "legal",
     "saas", "ecommerce", "hr-tech", "logistics", "real-estate", "media", "travel",
 })
+CANONICAL_PRACTICES: frozenset[str] = frozenset({
+    "product-delivery",
+    "architecture-design",
+    "app-engineering",
+    "platform-infra-netsec",
+    "qa-sdet-verification",
+    "security-appsec-redteam",
+    "grc-compliance-finops",
+    "release-sre-delivery",
+})
+VALID_SKILL_STATUSES: frozenset[str] = frozenset({
+    "proposed",
+    "approved",
+    "rejected",
+    "deprecated",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +53,9 @@ class PlaybookMeta:
     token_budget: int = 0
     routing_tier: str = "daily"
     role_class: str = ""
+    practice: str = ""
+    not_for: tuple[str, ...] = ()
+    status: str = "approved"
 
 
 PlaybookFrontmatter = PlaybookMeta
@@ -54,14 +73,29 @@ def is_validator_only_visibility(visibility: str) -> bool:
     return visibility.strip().lower().replace("-", "_") == "validator_only"
 
 
+def _strip_inline_comment(value: str) -> str:
+    """Strip an unquoted trailing YAML `# ...` comment preceded by whitespace."""
+    quote: str | None = None
+    for idx, ch in enumerate(value):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "#" and idx > 0 and value[idx - 1].isspace():
+            return value[:idx].strip()
+    return value.strip()
+
+
 def _unquote(value: str) -> str:
-    s = value.strip()
+    s = _strip_inline_comment(value)
     return s[1:-1].strip() if len(s) >= 2 and s[0] == s[-1] and s[0] in {"'", '"'} else s
 
 
 def _parse_yaml_mapping(header_lines: list[str]) -> dict[str, str | tuple[str, ...]]:
     parsed: dict[str, str | tuple[str, ...]] = {}
-    list_key, items = None, list[str]()
+    list_key: str | None = None
+    items: list[str] = []
     for line in header_lines:
         s = line.strip()
         if not s or s.startswith("#"):
@@ -70,12 +104,12 @@ def _parse_yaml_mapping(header_lines: list[str]) -> dict[str, str | tuple[str, .
             if val := _unquote(s[2:]):
                 items.append(val)
             continue
-        if ":" not in line:
+        if line[0].isspace() or ":" not in line:
             continue
         if list_key is not None:
             parsed[list_key], list_key, items = tuple(items), None, []
         raw_k, raw_v = line.split(":", 1)
-        key, val = raw_k.strip().lower(), raw_v.strip()
+        key, val = raw_k.strip().lower(), _strip_inline_comment(raw_v)
         if not val:
             list_key, items = key, []
         elif val.startswith("[") and val.endswith("]"):
@@ -115,11 +149,20 @@ def parse_frontmatter(raw: str) -> tuple[PlaybookMeta, str]:
         return PlaybookMeta(), raw
     d = _parse_yaml_mapping([ln.rstrip("\r\n") for ln in lines[1:end]])
     meta = PlaybookMeta(
-        id=_as_str(d, "id"), kind=_as_str(d, "kind"), version=_as_str(d, "version"),
-        stage_ids=_as_tuple(d.get("stage_ids")), roles=_as_tuple(d.get("roles")),
-        visibility=_as_str(d, "visibility", "public"), stack_tags=_as_tuple(d.get("stack_tags")),
-        output_schema=_as_str(d, "output_schema"), token_budget=_as_int(d.get("token_budget")),
-        routing_tier=_as_str(d, "routing_tier", "daily"), role_class=_as_str(d, "role_class"),
+        id=_as_str(d, "id"),
+        kind=_as_str(d, "kind"),
+        version=_as_str(d, "version"),
+        stage_ids=_as_tuple(d.get("stage_ids")),
+        roles=_as_tuple(d.get("roles")),
+        visibility=_as_str(d, "visibility", "public"),
+        stack_tags=_as_tuple(d.get("stack_tags")),
+        output_schema=_as_str(d, "output_schema"),
+        token_budget=_as_int(d.get("token_budget")),
+        routing_tier=_as_str(d, "routing_tier", "daily"),
+        role_class=_as_str(d, "role_class"),
+        practice=_as_str(d, "practice"),
+        not_for=_as_tuple(d.get("not_for")),
+        status=_as_str(d, "status", "approved"),
     )
     return meta, "".join(lines[end + 1 :]).lstrip("\r\n")
 
@@ -151,7 +194,14 @@ def extract_tier1_summary(body: str, *, token_target: int = _TIER1_TOKEN_TARGET)
 
 
 __all__ = [
-    "CANONICAL_STACK_TAGS", "DOMAIN_VERTICALS", "PlaybookFrontmatter", "PlaybookMeta",
-    "estimate_markdown_tokens", "extract_tier1_summary", "is_validator_only_visibility",
+    "CANONICAL_PRACTICES",
+    "CANONICAL_STACK_TAGS",
+    "DOMAIN_VERTICALS",
+    "VALID_SKILL_STATUSES",
+    "PlaybookFrontmatter",
+    "PlaybookMeta",
+    "estimate_markdown_tokens",
+    "extract_tier1_summary",
+    "is_validator_only_visibility",
     "parse_frontmatter",
 ]
