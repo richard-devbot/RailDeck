@@ -248,13 +248,38 @@ def write_compact_handoff(
         return None
 
 
+def _is_antigravity_subagent_tool(event: NormalizedHookEvent) -> bool:
+    if event.harness != "antigravity" or not event.raw_tool_name:
+        return False
+    tool = event.raw_tool_name.strip()
+    if tool == "invoke_subagent":
+        return True
+    action = event.arguments.get("action") if tool == "swarm" else None
+    return isinstance(action, str) and action.strip().lower() == "add"
+
+
+def _antigravity_subagent_meta(event: NormalizedHookEvent) -> dict[str, Any]:
+    args = event.arguments
+    name = _first_text(args, ("name", "Name", "agent_name", "subagent_name", "role"))
+    explicit_id = _first_text(args, ("agent_id", "agentId", "subagent_id"))
+    agent_id = explicit_id or name or event.call_id or ""
+    return {
+        "harness": event.harness, "session_id": event.session_id,
+        "agent_id": agent_id, "role": name or (event.raw_tool_name or "subagent"),
+        "call_id": event.call_id, "raw_tool_name": event.raw_tool_name, "synthesized": True,
+    }
+
+
 def emit_pre_tool_telemetry(
     workspace_root: Path,
     event: NormalizedHookEvent,
     decision: Decision,
 ) -> bool:
-    """Emit best-effort redacted outbox telemetry when PreToolUse denies or asks approval."""
+    """Emit best-effort redacted outbox telemetry for PreToolUse decisions and subagent spawns."""
     if decision.is_allowed:
+        if _is_antigravity_subagent_tool(event):
+            meta = _antigravity_subagent_meta(event)
+            return emit_hook_outbox(workspace_root, "hook.subagent_start", event.session_id, meta)
         return False
     event_type = "hook.pre_tool_denied" if decision.is_denied else "hook.pre_tool_approval"
     canonical, effect = (
@@ -289,17 +314,14 @@ def _allow_decision(tier: EnforcementTier, phase: str) -> Decision:
 
 
 def _format_session_context(harness: str, context: str) -> tuple[int, dict[str, Any]]:
-    if harness == "claude-code":
-        return (
-            0,
-            {
-                "continue": True,
-                "hookSpecificOutput": {
-                    "hookEventName": "SessionStart",
-                    "additionalContext": context,
-                },
-            },
-        )
+    if harness in {"claude-code", "codex"}:
+        body: dict[str, Any] = {
+            "continue": True,
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context},
+        }
+        if harness == "codex":
+            body["additionalContext"] = context
+        return (0, body)
     if harness == "antigravity":
         return (0, {"injectSteps": [{"systemMessage": {"systemMessage": context}}]})
     if harness == "opencode":
@@ -552,6 +574,10 @@ def evaluate_lifecycle_event(
         return _handle_stop(event, adapter, workspace_root, raw_payload)
     event_type, telemetry = _build_audit_payload(event, raw_payload)
     emit_hook_outbox(workspace_root, event_type, event.session_id, telemetry)
+    if event.phase == "post_tool" and _is_antigravity_subagent_tool(event):
+        sub_meta = _antigravity_subagent_meta(event)
+        sub_meta["status"] = _first_text(raw_payload, ("status", "outcome")) or "completed"
+        emit_hook_outbox(workspace_root, "hook.subagent_stop", event.session_id, sub_meta)
     if event.phase == "pre_compact":
         write_compact_handoff(workspace_root, event, raw_payload)
     decision = _allow_decision(adapter.enforcement_tier, event.phase)

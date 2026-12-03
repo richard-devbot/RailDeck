@@ -18,6 +18,7 @@
   ],
   "skills": "./skills",
   "mcpServers": "./.codex-plugin/mcp.json",
+  "hooks": "./hooks.json",
   "interface": {
     "displayName": "Raildeck",
     "shortDescription": "Responsible Harness Agent-OS",

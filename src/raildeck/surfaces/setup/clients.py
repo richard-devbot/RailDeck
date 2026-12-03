@@ -38,6 +38,8 @@ class ClientSpec:
     detect_marker_template: str
     server_name: str = "raildeck"
     legacy_server_names: tuple[str, ...] = ()
+    hooks_path_template: str | None = None
+    hook_harness: str | None = None
 
 
 _CLIENT_SPECS: tuple[ClientSpec, ...] = (
@@ -54,6 +56,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         detect_marker_template="~/.gemini/antigravity",
         server_name="raildeck-mcp",
         legacy_server_names=("raildeck",),
+        hooks_path_template="~/.gemini/config/plugins/raildeck/hooks.json",
+        hook_harness="antigravity",
     ),
     ClientSpec(
         name="claude-code",
@@ -66,6 +70,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.claude/skills/raildeck",
         detect_marker_template="~/.claude",
+        hooks_path_template="~/.claude/settings.json",
+        hook_harness="claude-code",
     ),
     ClientSpec(
         name="codex",
@@ -78,6 +84,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.codex/skills/raildeck",
         detect_marker_template="~/.codex",
+        hooks_path_template="~/.codex/hooks.json",
+        hook_harness="codex",
     ),
     ClientSpec(
         name="cursor",
@@ -90,6 +98,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.cursor/skills/raildeck",
         detect_marker_template="~/.cursor",
+        hooks_path_template="~/.cursor/hooks.json",
+        hook_harness="cursor",
     ),
     ClientSpec(
         name="gemini-cli",
@@ -102,6 +112,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.gemini/skills/raildeck",
         detect_marker_template="~/.gemini",
+        hooks_path_template="~/.gemini/settings.json",
+        hook_harness="gemini-cli",
     ),
     ClientSpec(
         name="vscode",
@@ -217,6 +229,13 @@ def resolve_config_path(
 def resolve_skill_dir(client: ClientSpec, home: Path | None = None) -> Path:
     """Expand a client's skill directory template against home."""
     return _expand_template(client.skill_dir_template, home=home)
+
+
+def resolve_hooks_path(spec: ClientSpec, *, home: Path | None = None) -> Path | None:
+    """Expand a client's native global hooks path template, or return None if unsupported."""
+    if spec.hooks_path_template is None:
+        return None
+    return _expand_template(spec.hooks_path_template, home=home)
 
 
 def detect_installed_clients(home: Path | None = None) -> list[ClientSpec]:

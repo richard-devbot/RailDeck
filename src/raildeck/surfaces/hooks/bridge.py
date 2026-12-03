@@ -140,10 +140,10 @@ def _resolve_autonomy_level() -> AutonomyLevel:
 _PROJECT_MARKERS: tuple[str, ...] = (
     ".git", ".raildeck", "pyproject.toml", "package.json", "Cargo.toml", "go.mod",
 )
-_PLUGIN_CWD_PARTS: frozenset[str] = frozenset({".gemini", ".claude", ".cursor"})
+_PLUGIN_CWD_PARTS: frozenset[str] = frozenset({".gemini", ".claude", ".cursor", ".codex"})
 _FORBIDDEN_SUBTREE_ROOTS: tuple[str, ...] = ("/etc", "/usr", "/System", "/Library")
 _FORBIDDEN_HOME_DOTDIRS: tuple[str, ...] = (
-    ".ssh", ".aws", ".gnupg", ".gemini", ".claude", ".config", ".kube", ".docker",
+    ".ssh", ".aws", ".gnupg", ".gemini", ".claude", ".codex", ".config", ".kube", ".docker",
 )
 
 

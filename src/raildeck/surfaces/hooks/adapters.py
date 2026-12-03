@@ -11,6 +11,11 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from raildeck.contracts import Decision, DecisionOutcome, EnforcementTier, ToolEffect
+from raildeck.surfaces.hooks.manifests import (
+    CURSOR_IMPLIED_TOOLS,
+    LIFECYCLE_EVENT_MAP,
+    PRE_TOOL_EVENTS,
+)
 
 # Canonical host-tool mappings (unrecognized tools NEVER default to read/allow; #628).
 _TOOL_GROUPS: tuple[tuple[str, ToolEffect, tuple[str, ...]], ...] = (
@@ -119,39 +124,6 @@ LIFECYCLE_PHASES: frozenset[str] = frozenset({
     "post_tool_failure", "notification", "subagent_start", "subagent_stop",
     "pre_compact", "stop", "session_end",
 })
-
-_LIFECYCLE_EVENT_MAP: dict[str, str] = {
-    "sessionstart": "session_start", "session.start": "session_start",
-    "session_start": "session_start",
-    "userpromptsubmit": "user_prompt_submit", "user_prompt_submit": "user_prompt_submit",
-    "preinvocation": "user_prompt_submit", "pre_invocation": "user_prompt_submit",
-    "beforesubmitprompt": "user_prompt_submit",
-    "permissionrequest": "permission_request", "permission_request": "permission_request",
-    "posttooluse": "post_tool", "aftertool": "post_tool", "post_tool": "post_tool",
-    "aftershellexecution": "post_tool", "aftermcpexecution": "post_tool",
-    "afterfileedit": "post_tool", "tool.execute.after": "post_tool",
-    "postinvocation": "post_tool", "post_invocation": "post_tool",
-    "posttoolusefailure": "post_tool_failure", "aftertoolfailure": "post_tool_failure",
-    "post_tool_failure": "post_tool_failure", "post_tool_use_failure": "post_tool_failure",
-    "notification": "notification",
-    "subagentstart": "subagent_start", "subagent_start": "subagent_start",
-    "subagentstop": "subagent_stop", "subagent_stop": "subagent_stop",
-    "precompact": "pre_compact", "pre_compact": "pre_compact",
-    "stop": "stop", "session.stop": "stop",
-    "sessionend": "session_end", "session.end": "session_end", "session_end": "session_end",
-}
-
-_PRE_TOOL_EVENTS: frozenset[str] = frozenset({
-    "pretooluse", "beforetool", "beforeshellexecution", "beforemcpexecution",
-    "beforereadfile", "beforewritefile", "beforeeditfile",
-    "tool.execute", "tool.execute.before", "pre_tool", "pre_tool_use",
-})
-
-_CURSOR_IMPLIED_TOOLS: dict[str, str] = {
-    "beforeshellexecution": "shell", "aftershellexecution": "shell",
-    "beforereadfile": "read_file", "beforewritefile": "write_file",
-    "beforeeditfile": "edit_file", "afterfileedit": "edit_file",
-}
 
 
 @dataclass(frozen=True)
@@ -392,16 +364,21 @@ def _has_tool_error(payload: Mapping[str, Any]) -> bool:
     resp = payload.get("tool_response") or payload.get("toolResponse")
     if isinstance(resp, Mapping):
         err = resp.get("error")
-        return resp.get("is_error") is True or (isinstance(err, str) and bool(err.strip()))
+        return (
+            resp.get("is_error") is True
+            or resp.get("isError") is True
+            or (isinstance(err, str) and bool(err.strip()))
+            or (isinstance(err, Mapping) and bool(err))
+        )
     return False
 
 
 def _classify_phase(raw_event: str, has_tool: bool, payload: Mapping[str, Any]) -> str:
     lowered = raw_event.strip().lower()
-    if lowered in _LIFECYCLE_EVENT_MAP:
-        phase = _LIFECYCLE_EVENT_MAP[lowered]
+    if lowered in LIFECYCLE_EVENT_MAP:
+        phase = LIFECYCLE_EVENT_MAP[lowered]
         return "post_tool_failure" if phase == "post_tool" and _has_tool_error(payload) else phase
-    if lowered in _PRE_TOOL_EVENTS or (not lowered and has_tool):
+    if lowered in PRE_TOOL_EVENTS or (not lowered and has_tool):
         return "pre_tool"
     return "unknown"
 
@@ -469,8 +446,8 @@ def _parse_cursor(payload: Mapping[str, Any]) -> NormalizedHookEvent:
     tool_name = base.raw_tool_name
     args = dict(base.arguments)
     lowered = base.raw_event_name.lower()
-    if tool_name is None and lowered in _CURSOR_IMPLIED_TOOLS:
-        tool_name = _CURSOR_IMPLIED_TOOLS[lowered]
+    if tool_name is None and lowered in CURSOR_IMPLIED_TOOLS:
+        tool_name = CURSOR_IMPLIED_TOOLS[lowered]
     for fallback_key in ("command", "file_path", "path", "content"):
         if fallback_key in payload and fallback_key not in args:
             args[fallback_key] = payload[fallback_key]
@@ -495,25 +472,27 @@ def _format_antigravity(decision: Decision, phase: str) -> tuple[int, dict[str, 
     return (exit_code, {"decision": decision.outcome.value, "reason": _format_reason(decision)})
 
 
+def _pre_tool_hook_output(decision: Decision, reason: str) -> dict[str, str]:
+    return {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision.outcome.value,
+        "permissionDecisionReason": reason,
+    }
+
+
 def _format_claude_code(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:
     if phase in {"post_tool", "post_tool_failure", "session_start", "stop"}:
         return (0, {"continue": True})
     if phase in LIFECYCLE_PHASES:
         return (0, {})
     reason = _format_reason(decision)
-    hook_out = {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": decision.outcome.value,
-        "permissionDecisionReason": reason,
-    }
+    hook_out = _pre_tool_hook_output(decision, reason)
     if decision.outcome is DecisionOutcome.DENY:
         return (2, {"continue": False, "stopReason": reason, "hookSpecificOutput": hook_out})
+    body: dict[str, Any] = {"continue": True, "stopReason": reason, "hookSpecificOutput": hook_out}
     if decision.outcome is DecisionOutcome.ASK:
-        return (0, {
-            "continue": True, "permissionDecision": "ask",
-            "stopReason": reason, "hookSpecificOutput": hook_out,
-        })
-    return (0, {"continue": True, "stopReason": reason, "hookSpecificOutput": hook_out})
+        body["permissionDecision"] = "ask"
+    return (0, body)
 
 
 def _format_gemini_cli(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:
@@ -526,8 +505,13 @@ def _format_gemini_cli(decision: Decision, phase: str) -> tuple[int, dict[str, A
 def _format_codex(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:
     if phase in LIFECYCLE_PHASES:
         return (0, {})
+    reason = _format_reason(decision)
     exit_code = 2 if decision.outcome is DecisionOutcome.DENY else 0
-    return (exit_code, {"decision": decision.outcome.value, "reason": _format_reason(decision)})
+    return (exit_code, {
+        "decision": decision.outcome.value, "reason": reason,
+        "continue": decision.outcome is not DecisionOutcome.DENY,
+        "hookSpecificOutput": _pre_tool_hook_output(decision, reason),
+    })
 
 
 def _format_cursor(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:

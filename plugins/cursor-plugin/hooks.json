@@ -1,6 +1,11 @@
 {
   "version": 1,
   "hooks": {
+    "sessionStart": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
     "beforeSubmitPrompt": [
       {
         "command": "rdk-hook --harness cursor"
@@ -36,7 +41,22 @@
         "command": "rdk-hook --harness cursor"
       }
     ],
+    "subagentStart": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
     "stop": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "sessionEnd": [
       {
         "command": "rdk-hook --harness cursor"
       }

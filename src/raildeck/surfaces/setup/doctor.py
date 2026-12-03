@@ -19,6 +19,7 @@ from raildeck.surfaces.setup.clients import (
     resolve_config_path,
 )
 from raildeck.surfaces.setup.formats import ConfigFormatError, parse_config
+from raildeck.surfaces.setup.hook_installer import inspect_client_hooks
 from raildeck.surfaces.setup.installer import is_raildeck_owned
 
 ClientHealthStatus = Literal[
@@ -47,6 +48,7 @@ class ClientDoctorCheck:
     catalog_profile: str | None
     command: str | None
     issues: tuple[str, ...]
+    hooks: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize single client check to JSON-compatible dict."""
@@ -62,6 +64,7 @@ class ClientDoctorCheck:
             "catalog_profile": self.catalog_profile,
             "command": self.command,
             "issues": list(self.issues),
+            "hooks": self.hooks,
         }
 
 
@@ -128,6 +131,30 @@ def _check_failure(
         catalog_profile=None,
         command=None,
         issues=(issue,),
+        hooks=inspect_client_hooks(client),
+    )
+
+
+def _entry_result(
+    client: ClientSpec,
+    target: Path,
+    entry: Mapping[str, Any],
+    outcome: tuple[bool, ClientHealthStatus, tuple[str, ...]],
+) -> ClientDoctorCheck:
+    ok, status, issues = outcome
+    return ClientDoctorCheck(
+        client=client.name,
+        display_name=client.display_name,
+        config_path=str(target),
+        config_format=resolve_config_format(client, target),
+        server_key=client.server_key,
+        ok=ok,
+        status=status,
+        enforcement_tier=client.enforcement_tier,
+        catalog_profile=_extract_profile(entry, client),
+        command=str(entry.get("command", "")).strip() or None,
+        issues=issues,
+        hooks=inspect_client_hooks(client),
     )
 
 
@@ -154,63 +181,17 @@ def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
         msg = f"Missing '{client.server_key}.{client.server_name}' registration."
         return _check_failure(client, target, "unregistered", msg)
 
-    profile = _extract_profile(entry, client)
     command = str(entry.get("command", "")).strip() or None
     if _is_entry_disabled(entry):
-        return ClientDoctorCheck(
-            client=client.name,
-            display_name=client.display_name,
-            config_path=str(target),
-            config_format=effective_format,
-            server_key=client.server_key,
-            ok=False,
-            status="disabled",
-            enforcement_tier=client.enforcement_tier,
-            catalog_profile=profile,
-            command=command,
-            issues=("Raildeck MCP server entry is explicitly disabled.",),
-        )
+        msg = "Raildeck MCP server entry is explicitly disabled."
+        return _entry_result(client, target, entry, (False, "disabled", (msg,)))
     if not is_raildeck_owned(entry):
-        return ClientDoctorCheck(
-            client=client.name,
-            display_name=client.display_name,
-            config_path=str(target),
-            config_format=effective_format,
-            server_key=client.server_key,
-            ok=False,
-            status="ownership_mismatch",
-            enforcement_tier=client.enforcement_tier,
-            catalog_profile=profile,
-            command=command,
-            issues=(f"Existing '{matched_name}' entry does not point to a Raildeck launcher.",),
-        )
+        msg = f"Existing '{matched_name}' entry does not point to a Raildeck launcher."
+        return _entry_result(client, target, entry, (False, "ownership_mismatch", (msg,)))
     if command is None or not _command_exists(command):
-        return ClientDoctorCheck(
-            client=client.name,
-            display_name=client.display_name,
-            config_path=str(target),
-            config_format=effective_format,
-            server_key=client.server_key,
-            ok=False,
-            status="broken_binary",
-            enforcement_tier=client.enforcement_tier,
-            catalog_profile=profile,
-            command=command,
-            issues=(f"Configured Raildeck launcher binary does not exist: {command!r}",),
-        )
-    return ClientDoctorCheck(
-        client=client.name,
-        display_name=client.display_name,
-        config_path=str(target),
-        config_format=effective_format,
-        server_key=client.server_key,
-        ok=True,
-        status="ok",
-        enforcement_tier=client.enforcement_tier,
-        catalog_profile=profile,
-        command=command,
-        issues=(),
-    )
+        msg = f"Configured Raildeck launcher binary does not exist: {command!r}"
+        return _entry_result(client, target, entry, (False, "broken_binary", (msg,)))
+    return _entry_result(client, target, entry, (True, "ok", ()))
 
 
 def _execute_live_canary(workspace_root: Path) -> tuple[dict[str, Any], list[str]]:

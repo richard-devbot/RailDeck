@@ -11,6 +11,17 @@
         ]
       }
     ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "matcher": "*",
@@ -26,6 +37,39 @@
     "AfterTool": [
       {
         "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompress": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
         "hooks": [
           {
             "type": "command",

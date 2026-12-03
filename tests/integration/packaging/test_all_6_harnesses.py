@@ -47,6 +47,7 @@ PLUGIN_BUNDLES: tuple[tuple[str, str, str, str, str], ...] = (
 PLUGIN_HOOK_FILES: tuple[tuple[str, str], ...] = (
     ("plugins/antigravity/hooks.json", "antigravity"),
     ("plugins/claude-plugin/hooks/hooks.json", "claude-code"),
+    ("plugins/codex-plugin/hooks.json", "codex"),
     ("plugins/cursor-plugin/hooks.json", "cursor"),
     ("plugins/gemini-cli/hooks/hooks.json", "gemini-cli"),
 )

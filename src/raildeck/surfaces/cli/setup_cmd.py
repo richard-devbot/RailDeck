@@ -29,6 +29,20 @@ def _print_text_report(report_dict: dict[str, Any]) -> None:
             f"profile={item['catalog_profile']} tier={item['enforcement_tier']} "
             f"path={item['config_path']}"
         )
+    for hook in report_dict.get("hook_results", []):
+        status = "OK" if hook["ok"] else "FAIL"
+        print(
+            f"[{mode}][{status}] {hook['client']} (hooks:{hook['harness'] or 'none'}) "
+            f"action={hook['action']} reason={hook['reason']} "
+            f"events={hook['events_count']} path={hook['hooks_path'] or '-'}"
+        )
+        if (
+            not report_dict["dry_run"]
+            and hook["client"] == "codex"
+            and hook["ok"]
+            and hook["action"] in {"create", "update"}
+        ):
+            print("Run /hooks in Codex CLI to approve newly registered hooks.")
 
 
 def _handle_setup(args: argparse.Namespace) -> int:
@@ -67,6 +81,7 @@ def _handle_setup(args: argparse.Namespace) -> int:
         profile=args.profile,
         families=args.families,
         force=bool(args.force),
+        with_hooks=bool(args.with_hooks),
     )
     try:
         report = (
@@ -131,5 +146,10 @@ def register(subparsers: Any) -> None:
         "--config-override",
         action="append",
         help="Override config path for a client (CLIENT=PATH, repeatable).",
+    )
+    parser.add_argument(
+        "--with-hooks",
+        action="store_true",
+        help="Also install native global Raildeck hooks for supported clients.",
     )
     parser.set_defaults(handler=_handle_setup)

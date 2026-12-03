@@ -4,15 +4,39 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SKILL_REL = Path(".agents/skills/raildeck/SKILL.md")
 PLUGINS_REL = Path("plugins")
+
+
+def _load_hooks_builder() -> Callable[..., dict[str, Any]]:
+    src_dir = str(REPO_ROOT / "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    try:
+        from raildeck.surfaces.hooks.manifests import build_harness_hooks_payload
+
+        return build_harness_hooks_payload
+    except ImportError:
+        manifests_path = REPO_ROOT / "src" / "raildeck" / "surfaces" / "hooks" / "manifests.py"
+        spec = importlib.util.spec_from_file_location("_raildeck_hook_manifests", manifests_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Unable to load hook manifests from {manifests_path}") from None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        builder: Callable[..., dict[str, Any]] = module.build_harness_hooks_payload
+        return builder
+
+
+build_harness_hooks_payload = _load_hooks_builder()
 
 REPO_URL = "https://github.com/richard-devbot/raildeck"
 DESCRIPTION = (
@@ -105,17 +129,7 @@ def _antigravity_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
         ],
     }
     mcp_config = {"mcpServers": {"raildeck-mcp": _mcp_server_entry(HOT_COLD_ENV)}}
-    hook_cmd = {"type": "command", "command": "rdk-hook --harness antigravity", "timeout": 15}
-    hooks = {
-        "raildeck-policy-gate": {
-            "SessionStart": [hook_cmd],
-            "PreToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
-            "PostToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
-            "PreInvocation": [hook_cmd],
-            "PostInvocation": [hook_cmd],
-            "Stop": [hook_cmd],
-        }
-    }
+    hooks = build_harness_hooks_payload("antigravity")
     return {
         "plugins/antigravity/plugin.json": _json_bytes(manifest),
         "plugins/antigravity/mcp_config.json": _json_bytes(mcp_config),
@@ -172,25 +186,7 @@ def _claude_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
         ],
     }
     mcp = {"mcpServers": {"raildeck": _mcp_server_entry(HOT_COLD_ENV)}}
-    hook_cmd = {"type": "command", "command": "rdk-hook --harness claude-code", "timeout": 15}
-    matched = [{"matcher": "*", "hooks": [hook_cmd]}]
-    unmatched = [{"hooks": [hook_cmd]}]
-    hooks = {
-        "hooks": {
-            "SessionStart": unmatched,
-            "UserPromptSubmit": unmatched,
-            "PreToolUse": matched,
-            "PermissionRequest": matched,
-            "PostToolUse": matched,
-            "PostToolUseFailure": matched,
-            "Notification": unmatched,
-            "SubagentStart": unmatched,
-            "SubagentStop": unmatched,
-            "PreCompact": unmatched,
-            "Stop": unmatched,
-            "SessionEnd": unmatched,
-        }
-    }
+    hooks = build_harness_hooks_payload("claude-code")
     return {
         "plugins/claude-plugin/.claude-plugin/plugin.json": _json_bytes(plugin_json),
         "plugins/claude-plugin/.claude-plugin/marketplace.json": _json_bytes(marketplace),
@@ -212,6 +208,7 @@ def _codex_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
         "keywords": KEYWORDS,
         "skills": "./skills",
         "mcpServers": "./.codex-plugin/mcp.json",
+        "hooks": "./hooks.json",
         "interface": {
             "displayName": "Raildeck",
             "shortDescription": "Responsible Harness Agent-OS",
@@ -227,9 +224,11 @@ def _codex_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
             "raildeck": _mcp_server_entry(HOT_COLD_ENV, {"startup_timeout_sec": 30}),
         }
     }
+    hooks = build_harness_hooks_payload("codex")
     return {
         "plugins/codex-plugin/.codex-plugin/plugin.json": _json_bytes(plugin_json),
         "plugins/codex-plugin/.codex-plugin/mcp.json": _json_bytes(mcp),
+        "plugins/codex-plugin/hooks.json": _json_bytes(hooks),
         "plugins/codex-plugin/skills/raildeck/SKILL.md": skill_bytes,
     }
 
@@ -247,20 +246,7 @@ def _cursor_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
         "skills": "./skills",
     }
     mcp = {"mcpServers": {"raildeck": _mcp_server_entry(STATIC_FULL_ENV)}}
-    cursor_hook = [{"command": "rdk-hook --harness cursor"}]
-    hooks = {
-        "version": 1,
-        "hooks": {
-            "beforeSubmitPrompt": cursor_hook,
-            "beforeShellExecution": cursor_hook,
-            "beforeMCPExecution": cursor_hook,
-            "beforeReadFile": cursor_hook,
-            "afterFileEdit": cursor_hook,
-            "afterShellExecution": cursor_hook,
-            "afterMCPExecution": cursor_hook,
-            "stop": cursor_hook,
-        },
-    }
+    hooks = build_harness_hooks_payload("cursor")
     return {
         "plugins/cursor-plugin/.cursor-plugin/plugin.json": _json_bytes(plugin_json),
         "plugins/cursor-plugin/mcp.json": _json_bytes(mcp),
@@ -276,15 +262,7 @@ def _gemini_cli_bundle(version: str) -> dict[str, bytes]:
         "description": DESCRIPTION,
         "mcpServers": {"raildeck": _mcp_server_entry(STATIC_FULL_ENV)},
     }
-    hook_cmd = {"type": "command", "command": "rdk-hook --harness gemini-cli", "timeout": 15}
-    hooks = {
-        "hooks": {
-            "SessionStart": [{"hooks": [hook_cmd]}],
-            "BeforeTool": [{"matcher": "*", "hooks": [hook_cmd]}],
-            "AfterTool": [{"matcher": "*", "hooks": [hook_cmd]}],
-            "SessionEnd": [{"hooks": [hook_cmd]}],
-        }
-    }
+    hooks = build_harness_hooks_payload("gemini-cli")
     return {
         "plugins/gemini-cli/gemini-extension.json": _json_bytes(extension),
         "plugins/gemini-cli/hooks/hooks.json": _json_bytes(hooks),

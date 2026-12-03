@@ -28,6 +28,11 @@ from raildeck.surfaces.setup.formats import (
     parse_config,
     patch_config,
 )
+from raildeck.surfaces.setup.hook_installer import (
+    HookInstallResult,
+    apply_hook_setup,
+    plan_hook_setup,
+)
 
 ActionKind = Literal["create", "update", "unchanged", "blocked", "conflict", "error"]
 _VALID_PROFILES = frozenset({"hot-cold", "full"})
@@ -50,6 +55,8 @@ class SetupOptions:
     command: str | None = None
     args: tuple[str, ...] | None = None
     home: Path | None = None
+    with_hooks: bool = False
+    hook_binary: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +92,7 @@ class SetupReport:
     ok: bool
     dry_run: bool
     results: tuple[ClientActionResult, ...]
+    hook_results: tuple[HookInstallResult, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize aggregate setup report to plain JSON-compatible dict."""
@@ -92,6 +100,7 @@ class SetupReport:
             "ok": self.ok,
             "dry_run": self.dry_run,
             "results": [item.to_dict() for item in self.results],
+            "hook_results": [item.to_dict() for item in self.hook_results],
         }
 
 
@@ -394,6 +403,7 @@ def plan_setup(
 ) -> SetupReport:
     """Dry-run multi-client setup with zero filesystem writes."""
     opts = options or SetupOptions()
+    normalized = _normalize_clients(clients)
     results = [
         _compute_client_plan(
             client,
@@ -401,9 +411,23 @@ def plan_setup(
             target.read_bytes() if target.exists() else None,
             opts,
         )[0]
-        for client in _normalize_clients(clients)
+        for client in normalized
     ]
-    return SetupReport(ok=all(r.ok for r in results), dry_run=True, results=tuple(results))
+    hook_results = (
+        tuple(
+            plan_hook_setup(client, home=opts.home, hook_binary=opts.hook_binary)
+            for client in normalized
+        )
+        if opts.with_hooks
+        else ()
+    )
+    overall_ok = all(r.ok for r in results) and all(h.ok for h in hook_results)
+    return SetupReport(
+        ok=overall_ok,
+        dry_run=True,
+        results=tuple(results),
+        hook_results=hook_results,
+    )
 
 
 def apply_setup(
@@ -415,13 +439,28 @@ def apply_setup(
 ) -> SetupReport:
     """Apply transactional, lock-guarded, backup-protected multi-client setup."""
     opts = options or SetupOptions()
+    normalized = _normalize_clients(clients)
     results: list[ClientActionResult] = []
-    for client in _normalize_clients(clients):
+    for client in normalized:
         target = _target_path(client, opts, config_overrides)
         has_expected = expected_hashes is not None and client.name in expected_hashes
         expected_sha = expected_hashes[client.name] if has_expected and expected_hashes else None
         results.append(_apply_single_client(client, target, opts, (has_expected, expected_sha)))
-    return SetupReport(ok=all(r.ok for r in results), dry_run=False, results=tuple(results))
+    hook_results = (
+        tuple(
+            apply_hook_setup(client, home=opts.home, hook_binary=opts.hook_binary)
+            for client in normalized
+        )
+        if opts.with_hooks
+        else ()
+    )
+    overall_ok = all(r.ok for r in results) and all(h.ok for h in hook_results)
+    return SetupReport(
+        ok=overall_ok,
+        dry_run=False,
+        results=tuple(results),
+        hook_results=hook_results,
+    )
 
 
 def rollback_setup(backup_path: Path, target_path: Path) -> dict[str, Any]:
