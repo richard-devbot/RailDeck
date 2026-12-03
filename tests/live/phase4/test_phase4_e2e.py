@@ -201,7 +201,8 @@ async def test_phase4_e2e_speculative_arena_mutation_oracle_and_dsse(tmp_path: P
 
     att_path = Path(race.attestation_path)
     bundle = json.loads(att_path.read_text(encoding="utf-8"))
-    assert verify_flight_recorder_bundle(bundle).ok is True
+    pub_hex = str(bundle["signatures"][0]["publicKeyHex"])
+    assert verify_flight_recorder_bundle(bundle, public_key_hex=pub_hex).ok is True
 
     # Hub /arena UI + fail-dominant /api/arena/promote verification.
     hub = HubServer(repo)

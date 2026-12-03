@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import importlib
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -141,7 +142,10 @@ def _handle_goal_verify(args: argparse.Namespace) -> int:
     if not db_path.exists():
         return _emit_error(f"Kernel database not found: {db_path}", bool(args.as_json), code=1)
     try:
-        cmds = tuple(tuple(shlex.split(c)) for c in (args.check_cmd or ()) if c.strip())
+        posix_split = os.name != "nt"
+        cmds = tuple(
+            tuple(shlex.split(c, posix=posix_split)) for c in (args.check_cmd or ()) if c.strip()
+        )
     except ValueError as exc:
         return _emit_error(f"Invalid --check-cmd: {exc}", bool(args.as_json), code=2)
     opts = drv_mod.GoalVerifyOptions(
@@ -198,7 +202,12 @@ def _register_run_subcommands(run_sub: Any) -> None:
         "resume", help="Resume an existing run, skipping SUCCEEDED tasks and reclaiming leases."
     )
     res.add_argument("run_id", help="Persisted run ID to resume.")
-    res.add_argument("--mode", choices=_MODES, default="dry-run", help="Execution mode.")
+    res.add_argument(
+        "--mode",
+        choices=_MODES,
+        default=None,
+        help="Execution mode (defaults to the run's persisted mode or external).",
+    )
     res.add_argument("--self-harden", action="store_true", help="Run SelfHardeningLoop after run.")
     _add_db_json_flags(res)
     res.set_defaults(handler=_handle_run_resume)

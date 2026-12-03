@@ -346,11 +346,12 @@ def load_attestations(workspace_root: Path) -> list[dict[str, Any]]:
         if enf is not None:
             entry["enforcement_tier"] = enf
         if callable(verify_fn):
-            res = verify_fn(bundle)
+            res = verify_fn(bundle, allow_untrusted_embedded_key=True)
             is_ok = bool(res.ok)
             entry.update(
                 ok=is_ok,
                 verified=is_ok,
+                self_signed=True,
                 run_id=str(res.run_id),
                 statement_digest=str(res.statement_digest),
                 key_id=str(res.key_id),

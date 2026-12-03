@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import fnmatch
 from collections import OrderedDict
+from collections.abc import Sequence
+from typing import Protocol
 
 from raildeck.contracts import (
+    AgentRole,
     BlastRadius,
     Decision,
     DecisionOutcome,
@@ -14,12 +18,133 @@ from raildeck.contracts import (
     ToolEffect,
     canonical_sha256,
 )
-from raildeck.governance.paths import is_credential_path, is_host_protected
+from raildeck.governance.paths import (
+    is_host_protected,
+    is_read_protected_path,
+    normalize_path,
+)
 from raildeck.governance.policy import action_digest, evaluate_policy, is_human_only_mutation
 
 _PROTECTED_MUTATION_EFFECTS: frozenset[ToolEffect] = frozenset(
     {ToolEffect.WRITE, ToolEffect.EXEC, ToolEffect.GUI}
 )
+
+
+class CrystallizedRuleLike(Protocol):
+    """Structural contract for DENY-only compiled Cedar guardrails (avoids L2 import cycle)."""
+
+    @property
+    def rule_id(self) -> str: ...
+    @property
+    def title(self) -> str: ...
+    @property
+    def reason(self) -> str: ...
+    @property
+    def tool_name(self) -> str: ...
+    @property
+    def effect(self) -> ToolEffect | None: ...
+    @property
+    def role(self) -> AgentRole | None: ...
+    @property
+    def path_globs(self) -> tuple[str, ...]: ...
+    @property
+    def host_globs(self) -> tuple[str, ...]: ...
+    @property
+    def source_evidence_id(self) -> str: ...
+    @property
+    def source_run_id(self) -> str: ...
+
+
+def _normalize_glob_path(raw: str) -> str:
+    cleaned = raw.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned
+
+
+def _path_candidates(raw_path: str, workspace_root: str | None) -> tuple[str, ...]:
+    candidates: list[str] = [_normalize_glob_path(raw_path)]
+    try:
+        resolved = normalize_path(raw_path, workspace_root=workspace_root)
+    except (OSError, ValueError):
+        return tuple(candidates)
+    if resolved not in candidates:
+        candidates.append(resolved)
+    if workspace_root is not None:
+        try:
+            ws = normalize_path(workspace_root).rstrip("/")
+            prefix = f"{ws}/"
+            if resolved.lower().startswith(prefix.lower()):
+                rel = resolved[len(prefix) :]
+                if rel and rel not in candidates:
+                    candidates.append(rel)
+        except (OSError, ValueError):
+            pass
+    return tuple(candidates)
+
+
+def _matches_path_globs(
+    target_paths: tuple[str, ...],
+    path_globs: tuple[str, ...],
+    workspace_root: str | None,
+) -> bool:
+    if not path_globs:
+        return True
+    if not target_paths:
+        return False
+    norm_globs = tuple(_normalize_glob_path(g).lower() for g in path_globs if g.strip())
+    for raw_path in target_paths:
+        for candidate in _path_candidates(raw_path, workspace_root):
+            lowered = candidate.lower()
+            if any(fnmatch.fnmatchcase(lowered, glob) for glob in norm_globs):
+                return True
+    return False
+
+
+def _matches_host_globs(target_hosts: tuple[str, ...], host_globs: tuple[str, ...]) -> bool:
+    if not host_globs:
+        return True
+    if not target_hosts:
+        return False
+    norm_globs = tuple(g.strip().lower().rstrip(".") for g in host_globs if g.strip())
+    for raw_host in target_hosts:
+        host = raw_host.strip().lower().rstrip(".")
+        if host and any(fnmatch.fnmatchcase(host, glob) for glob in norm_globs):
+            return True
+    return False
+
+
+def _rule_matches(action: ToolAction, ctx: PolicyContext, rule: CrystallizedRuleLike) -> bool:
+    if rule.tool_name != "*" and rule.tool_name != action.tool_name:
+        return False
+    if rule.effect is not None and rule.effect is not action.effect:
+        return False
+    if rule.role is not None and rule.role is not ctx.role:
+        return False
+    if not _matches_path_globs(action.target_paths, rule.path_globs, ctx.workspace_root):
+        return False
+    return _matches_host_globs(action.target_hosts, rule.host_globs)
+
+
+def evaluate_crystallized_guardrails(
+    action: ToolAction,
+    ctx: PolicyContext,
+    rules: Sequence[CrystallizedRuleLike],
+) -> Decision | None:
+    """Evaluate DENY-only compiled Cedar guardrails; returns DENY on first match or None."""
+    for rule in rules:
+        if _rule_matches(action, ctx, rule):
+            return Decision(
+                outcome=DecisionOutcome.DENY,
+                reason=(
+                    f"Blocked by crystallized guardrail '{rule.title}' ({rule.rule_id}): "
+                    f"{rule.reason} [evidence={rule.source_evidence_id}, run={rule.source_run_id}]"
+                ),
+                rule_id=f"CRYSTALLIZED:{rule.rule_id}",
+                blast_radius=BlastRadius.HIGH,
+                enforcement_tier=ctx.enforcement_tier,
+            )
+    return None
 
 
 def _check_host_protected(action: ToolAction, ctx: PolicyContext) -> Decision | None:
@@ -28,7 +153,7 @@ def _check_host_protected(action: ToolAction, ctx: PolicyContext) -> Decision | 
     check_fn = (
         is_host_protected
         if action.effect in _PROTECTED_MUTATION_EFFECTS
-        else is_credential_path
+        else is_read_protected_path
     )
     blocked = [p for p in action.target_paths if check_fn(p, ctx.workspace_root)]
     if not blocked:
@@ -44,7 +169,11 @@ def _check_host_protected(action: ToolAction, ctx: PolicyContext) -> Decision | 
     )
 
 
-def _decide_checked(action: ToolAction, ctx: PolicyContext) -> Decision:
+def _decide_checked(
+    action: ToolAction,
+    ctx: PolicyContext,
+    crystallized_rules: Sequence[CrystallizedRuleLike] = (),
+) -> Decision:
     # Rule R6 (Closed World): unregistered tools, aliases, and unknown GUI actions are denied.
     if action.tool_name not in ctx.registered_tools:
         return Decision(
@@ -79,7 +208,11 @@ def _decide_checked(action: ToolAction, ctx: PolicyContext) -> Decision:
     if protected_denial is not None:
         return protected_denial
 
-    return evaluate_policy(action, ctx)
+    base = evaluate_policy(action, ctx)
+    if base.is_denied or not crystallized_rules:
+        return base
+    cryst_denial = evaluate_crystallized_guardrails(action, ctx, crystallized_rules)
+    return cryst_denial if cryst_denial is not None else base
 
 
 def _extract_tier(ctx: object) -> EnforcementTier:
@@ -97,7 +230,12 @@ def _validate_inputs(
     return None
 
 
-def decide(action: ToolAction, ctx: PolicyContext) -> Decision:
+def decide(
+    action: ToolAction,
+    ctx: PolicyContext,
+    *,
+    crystallized_rules: Sequence[CrystallizedRuleLike] = (),
+) -> Decision:
     """Single fail-closed capability gate for every tool, hook, subagent, and GUI call."""
     tier = _extract_tier(ctx)
     try:
@@ -110,7 +248,7 @@ def decide(action: ToolAction, ctx: PolicyContext) -> Decision:
                 blast_radius=BlastRadius.CRITICAL,
                 enforcement_tier=tier,
             )
-        return _decide_checked(*validated)
+        return _decide_checked(*validated, crystallized_rules)
     except Exception as exc:  # noqa: BLE001
         return Decision(
             outcome=DecisionOutcome.DENY,
@@ -149,7 +287,11 @@ class CallDeduplicator:
         return len(self._cache)
 
 
-def _decision_cache_digest(action: ToolAction, ctx: PolicyContext) -> str:
+def _decision_cache_digest(
+    action: ToolAction,
+    ctx: PolicyContext,
+    rules: Sequence[CrystallizedRuleLike] = (),
+) -> str:
     """Bind call-ID deduplication to both the exact action and all policy-relevant context."""
     return canonical_sha256(
         {
@@ -164,6 +306,7 @@ def _decision_cache_digest(action: ToolAction, ctx: PolicyContext) -> str:
             "workspace_root": ctx.workspace_root,
             "registered_tools": ctx.registered_tools,
             "approved_digests": ctx.approved_digests,
+            "crystallized_rule_ids": tuple(r.rule_id for r in rules),
         }
     )
 
@@ -171,21 +314,36 @@ def _decision_cache_digest(action: ToolAction, ctx: PolicyContext) -> str:
 class PolicyBroker:
     """Stateful wrapper adding call-ID deduplication around pure `decide()`."""
 
-    def __init__(self, deduplicator: CallDeduplicator | None = None) -> None:
+    def __init__(
+        self,
+        deduplicator: CallDeduplicator | None = None,
+        *,
+        crystallized_rules: Sequence[CrystallizedRuleLike] = (),
+    ) -> None:
         self._dedup = CallDeduplicator() if deduplicator is None else deduplicator
+        self._crystallized_rules: tuple[CrystallizedRuleLike, ...] = tuple(crystallized_rules)
 
-    def decide(self, action: ToolAction, ctx: PolicyContext) -> Decision:
+    def decide(
+        self,
+        action: ToolAction,
+        ctx: PolicyContext,
+        *,
+        crystallized_rules: Sequence[CrystallizedRuleLike] | None = None,
+    ) -> Decision:
         """Evaluate `action` through `decide()`, deduplicating identical call_id retries."""
+        effective_rules = (
+            self._crystallized_rules if crystallized_rules is None else tuple(crystallized_rules)
+        )
         if (
             isinstance(action, ToolAction)
             and isinstance(ctx, PolicyContext)
             and action.call_id is not None
         ):
-            digest = _decision_cache_digest(action, ctx)
+            digest = _decision_cache_digest(action, ctx, effective_rules)
             cached = self._dedup.get(ctx.run_id, action.call_id, digest)
             if cached is not None:
                 return cached
-            decision = decide(action, ctx)
+            decision = decide(action, ctx, crystallized_rules=effective_rules)
             self._dedup.put((ctx.run_id, action.call_id, digest), decision)
             return decision
-        return decide(action, ctx)
+        return decide(action, ctx, crystallized_rules=effective_rules)

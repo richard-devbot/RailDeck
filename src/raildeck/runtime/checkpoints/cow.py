@@ -13,7 +13,20 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset({".git", ".raildeck"})
+DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset({
+    ".git",
+    ".raildeck",
+    ".venv",
+    "venv",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+})
 _CHUNK_BYTES = 65_536
 _DIFF_PREVIEW_BYTES = 65_536
 

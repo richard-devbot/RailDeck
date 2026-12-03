@@ -6,7 +6,7 @@ import hashlib
 import importlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 _PREVIEW_CHARS = 240
 _CORE_SKILL_STAGES: dict[str, tuple[str, ...]] = {
@@ -196,24 +196,37 @@ def _pack_md(uri: str, item: dict[str, Any], kind: str) -> dict[str, Any]:
                           "text": item["content"], "_meta": meta}]}
 
 
+class PlaybookToolOptions(TypedDict, total=False):
+    """Keyword options for `handle_playbook_tool` (enforcing Law 1 param budget)."""
+
+    packs_loader: _PacksLoader | None
+    session_role: str
+
+
 def handle_playbook_tool(
-    name: str, args: dict[str, Any], workspace_root: Path,
-    *, packs_loader: _PacksLoader | None = None,
+    name: str,
+    args: dict[str, Any],
+    workspace_root: Path,
+    **options: Unpack[PlaybookToolOptions],
 ) -> dict[str, Any]:
     """Dispatch `get_stage_playbook`, `discover_skills`, and `get_skill_playbook`."""
     import raildeck.playbooks.loader as pl
 
+    packs_loader = options.get("packs_loader")
+    session_role = options.get("session_role", "builder")
     if name == "get_stage_playbook":
-        role = str(args.get("role") or "builder").strip().lower()
+        # Security (#483 / P0-SEC-04): NEVER trust caller-supplied args["role"] to elevate
+        # privileges or unlock validator rubrics; always pin to server-assigned session_role.
+        pinned_role = str(session_role or "builder").strip().lower() or "builder"
         doc, std = pl.load_stage_playbook(str(args["stage_id"])), pl.load_operating_standard()
         out: dict[str, Any] = {
-            "stage_id": doc.id, "role": role, "playbook_uri": doc.uri, "title": doc.title,
+            "stage_id": doc.id, "role": pinned_role, "playbook_uri": doc.uri, "title": doc.title,
             "sha256": doc.sha256, "bytes_len": doc.bytes_len, "content": doc.content,
             "operating_standard": {"uri": std.uri, "title": std.title, "sha256": std.sha256},
-            "rubric_included": False, **recommend_for_stage(workspace_root, doc.id, role),
+            "rubric_included": False, **recommend_for_stage(workspace_root, doc.id, pinned_role),
         }
-        if role in pl.VALIDATOR_ROLES:
-            rub = pl.load_stage_rubric(doc.id, caller_role=role)
+        if pinned_role in pl.VALIDATOR_ROLES:
+            rub = pl.load_stage_rubric(doc.id, caller_role=pinned_role)
             out["rubric_included"] = True
             out["rubric"] = {"uri": rub.uri, "title": rub.title,
                              "sha256": rub.sha256, "content": rub.content}
@@ -233,11 +246,12 @@ def handle_playbook_tool(
 
 
 def read_playbook_resource(
-    uri: str, *, packs_loader: _PacksLoader | None = None
+    uri: str, *, packs_loader: _PacksLoader | None = None, session_role: str = "builder",
 ) -> dict[str, Any]:
     """Read a `raildeck://playbook/...` or `raildeck://skill/...` MCP resource."""
     from raildeck.playbooks.loader import PlaybookNotFoundError, resolve_playbook_uri
 
+    pinned_role = str(session_role or "builder").strip().lower() or "builder"
     for pfx, kind in (
         ("raildeck://playbook/specialist/", "specialist"),
         ("raildeck://playbook/compliance/", "compliance"),
@@ -246,7 +260,7 @@ def read_playbook_resource(
             return _pack_md(uri, fetch_pack_markdown(uri.removeprefix(pfx), kind,
                                                      packs_loader=packs_loader), kind)
     try:
-        doc = resolve_playbook_uri(uri, caller_role="builder")
+        doc = resolve_playbook_uri(uri, caller_role=pinned_role)
         meta: dict[str, Any] = {"sha256": doc.sha256, "kind": doc.kind, "id": doc.id}
         if doc.kind == "lens":
             meta.update({"stage_ids": list(doc.meta.stage_ids), "roles": list(doc.meta.roles)})

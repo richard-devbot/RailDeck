@@ -29,6 +29,21 @@ _SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ROOT_USERS = frozenset({"0", "0:0", "root", "root:root"})
 
 
+def _is_root_or_invalid_user(user: str) -> bool:
+    cleaned = user.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        return True
+    uid_part = cleaned.split(":", maxsplit=1)[0].strip().lower()
+    if not uid_part or uid_part in {"0", "root"} or cleaned.lower() in _ROOT_USERS:
+        return True
+    try:
+        if int(uid_part, 10) == 0:
+            return True
+    except ValueError:
+        pass
+    return False
+
+
 def validate_immutable_image(image: str) -> str:
     """Fail closed unless `image` pins an immutable `@sha256:<64-hex>` digest without a tag."""
     cleaned = image.strip()
@@ -57,10 +72,26 @@ class DockerValidatorConfig:
 
     def __post_init__(self) -> None:
         validate_immutable_image(self.image)
-        if not self.container_workdir.startswith("/"):
-            raise ValueError("container_workdir must be an absolute POSIX container path")
-        if self.user.strip().lower() in _ROOT_USERS or not self.user.strip():
+        if not self.container_workdir.startswith("/") or any(
+            ch in self.container_workdir for ch in (",", ":", "\x00", "\r", "\n")
+        ):
+            raise ValueError(
+                "container_workdir must be a safe absolute POSIX path without ',', ':', or newlines"
+            )
+        if _is_root_or_invalid_user(self.user):
             raise ValueError(f"Refusing root/empty container user: {self.user!r}")
+
+
+def _build_workspace_mount_args(workspace: str, container_workdir: str) -> tuple[str, str]:
+    if any(ch in workspace for ch in ("\x00", "\r", "\n")):
+        raise ValueError("Workspace path contains forbidden control characters")
+    if "," not in workspace:
+        return ("--mount", f"type=bind,src={workspace},dst={container_workdir},readonly")
+    if ":" in workspace:
+        raise ValueError(
+            "Workspace path containing both ',' and ':' cannot be safely bind-mounted into Docker"
+        )
+    return ("--volume", f"{workspace}:{container_workdir}:ro")
 
 
 def build_docker_command(
@@ -73,6 +104,7 @@ def build_docker_command(
     if not cmd_tuple:
         raise ValueError("Validator command must not be empty")
     workspace = str(Path(config.workspace_dir).resolve())
+    mount_flag, mount_spec = _build_workspace_mount_args(workspace, config.container_workdir)
     return (
         config.docker_binary,
         "run",
@@ -83,8 +115,8 @@ def build_docker_command(
         "--security-opt=no-new-privileges",
         "--user",
         config.user,
-        "--mount",
-        f"type=bind,src={workspace},dst={config.container_workdir},readonly",
+        mount_flag,
+        mount_spec,
         "--workdir",
         config.container_workdir,
         pinned_image,

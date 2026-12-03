@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 SKILL_MAX_BYTES = 12_288
-EXPECTED_VERSION = "2.0.0"
+EXPECTED_VERSION = "2.1.0"
 
 # (label, manifest_rel, mcp_rel, server_name, expected_profile)
 PLUGIN_BUNDLES: tuple[tuple[str, str, str, str, str], ...] = (
@@ -253,7 +253,12 @@ def test_setup_dry_run_apply_idempotency_and_doctor_deep_per_client(
     fake_home, ws = tmp_path / "home", tmp_path / "ws"
     fake_home.mkdir()
     ws.mkdir()
-    env = {**os.environ, "HOME": str(fake_home), "USERPROFILE": str(fake_home)}
+    env = {
+        **os.environ,
+        "HOME": str(fake_home),
+        "USERPROFILE": str(fake_home),
+        "APPDATA": str(fake_home / "AppData" / "Roaming"),
+    }
     spec = SUPPORTED_CLIENTS[client_name]
     cfg_path = resolve_config_path(spec, home=fake_home)
 
@@ -277,7 +282,7 @@ def test_setup_dry_run_apply_idempotency_and_doctor_deep_per_client(
     if comment_marker is not None:
         assert comment_marker in after_text
     parsed = parse_config(after_text, spec.config_format)
-    assert "keep" in parsed[spec.server_key] and "raildeck" in parsed[spec.server_key]
+    assert "keep" in parsed[spec.server_key] and spec.server_name in parsed[spec.server_key]
 
     second = _rdk_run(["setup", "--client", client_name, "--json"], env)
     assert second.returncode == 0

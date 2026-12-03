@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +36,8 @@ class ClientSpec:
     enforcement_tier: EnforcementTierValue
     skill_dir_template: str
     detect_marker_template: str
+    server_name: str = "raildeck"
+    legacy_server_names: tuple[str, ...] = ()
 
 
 _CLIENT_SPECS: tuple[ClientSpec, ...] = (
@@ -48,6 +52,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.gemini/config/skills/raildeck",
         detect_marker_template="~/.gemini/antigravity",
+        server_name="raildeck-mcp",
+        legacy_server_names=("raildeck",),
     ),
     ClientSpec(
         name="claude-code",
@@ -100,7 +106,7 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
     ClientSpec(
         name="vscode",
         display_name="VS Code",
-        config_path_template="~/.vscode/mcp.json",
+        config_path_template="~/.config/Code/User/mcp.json",
         config_format="jsonc",
         server_key="servers",
         default_catalog_profile="hot-cold",
@@ -112,8 +118,8 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
     ClientSpec(
         name="windsurf",
         display_name="Windsurf",
-        config_path_template="~/.codeium/windsurf/mcp_config.yaml",
-        config_format="yaml",
+        config_path_template="~/.codeium/windsurf/mcp_config.json",
+        config_format="json",
         server_key="mcpServers",
         default_catalog_profile="full",
         default_families=DEFAULT_STATIC_FAMILIES,
@@ -161,8 +167,50 @@ def list_clients() -> tuple[ClientSpec, ...]:
     return _CLIENT_SPECS
 
 
-def resolve_config_path(client: ClientSpec, home: Path | None = None) -> Path:
-    """Expand a client's config path template against home (default: user home)."""
+def accepted_server_names(client: ClientSpec) -> tuple[str, ...]:
+    """Return canonical + legacy accepted MCP server entry names for `client`."""
+    names: list[str] = [client.server_name]
+    for legacy in client.legacy_server_names:
+        if legacy not in names:
+            names.append(legacy)
+    return tuple(names)
+
+
+def resolve_config_format(client: ClientSpec, target: Path) -> ConfigFormat:
+    """Resolve effective config format, honoring explicit file extension overrides."""
+    suffix = target.suffix.lower()
+    if suffix in {".yaml", ".yml"}:
+        return "yaml"
+    if suffix == ".toml":
+        return "toml"
+    if suffix == ".jsonc":
+        return "jsonc"
+    return client.config_format
+
+
+def resolve_config_path(
+    client: ClientSpec,
+    home: Path | None = None,
+    *,
+    platform: str | None = None,
+    appdata: str | None = None,
+) -> Path:
+    """Expand a client's OS-specific config path template against home (default: user home)."""
+    if client.name == "vscode":
+        plat = (platform or sys.platform).lower()
+        base = Path.home() if home is None else home
+        if plat == "darwin":
+            return base / "Library" / "Application Support" / "Code" / "User" / "mcp.json"
+        if plat.startswith("win"):
+            if appdata is not None:
+                return Path(appdata) / "Code" / "User" / "mcp.json"
+            if home is not None:
+                return home / "AppData" / "Roaming" / "Code" / "User" / "mcp.json"
+            env_appdata = os.environ.get("APPDATA")
+            if env_appdata:
+                return Path(env_appdata) / "Code" / "User" / "mcp.json"
+            return base / "AppData" / "Roaming" / "Code" / "User" / "mcp.json"
+        return base / ".config" / "Code" / "User" / "mcp.json"
     return _expand_template(client.config_path_template, home=home)
 
 

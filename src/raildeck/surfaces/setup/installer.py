@@ -17,7 +17,9 @@ from filelock import FileLock
 
 from raildeck.surfaces.setup.clients import (
     ClientSpec,
+    accepted_server_names,
     get_client,
+    resolve_config_format,
     resolve_config_path,
 )
 from raildeck.surfaces.setup.formats import (
@@ -202,7 +204,7 @@ def _status_result(
         client=client.name,
         display_name=client.display_name,
         config_path=str(target),
-        config_format=client.config_format,
+        config_format=resolve_config_format(client, target),
         server_key=client.server_key,
         action=action,
         applied=False,
@@ -221,30 +223,38 @@ def _compute_client_plan(
     options: SetupOptions,
 ) -> tuple[ClientActionResult, str | None]:
     pre_sha = _sha256_bytes(raw_bytes)
+    effective_format = resolve_config_format(client, target)
     text = raw_bytes.decode("utf-8") if raw_bytes is not None else None
     try:
-        parsed = parse_config(text, client.config_format) if text is not None else {}
+        parsed = parse_config(text, effective_format) if text is not None else {}
     except (ConfigFormatError, UnicodeDecodeError) as exc:
         return _status_result(client, target, ("error", f"invalid_config: {exc}"), pre_sha), None
 
     table = parsed.get(client.server_key)
     existing: Mapping[str, Any] | None = None
+    target_server_name = client.server_name
     if table is not None and not isinstance(table, dict):
         msg = f"invalid_config: {client.server_key!r} is not a mapping"
         return _status_result(client, target, ("error", msg), pre_sha), None
-    if isinstance(table, dict) and "raildeck" in table:
-        candidate = table["raildeck"]
-        owned = isinstance(candidate, Mapping) and is_raildeck_owned(candidate)
-        if not owned and not options.force:
-            return _status_result(client, target, ("blocked", "ownership_mismatch"), pre_sha), None
-        if isinstance(candidate, Mapping):
-            existing = candidate
+    if isinstance(table, dict):
+        matched_name = next((name for name in accepted_server_names(client) if name in table), None)
+        if matched_name is not None:
+            candidate = table[matched_name]
+            owned = isinstance(candidate, Mapping) and is_raildeck_owned(candidate)
+            if not owned and not options.force:
+                return _status_result(
+                    client, target, ("blocked", "ownership_mismatch"), pre_sha
+                ), None
+            target_server_name = matched_name
+            if isinstance(candidate, Mapping):
+                existing = candidate
 
     command, args = _resolve_launcher(options)
     env, profile = _merge_rdk_env(client, existing, options)
     entry: dict[str, Any] = {"command": command, "args": args, "env": env}
     try:
-        updated = patch_config(text, client.config_format, ServerPatch(client.server_key, entry))
+        patch = ServerPatch(client.server_key, entry, server_name=target_server_name)
+        updated = patch_config(text, effective_format, patch)
     except ConfigFormatError as exc:
         return _status_result(client, target, ("error", f"invalid_config: {exc}"), pre_sha), None
 
@@ -254,7 +264,7 @@ def _compute_client_plan(
         client=client.name,
         display_name=client.display_name,
         config_path=str(target),
-        config_format=client.config_format,
+        config_format=effective_format,
         server_key=client.server_key,
         action=action,
         applied=False,
@@ -346,7 +356,7 @@ def _apply_single_client(
             client=client.name,
             display_name=client.display_name,
             config_path=str(target),
-            config_format=client.config_format,
+            config_format=plan_result.config_format,
             server_key=client.server_key,
             action=plan_result.action,
             applied=True,

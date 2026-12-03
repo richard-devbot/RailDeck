@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,13 +25,16 @@ _SKIP_DIRS = frozenset({
 _EXT_TO_LANG: dict[str, str] = {
     ".py": "python", ".ts": "typescript", ".tsx": "typescript", ".js": "javascript",
     ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
-    ".go": "go", ".rs": "rust", ".java": "java",
+    ".go": "go", ".rs": "rust", ".java": "java", ".cs": "csharp",
 }
 _MARKER_TO_LANG: dict[str, str] = {
     "pyproject.toml": "python", "setup.py": "python", "requirements.txt": "python",
     "tsconfig.json": "typescript", "go.mod": "go", "Cargo.toml": "rust",
     "pom.xml": "java", "build.gradle": "java", "build.gradle.kts": "java",
 }
+_DOTENV_KEY_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+_DOTENV_MAX_BYTES = 262_144
+_MANIFEST_SCAN_DEPTH = 2
 _CI_MARKERS = (
     ".github/workflows", ".gitlab-ci.yml", "Jenkinsfile",
     ".circleci/config.yml", "azure-pipelines.yml", ".buildkite",
@@ -116,9 +120,59 @@ def _probe_git_clean(workspace_root: Path) -> tuple[bool, bool]:
     return True, (proc.returncode == 0 and proc.stdout.strip() == "")
 
 
+def _iter_manifest_dirs(
+    workspace_root: Path, max_depth: int = _MANIFEST_SCAN_DEPTH
+) -> list[Path]:
+    dirs: list[Path] = [workspace_root]
+    frontier: list[tuple[Path, int]] = [(workspace_root, 0)]
+    while frontier:
+        cur, depth = frontier.pop(0)
+        if depth >= max_depth:
+            continue
+        try:
+            with os.scandir(cur) as it:
+                children = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in children:
+            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            child = Path(entry.path)
+            dirs.append(child)
+            if depth + 1 < max_depth:
+                frontier.append((child, depth + 1))
+    return dirs
+
+
+def _has_dotnet_project(directory: Path) -> bool:
+    try:
+        with os.scandir(directory) as it:
+            return any(
+                entry.name.endswith((".csproj", ".sln"))
+                and not entry.is_symlink()
+                and entry.is_file(follow_symlinks=False)
+                for entry in it
+            )
+    except OSError:
+        return False
+
+
 def _detect_languages(workspace_root: Path) -> tuple[str, ...]:
-    found = {lang for marker, lang in _MARKER_TO_LANG.items() if (workspace_root / marker).exists()}
-    if (workspace_root / "package.json").is_file() and "typescript" not in found:
+    found: set[str] = set()
+    manifest_dirs = _iter_manifest_dirs(workspace_root)
+    for mdir in manifest_dirs:
+        for marker, lang in _MARKER_TO_LANG.items():
+            if (mdir / marker).exists():
+                found.add(lang)
+        if _has_dotnet_project(mdir):
+            found.add("csharp")
+    has_pkg_json = any((mdir / "package.json").is_file() for mdir in manifest_dirs)
+    if has_pkg_json and "typescript" not in found:
         found.add("javascript")
     base_depth = len(workspace_root.parts)
     for root, dirs, files in os.walk(workspace_root):
@@ -171,13 +225,47 @@ def _has_pytest(workspace_root: Path, languages: tuple[str, ...]) -> bool:
     return "python" in languages and (workspace_root / "tests").is_dir()
 
 
+def _append_unique(commands: list[str], item: str) -> None:
+    if item not in commands:
+        commands.append(item)
+
+
+def _detect_monorepo_runners(workspace_root: Path) -> list[str]:
+    runners: list[str] = []
+    if (workspace_root / "turbo.json").is_file():
+        runners.append("turbo run test")
+    if (workspace_root / "nx.json").is_file():
+        runners.append("nx run-many -t test")
+    if (workspace_root / "pnpm-workspace.yaml").is_file():
+        runners.append("pnpm -r test")
+    elif _read_package_json(workspace_root).get("workspaces") is not None:
+        runners.append("npm test --workspaces")
+    return runners
+
+
 def _detect_test_commands(workspace_root: Path, languages: tuple[str, ...]) -> tuple[str, ...]:
-    commands: list[str] = ["pytest"] if _has_pytest(workspace_root, languages) else []
-    commands.extend(_detect_js_test_runners(workspace_root))
-    if (workspace_root / "Cargo.toml").is_file():
-        commands.append("cargo test")
-    if (workspace_root / "go.mod").is_file():
-        commands.append("go test")
+    commands: list[str] = []
+    manifest_dirs = _iter_manifest_dirs(workspace_root)
+
+    if any(_has_pytest(mdir, languages) for mdir in manifest_dirs):
+        _append_unique(commands, "pytest")
+    for mdir in manifest_dirs:
+        for runner in _detect_js_test_runners(mdir):
+            _append_unique(commands, runner)
+    for mono in _detect_monorepo_runners(workspace_root):
+        _append_unique(commands, mono)
+
+    marker_cmds = (
+        (("Cargo.toml",), "cargo test"),
+        (("go.mod",), "go test"),
+        (("pom.xml",), "mvn test"),
+        (("gradlew", "build.gradle", "build.gradle.kts"), "./gradlew test"),
+    )
+    for filenames, cmd in marker_cmds:
+        if any(any((mdir / fname).is_file() for fname in filenames) for mdir in manifest_dirs):
+            _append_unique(commands, cmd)
+    if any(_has_dotnet_project(mdir) for mdir in manifest_dirs):
+        _append_unique(commands, "dotnet test")
     return tuple(commands)
 
 
@@ -315,11 +403,33 @@ def _required_vars_for(section: str, cfg: Mapping[str, str]) -> tuple[str, tuple
     return platform, _PLATFORM_VARS[(section, platform)]
 
 
+def _read_dotenv_key_names(workspace_root: Path) -> frozenset[str]:
+    """Extract defined variable NAMES ONLY from `.env`; never store or log secret values."""
+    dotenv = workspace_root / ".env"
+    if dotenv.is_symlink() or not dotenv.is_file():
+        return frozenset()
+    keys: set[str] = set()
+    try:
+        with dotenv.open("r", encoding="utf-8", errors="ignore") as handle:
+            remaining = _DOTENV_MAX_BYTES
+            for raw_line in handle:
+                if remaining <= 0:
+                    break
+                remaining -= len(raw_line)
+                match = _DOTENV_KEY_RE.match(raw_line.lstrip())
+                if match is not None:
+                    keys.add(match.group(1))
+    except OSError:
+        return frozenset()
+    return frozenset(keys)
+
+
 def scan_setup_needs(
     workspace_root: Path, env: Mapping[str, str] | None = None
 ) -> tuple[SetupNeed, ...]:
-    """Validate `.raildeck/integrations.json` and check env var presence by NAME ONLY."""
-    cfg_path = workspace_root.resolve() / ".raildeck" / "integrations.json"
+    """Validate `.raildeck/integrations.json` and check env + `.env` presence by NAME ONLY."""
+    resolved_ws = workspace_root.resolve()
+    cfg_path = resolved_ws / ".raildeck" / "integrations.json"
     if not cfg_path.is_file():
         return ()
     try:
@@ -328,6 +438,7 @@ def scan_setup_needs(
         raise ValueError(f"Invalid JSON in {cfg_path}: {exc}") from exc
     validated = validate_integrations_config(parsed)
     target_env: Mapping[str, str] = os.environ if env is None else env
+    dotenv_keys = _read_dotenv_key_names(resolved_ws)
     needs: list[SetupNeed] = []
     for section in ("ticketing", "docs", "deployment", "notifications"):
         sec_cfg = validated.get(section)
@@ -336,7 +447,9 @@ def scan_setup_needs(
             continue
         platform, req_vars = resolved
         # Security boundary: check key membership ONLY — never read or log values.
-        satisfied = all(var_name in target_env for var_name in req_vars)
+        satisfied = all(
+            (var_name in target_env) or (var_name in dotenv_keys) for var_name in req_vars
+        )
         needs.append(SetupNeed(section, platform, _CONSUMER_STAGE[section], req_vars, satisfied))
     return tuple(needs)
 

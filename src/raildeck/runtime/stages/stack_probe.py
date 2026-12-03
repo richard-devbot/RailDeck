@@ -13,15 +13,29 @@ from pathlib import Path
 from raildeck.playbooks.frontmatter import CANONICAL_STACK_TAGS, DOMAIN_VERTICALS
 
 _WALK_DEPTH = 3
+_MANIFEST_SCAN_DEPTH = 2
 _SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
     "dist", "build", "target", ".mypy_cache", ".pytest_cache", ".ruff_cache",
 })
 _FINGERPRINT_PATHS = (
     "package.json", "pyproject.toml", "requirements.txt", "requirements-dev.txt",
-    "go.mod", "Cargo.toml", "Dockerfile", "docker-compose.yml", "docker-compose.yaml",
+    "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+    "Dockerfile", "docker-compose.yml", "docker-compose.yaml",
     "compose.yaml", "SECURITY.md", ".github/workflows", ".raildeck/adopt_profile.json",
 )
+_CHILD_MANIFEST_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tsconfig.json", ("typescript",)),
+    ("go.mod", ("go",)),
+    ("Cargo.toml", ("rust",)),
+    ("pom.xml", ("java",)),
+    ("build.gradle", ("java",)),
+    ("build.gradle.kts", ("java",)),
+)
+_CHILD_FINGERPRINT_FILES = frozenset({
+    "package.json", "pyproject.toml", "requirements.txt", "requirements-dev.txt",
+    "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "tsconfig.json",
+})
 _EXT_TAGS = {
     ".py": "python", ".ts": "typescript", ".tsx": "typescript", ".js": "javascript",
     ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".go": "go",
@@ -73,11 +87,63 @@ class StackProbeResult:
     domain_vertical: str | None = None
 
 
+def _iter_manifest_dirs(root: Path, max_depth: int = _MANIFEST_SCAN_DEPTH) -> list[Path]:
+    dirs: list[Path] = [root]
+    frontier: list[tuple[Path, int]] = [(root, 0)]
+    while frontier:
+        cur, depth = frontier.pop(0)
+        if depth >= max_depth:
+            continue
+        try:
+            with os.scandir(cur) as it:
+                children = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in children:
+            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            child = Path(entry.path)
+            dirs.append(child)
+            if depth + 1 < max_depth:
+                frontier.append((child, depth + 1))
+    return dirs
+
+
+def _is_child_fingerprint_file(name: str) -> bool:
+    return name in _CHILD_FINGERPRINT_FILES or (
+        name.startswith("requirements") and name.endswith(".txt")
+    )
+
+
+def _scan_dir_mtimes(root: Path, sub: Path, out: list[tuple[str, int]]) -> None:
+    try:
+        with os.scandir(sub) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except OSError:
+        return
+    for entry in entries:
+        if not _is_child_fingerprint_file(entry.name):
+            continue
+        try:
+            if not entry.is_symlink() and entry.is_file(follow_symlinks=False):
+                rel_path = Path(entry.path).relative_to(root).as_posix()
+                out.append((rel_path, entry.stat(follow_symlinks=False).st_mtime_ns))
+        except OSError:
+            continue
+
+
 def _mtime_fingerprint(root: Path) -> tuple[tuple[str, int], ...]:
     out: list[tuple[str, int]] = []
     for rel in (".", *_FINGERPRINT_PATHS):
         if (target := root / rel).exists():
             out.append((rel, target.stat().st_mtime_ns))
+    for sub in _iter_manifest_dirs(root)[1:]:
+        _scan_dir_mtimes(root, sub, out)
     return tuple(out)
 
 
@@ -169,8 +235,12 @@ def _read_adopt_profile(root: Path) -> tuple[set[str], str | None]:
 @lru_cache(maxsize=64)
 def _probe_cached(root_str: str, _fp: tuple[tuple[str, int], ...]) -> StackProbeResult:
     root, tags = Path(root_str), set[str]()
-    _scan_package_json(root, tags)
-    _scan_python_manifests(root, tags)
+    for manifest_dir in _iter_manifest_dirs(root):
+        _scan_package_json(manifest_dir, tags)
+        _scan_python_manifests(manifest_dir, tags)
+        for marker, marker_tags in _CHILD_MANIFEST_MARKERS:
+            if (manifest_dir / marker).is_file():
+                tags.update(marker_tags)
     _scan_infra_and_walk(root, tags)
     if tags & {"fastapi", "django", "flask", "express", "nestjs"}:
         tags.add("rest")

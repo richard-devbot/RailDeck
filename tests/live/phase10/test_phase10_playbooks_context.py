@@ -228,11 +228,29 @@ def test_phase10_e2e_mcp_playbooks_resources_and_rubric_isolation(
         assert pb_builder["rubric_included"] is False
         assert "rubric" not in pb_builder
 
-        pb_val = _tool_payload(
+        # Builder session spoofing role="validator" stays #483-isolated.
+        pb_spoof = _tool_payload(
             transport, 11, "get_stage_playbook", {"stage_id": "07-code", "role": "validator"}
         )
-        assert pb_val["rubric_included"] is True
-        assert "VALIDATOR-ONLY" in pb_val["rubric"]["content"]
+        assert pb_spoof["rubric_included"] is False
+        assert "rubric" not in pb_spoof
+
+        val_server = RaildeckMcpServer(ws, db_path=db_path, session_role="validator")
+        try:
+            v_tr = val_server.new_transport()
+            _rpc(
+                v_tr,
+                110,
+                "tools/call",
+                {"name": "discover_tools", "arguments": {"names": ["get_stage_playbook"]}},
+            )
+            pb_val = _tool_payload(
+                v_tr, 111, "get_stage_playbook", {"stage_id": "07-code", "role": "validator"}
+            )
+            assert pb_val["rubric_included"] is True
+            assert "VALIDATOR-ONLY" in pb_val["rubric"]["content"]
+        finally:
+            val_server.close()
 
         disc = _tool_payload(
             transport, 12, "discover_skills", {"query": "", "stage": "08-testing", "limit": 5}

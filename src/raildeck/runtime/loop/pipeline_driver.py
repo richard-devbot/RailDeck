@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets
+import shlex
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -29,16 +31,13 @@ from raildeck.runtime.context.compiler import ContextCompiler
 ExecutionMode = Literal["external", "llm", "dry-run"]
 VALID_MODES: frozenset[str] = frozenset({"external", "llm", "dry-run"})
 VALID_PROFILES: frozenset[str] = frozenset({"lean-mvp", "business-flex", "enterprise-webapp"})
-_DR_P = (("dryrun-builder", ("builder",), "dr-b"), ("dryrun-reviewer", ("reviewer",), "dr-r"),
-         ("dryrun-releaser", ("release_manager",), "dr-rel"))
-_DR_G = (("G2_REVIEW", "08-testing", "reviewer", "dryrun-reviewer", "dr-r", ()),
-         ("G3_RELEASE", "09-deployment", "release_manager", "dryrun-releaser", "dr-rel",
-          ("G2_REVIEW",)))
+_LEGACY_DRYRUN_IDS: tuple[str, ...] = ("dryrun-builder", "dryrun-reviewer", "dryrun-releaser")
+_MAX_READ_TOOL_BYTES = 65_536
 
 @dataclass(frozen=True)
 class ResumeRunOptions:
     """Execution options shared by `resume_run` and `PipelineRunSpec`."""
-    mode: ExecutionMode = "dry-run"
+    mode: ExecutionMode | None = None
     workspace_root: Path | None = None
     run_self_harden: bool = False
     max_concurrent: int = 4
@@ -50,6 +49,7 @@ class ResumeRunOptions:
     llm_transport: rx.LlmTransport | None = None
     harness_config: rx.ExternalHarnessConfig | None = None
     submission_provider: rx.SubmissionProvider | None = None
+    command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None
 @dataclass(frozen=True)
 class PipelineRunSpec(ResumeRunOptions):
     """Launch specification for driving an autonomous or hybrid Raildeck SDLC run."""
@@ -104,11 +104,62 @@ class PipelineRunOutcome:
             "recovery_plan": rp.to_dict() if rp else None,
         }
 
+def _detect_stage_command_checks(
+    ws: Path, cfg: ResumeRunOptions
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    if cfg.command_checks is not None:
+        return {
+            stg: {name: tuple(argv) for name, argv in checks.items()}
+            for stg, checks in cfg.command_checks.items()
+        }
+    if cfg.mode == "dry-run" or not ws.is_dir():
+        return {}
+    profile = rea.probe_environment(ws)
+    detected: dict[str, tuple[str, ...]] = {}
+    for idx, raw_cmd in enumerate(profile.test_commands, 1):
+        argv = tuple(shlex.split(raw_cmd, posix=os.name != "nt"))
+        if argv and shutil.which(argv[0]) is not None:
+            detected[f"detected_test_{idx}"] = argv
+    return {"08-testing": detected} if detected else {}
+
+
+def _workspace_read_tool(ws: Path) -> rx.LlmToolSpec:
+    resolved_ws = ws.resolve()
+
+    def _read_handler(action: rc.ToolAction) -> dict[str, Any]:
+        raw = str(action.arguments.get("path") or "")
+        p = Path(raw)
+        target = p.resolve() if p.is_absolute() else (resolved_ws / p).resolve()
+        if resolved_ws != target and resolved_ws not in target.parents:
+            raise ValueError(f"Path outside workspace root: {raw!r}")
+        if not target.is_file():
+            raise FileNotFoundError(f"File not found: {raw!r}")
+        data = target.read_bytes()[:_MAX_READ_TOOL_BYTES]
+        return {"path": str(target), "content": data.decode("utf-8", errors="replace")}
+
+    return rx.LlmToolSpec(
+        tool_name="fs.read",
+        description="Read a UTF-8 file inside the workspace root (bounded to 64 KiB).",
+        effect=rc.ToolEffect.READ,
+        parameters_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+        handler=_read_handler,
+    )
+
+
 class _StageValidatorBackend:
     name: str = "raildeck.runtime.loop.stage_validator"
     isolation_tier: rc.IsolationTier = rc.IsolationTier.TIER_0_WORKTREE
-    def __init__(self, runner: rl.StageValidatorRunner) -> None:
+    def __init__(
+        self,
+        runner: rl.StageValidatorRunner,
+        command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
+    ) -> None:
         self._runner = runner
+        self._command_checks = command_checks or {}
     async def validate(self, req: rr.ValidationRequest) -> rr.ValidationOutcome:
         args = req.action.arguments if req.action else {}
         omap = dict(args["output"]) if isinstance(args.get("output"), Mapping) else {}
@@ -117,8 +168,9 @@ class _StageValidatorBackend:
         body = {**omap, "summary": str(args.get("summary") or omap.get("summary") or ""),
                 "evidence_refs": refs}
         stg = str(args.get("stage_id") or req.policy_ctx.stage)
+        stage_cmds = dict(self._command_checks.get(stg, {}))
         res = await self._runner.validate(rl.StageValidationInput(
-            req.run_id, req.task_id, stg, body, req.workspace_dir, {}, req.timeout_seconds))
+            req.run_id, req.task_id, stg, body, req.workspace_dir, stage_cmds, req.timeout_seconds))
         msg = f"{res.profile.validator_id}: {res.verdict.value} ({len(res.checks)} checks)"
         return rr.ValidationOutcome(
             req.check_name, res.verdict, self.isolation_tier, msg, stderr="; ".join(res.issues),
@@ -144,7 +196,8 @@ class _MeteredRetryExecutor:
         if callable(hook := getattr(self._inner, "on_stage_context", None)):
             hook(task_id, stage_ctx)
     async def execute(self, ctx: rr.WorkerStepContext) -> rr.StepResult:
-        self.attempt_meta[ctx.attempt_id], attempt = (self._prov, self._mod), 1
+        self.attempt_meta[ctx.attempt_id], attempt, compactions = (self._prov, self._mod), 1, 0
+        max_compactions = max(1, self._pol.max_infra_retries)
         while True:
             try:
                 res, err = await self._inner.execute(ctx), None
@@ -158,6 +211,16 @@ class _MeteredRetryExecutor:
                 return res
             dec = self._pol.decide(
                 err or res.error or res.summary, attempt=attempt, jitter_seed=ctx.attempt_id)
+            if dec.action is rrs.RetryAction.COMPACT_AND_RETRY:
+                if compactions >= max_compactions:
+                    return replace(res, succeeded=False, requires_input=True)
+                compactions += 1
+                if len(ctx.unread_messages) > 2:
+                    ctx.unread_messages = ctx.unread_messages[-2:]
+                if callable(hook := getattr(self._inner, "compact", None)):
+                    hook()
+                attempt += 1
+                continue
             if not (dec.should_retry and dec.action is rrs.RetryAction.RETRY):
                 esc = dec.action is rrs.RetryAction.ESCALATE_HUMAN
                 return replace(res, succeeded=False, requires_input=esc)
@@ -192,7 +255,8 @@ class PipelineDriver:
         self.decisions = DecisionQueueStore(db, self.outbox)
         self.approvals, self.metering = rk.ApprovalStore(db, outbox=self.outbox), MeteringLedger(db)
         self.evidence_store = rk.EvidenceStore(evidence_dir or (sd / "evidence"), db=db)
-        self.okf_store = OkfKnowledgeStore(okf_db_path or (sd / "okf.sqlite3"))
+        self._okf_db_path = okf_db_path or (sd / "okf.sqlite3")
+        self.okf_store = OkfKnowledgeStore(self._okf_db_path)
         self.recovery = rrs.PipelineRecoveryManager(db, self.task_store, self.outbox)
         self._broker = broker or PolicyBroker()
     def close(self) -> None:
@@ -207,36 +271,70 @@ class PipelineDriver:
         return ContextCompiler(db=self.db, evidence_store=self.evidence_store,
                                okf_store=self.okf_store)
     def _build_orch(
-        self, ws: Path, conc: int, chk: rl.StageCheckerFn | None
+        self, ws: Path, cfg: ResumeRunOptions
     ) -> rs.SdlcStageOrchestrator:
         ev, ts, db, dc = self.evidence_store, self.task_store, self.db, self.decisions
         pkr = rs.StageContextPacker(ev, rk.DeliveryBudgeter(ev), compiler=self._compiler())
-        wrk = rr.TaskWorker(rr.WorkerDeps(ts, self._broker, ev, inbox_store=self.inbox))
+        reg_tools = frozenset({"fs.read"}) if cfg.mode == "llm" else frozenset()
+        wrk = rr.TaskWorker(rr.WorkerDeps(
+            ts, self._broker, ev, inbox_store=self.inbox,
+            registered_tools=reg_tools, okf_db_path=self._okf_db_path,
+        ))
         svr = rl.StageValidatorRunner(
-            rl.ValidatorRegistry.from_workspace(ws), evidence_store=ev, checker=chk)
+            rl.ValidatorRegistry.from_workspace(ws), evidence_store=ev, checker=cfg.stage_checker)
+        cmd_checks = _detect_stage_command_checks(ws, cfg)
         sch = rr.DagScheduler(rr.SchedulerDeps(
-            ts, wrk, rr.ValidationRunner((_StageValidatorBackend(svr),))), max_concurrent=conc)
+            ts, wrk, rr.ValidationRunner((_StageValidatorBackend(svr, cmd_checks),)),
+        ), max_concurrent=cfg.max_concurrent)
         rel = rs.ReleaseExecutor(db, self.approvals, ev)
         return rs.SdlcStageOrchestrator(rs.OrchestratorDeps(db, ts, dc, ev, pkr, sch, rel))
+
+    def _deactivate_principals(self, principal_ids: tuple[str, ...]) -> None:
+        all_ids = tuple(dict.fromkeys((*principal_ids, *_LEGACY_DRYRUN_IDS)))
+        placeholders = ",".join("?" for _ in all_ids)
+        with self.db.transaction() as conn:
+            conn.execute(
+                f"UPDATE principals SET active = 0 WHERE principal_id IN ({placeholders})",
+                all_ids,
+            )
+
     def _ensure_dryrun_release(self, run_id: str, ws: Path) -> rs.ReleaseRequest:
         dig = rc.sha256_hex(f"dryrun:{run_id}".encode())
-        for pid, roles, sec in _DR_P:
-            try:
-                self.approvals.get_principal(pid)
-            except KeyError:
+        tok = secrets.token_hex(6)
+        b_id, r_id, rel_id = (
+            f"dryrun-builder-{tok}", f"dryrun-reviewer-{tok}", f"dryrun-releaser-{tok}"
+        )
+        b_sec, r_sec, rel_sec = (
+            secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        )
+        ephemeral = (
+            (b_id, ("builder",), b_sec),
+            (r_id, ("reviewer",), r_sec),
+            (rel_id, ("release_manager",), rel_sec),
+        )
+        gates_spec = (
+            ("G2_REVIEW", "08-testing", "reviewer", r_id, r_sec, ()),
+            ("G3_RELEASE", "09-deployment", "release_manager", rel_id, rel_sec, ("G2_REVIEW",)),
+        )
+        try:
+            for pid, roles, sec in ephemeral:
                 self.approvals.register_principal(rk.PrincipalCreate(pid, pid, roles, sec))
-        gates = {a.gate_id for a in self.approvals.list_approvals(run_id)}
-        for gid, stg, role, pid, sec, dist in _DR_G:
-            if gid not in gates:
-                pol = rc.GatePolicy(gate_id=gid, stage=stg, required_roles=(role,),
-                                    distinct_from_gates=dist)
-                self.approvals.record_approval(rk.ApprovalRequest(
-                    run_id, pol, pid, sec, role, dig, builder_principal_id="dryrun-builder"))
-        return rs.ReleaseRequest(run_id, "simulated", f"dryrun/{run_id}", dig, ws, "dryrun-builder")
+            gates = {a.gate_id for a in self.approvals.list_approvals(run_id)}
+            for gid, stg, role, pid, sec, dist in gates_spec:
+                if gid not in gates:
+                    pol = rc.GatePolicy(gate_id=gid, stage=stg, required_roles=(role,),
+                                        distinct_from_gates=dist)
+                    self.approvals.record_approval(rk.ApprovalRequest(
+                        run_id, pol, pid, sec, role, dig, builder_principal_id=b_id))
+        finally:
+            self._deactivate_principals((b_id, r_id, rel_id))
+        return rs.ReleaseRequest(run_id, "simulated", f"dryrun/{run_id}", dig, ws, b_id)
+
     def _select_executor(
         self, cfg: ResumeRunOptions, ws: Path, needs: tuple[rea.SetupNeed, ...]
     ) -> _MeteredRetryExecutor:
-        mode, pol, env = cfg.mode, cfg.retry_policy or rrs.RetryPolicy(3, 0.02, 0.5), os.environ.get
+        mode: ExecutionMode = cfg.mode or "external"
+        pol, env = cfg.retry_policy or rrs.RetryPolicy(3, 0.02, 0.5), os.environ.get
         if cfg.step_executor is not None:
             return _MeteredRetryExecutor(cfg.step_executor, (f"raildeck.{mode}", mode), pol)
         if mode == "dry-run":
@@ -250,14 +348,21 @@ class PipelineDriver:
             return _MeteredRetryExecutor(ex, ("raildeck.external_harness", hc.harness_id), pol)
         tr = cfg.llm_transport
         if tr is None:
+            api_key = env("RDK_LLM_API_KEY") or env("OPENAI_API_KEY") or ""
             url = env("RDK_LLM_BASE_URL") or env("OPENAI_BASE_URL")
+            if not url and env("OPENAI_API_KEY"):
+                url = "https://api.openai.com/v1"
             if not url:
-                raise ValueError("Mode 'llm' requires llm_transport or RDK_LLM_BASE_URL")
-            tr = rx.OpenAICompatibleTransport(rx.OpenAIConfig(
-                base_url=url, api_key=env("RDK_LLM_API_KEY") or env("OPENAI_API_KEY") or ""))
+                raise ValueError(
+                    "Mode 'llm' requires llm_transport, RDK_LLM_BASE_URL, or OPENAI_API_KEY"
+                )
+            tr = rx.OpenAICompatibleTransport(rx.OpenAIConfig(base_url=url, api_key=api_key))
         base = cfg.llm_config or rx.LlmExecutorConfig(model=env("RDK_LLM_MODEL") or "gpt-4o-mini")
         lc = base if base.context_compiler else replace(base, context_compiler=self._compiler())
-        return _MeteredRetryExecutor(rx.LlmStepExecutor(tr, lc), ("raildeck.llm", lc.model), pol)
+        tools = (_workspace_read_tool(ws),) if ws.is_dir() else ()
+        return _MeteredRetryExecutor(
+            rx.LlmStepExecutor(tr, lc, tools=tools), ("raildeck.llm", lc.model), pol
+        )
     def _record_metering(
         self, run_id: str, commits: tuple[rk.ValidationCommitResult, ...],
         meta: Mapping[str, tuple[str, str]],
@@ -296,14 +401,28 @@ class PipelineDriver:
             run_id=run_id, workspace_root=str(spec.workspace_root.resolve()), spec_digest=dig,
             stage=tasks[0].stage, budget_ceiling=rc.BudgetCeiling(allowed_effects=frozenset(eff))))
         self.task_store.create_tasks(tasks)
+    def _resolve_persisted_mode(self, run_id: str) -> ExecutionMode:
+        events = self.outbox.list_events(run_id, after_seq=0)
+        for evt in reversed(events):
+            if evt.event_type == "run.mode_selected":
+                raw = evt.payload.get("mode")
+                if raw == "external":
+                    return "external"
+                if raw == "llm":
+                    return "llm"
+                if raw == "dry-run":
+                    return "dry-run"
+        return "external"
+
     async def _drive_run(
         self, orch: rs.SdlcStageOrchestrator, run_id: str, cfg: ResumeRunOptions,
         extras: tuple[Path, tuple[rea.SetupNeed, ...], rrs.RecoveryPlan | None, str, bool],
     ) -> PipelineRunOutcome:
         ws, needs, plan, profile, express = extras
+        mode: ExecutionMode = cfg.mode or "external"
         need_rel = any(t.stage == "09-deployment" and t.state is not rc.TaskState.SUCCEEDED
                        for t in self.task_store.list_tasks(run_id))
-        use_dr = cfg.mode == "dry-run" and need_rel
+        use_dr = mode == "dry-run" and need_rel
         rel = cfg.release_request or (self._ensure_dryrun_release(run_id, ws) if use_dr else None)
         exe = self._select_executor(cfg, ws, needs)
         res = await orch.run(run_id, exe, release_request=rel, validation_builder=_stage_val_req)
@@ -315,7 +434,7 @@ class PipelineDriver:
             self.db, self.evidence_store, self.okf_store, self.outbox, self.decisions
         )).run(run_id) if (cfg.run_self_harden or fb) else None)
         return PipelineRunOutcome(
-            run_id, cfg.mode, sc.run.state, profile, express, sc.tasks, sc.commits,
+            run_id, mode, sc.run.state, profile, express, sc.tasks, sc.commits,
             sc.suspended_tasks, needs, evts, self.metering.summarize(run_id=run_id),
             res.release_receipt, sh, plan, res.stage_contexts)
     async def start_run(self, spec: PipelineRunSpec) -> PipelineRunOutcome:
@@ -325,8 +444,11 @@ class PipelineDriver:
             raise ValueError("Invalid mode, profile, or empty objective")
         ws, run_id = spec.workspace_root.resolve(), spec.run_id or f"run_{secrets.token_hex(6)}"
         needs = rea.scan_setup_needs(ws, env=spec.env)
-        orch = self._build_orch(ws, spec.max_concurrent, spec.stage_checker)
+        orch = self._build_orch(ws, spec)
         self._create_run_safe(orch, spec, run_id)
+        self.outbox.append(rk.OutboxEventInput(
+            run_id, "run.mode_selected", "pipeline-driver", payload={"mode": spec.mode},
+        ))
         rea.enqueue_setup_decisions(needs, run_id, self.decisions, asked_by="00-environment")
         return await self._drive_run(
             orch, run_id, spec, (ws, needs, None, spec.profile, spec.express))
@@ -335,11 +457,15 @@ class PipelineDriver:
     ) -> PipelineRunOutcome:
         """Skip SUCCEEDED tasks, reclaim expired leases, and continue executing `run_id`."""
         opts = options or ResumeRunOptions()
-        if opts.mode not in VALID_MODES:
-            raise ValueError(f"Unsupported execution mode: {opts.mode!r}")
+        resolved_mode: ExecutionMode = (
+            self._resolve_persisted_mode(run_id) if opts.mode is None else opts.mode
+        )
+        if resolved_mode not in VALID_MODES:
+            raise ValueError(f"Unsupported execution mode: {resolved_mode!r}")
+        opts = replace(opts, mode=resolved_mode)
         ws = (opts.workspace_root or Path(self.task_store.get_run(run_id).workspace_root)).resolve()
         plan = self.recovery.plan_recovery(run_id, reclaim_leases=True)
-        orch = self._build_orch(ws, opts.max_concurrent, opts.stage_checker)
+        orch = self._build_orch(ws, opts)
         exp = len(self.task_store.list_tasks(run_id)) <= 7
         return await self._drive_run(orch, run_id, opts, (ws, (), plan, "resumed", exp))
     async def verify_goal(

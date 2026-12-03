@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -238,8 +239,9 @@ def test_duplicate_tool_call_id_triggers_exactly_one_broker_evaluation_across_pr
         "--state-dir",
         str(state_dir),
     ]
-    p1 = subprocess.run(cmd, input=payload, text=True, capture_output=True, check=False)
-    p2 = subprocess.run(cmd, input=payload, text=True, capture_output=True, check=False)
+    env = {**os.environ, "RDK_AUTONOMY_LEVEL": "auto_pilot"}
+    p1 = subprocess.run(cmd, input=payload, text=True, capture_output=True, check=False, env=env)
+    p2 = subprocess.run(cmd, input=payload, text=True, capture_output=True, check=False, env=env)
     assert p1.returncode == 0 and p2.returncode == 0
     out1 = json.loads(p1.stdout)
     out2 = json.loads(p2.stdout)
@@ -276,6 +278,6 @@ def test_malformed_stdin_and_antigravity_arguments_key_fail_closed(tmp_path: Pat
         },
     }
     rc_ag, out_ag = _run_hook("antigravity", ag_arguments_payload, tmp_path, state_dir)
-    assert rc_ag == 0
+    assert rc_ag == 2
     assert out_ag["decision"] == "deny"
     assert "HOST_PROTECTED" in out_ag["reason"]

@@ -29,6 +29,8 @@ def _print_import_text(import_data: dict[str, Any], shadow_data: dict[str, Any] 
 
 def _handle_import_rstack(args: argparse.Namespace) -> int:
     # Lazy import preserves <150 ms CLI cold-start isolation.
+    import sqlite3
+
     from raildeck.runtime.legacy import (
         LegacyImportError,
         import_and_shadow_audit,
@@ -47,7 +49,7 @@ def _handle_import_rstack(args: argparse.Namespace) -> int:
         else:
             import_res = import_rstack_directory(source_dir, out_db)
             shadow_dict = None
-    except (FileNotFoundError, LegacyImportError) as exc:
+    except (FileNotFoundError, LegacyImportError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -80,7 +82,10 @@ def register(subparsers: Any) -> None:
     import_sub = import_parser.add_subparsers(dest="import_source", metavar="<source>")
     rstack_parser: argparse.ArgumentParser = import_sub.add_parser(
         "rstack",
-        help="Import a quiescent legacy .rstack/ directory into isolated legacy/rstack.db.",
+        help=(
+            "Import a quiescent legacy .rstack/ directory into isolated "
+            ".raildeck/legacy/rstack.db."
+        ),
     )
     rstack_parser.add_argument(
         "source_rstack_dir",
@@ -91,7 +96,10 @@ def register(subparsers: Any) -> None:
         "--out",
         type=Path,
         default=None,
-        help="Destination SQLite DB path (default: <parent>/legacy/rstack.db; never kernel.db).",
+        help=(
+            "Destination SQLite DB path "
+            "(default: <parent>/.raildeck/legacy/rstack.db; never kernel.sqlite3 or kernel.db)."
+        ),
     )
     rstack_parser.add_argument(
         "--shadow",

@@ -8,7 +8,7 @@
 
 ## Verified Engineering Footprint
 
-Measured on the `2.0.0` release wheel and live repository CI:
+Measured on the `2.1.0` release wheel and live repository CI:
 
 | Metric | Verified Value |
 | :--- | :--- |
@@ -101,10 +101,21 @@ rdk doctor --deep
 ### 3. Scan a Brownfield Repository Read-Only
 
 ```bash
-rdk adopt --workspace .
+rdk adopt .
 ```
 
-### 4. Run an Express Governed Dry-Run Pipeline
+### 4. Register a Named Human Approver Principal (for Hub Tier-2 Actions)
+
+```bash
+# Register a human reviewer/releaser (stores only scrypt salt + hash; never prints secrets)
+export RDK_ALICE_SECRET="choose-a-strong-passphrase"
+rdk principal add alice \
+  --display-name "Alice Reviewer" \
+  --roles reviewer,release_manager \
+  --secret-env RDK_ALICE_SECRET
+```
+
+### 5. Run an Express Governed Dry-Run Pipeline
 
 ```bash
 rdk run start \
@@ -116,14 +127,15 @@ rdk run start \
 rdk run status
 ```
 
-### 5. Launch the Zero-Node Command Deck
+### 6. Launch the Zero-Node Command Deck
 
 ```bash
 rdk deck
-# Open http://127.0.0.1:8770
+# Open the one-time http://127.0.0.1:8770/auth/launch?code=... URL printed to stdout
+# (Bare http://127.0.0.1:8770 fails closed with HTTP 401 until the launch code is redeemed.)
 ```
 
-### 6. Optional Packs & Studio 3D Local GLB Import (Option A)
+### 7. Optional Packs & Studio 3D Local GLB Import (Option A)
 
 ```bash
 pip install "raildeck[packs,studio3d]"
@@ -133,7 +145,7 @@ rdk studio3d assets import /path/to/glbs
 rdk studio3d assets status
 ```
 
-### 7. Shadow-Audit a Legacy `.rstack` Directory
+### 8. Shadow-Audit a Legacy `.rstack` Directory
 
 ```bash
 rdk import rstack ./.rstack --shadow
@@ -162,8 +174,8 @@ Core Raildeck stays minimal by keeping domain packs, 3D visuals, and OTel SDK bi
 
 | Extra | Package(s) | Purpose |
 | :--- | :--- | :--- |
-| `raildeck[packs]` | `raildeck-packs>=2.0.0,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
-| `raildeck[studio3d]` | `raildeck-studio3d>=2.0.0,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
+| `raildeck[packs]` | `raildeck-packs>=2.1.0,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
+| `raildeck[studio3d]` | `raildeck-studio3d>=2.1.0,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
 | `raildeck[otel]` | `opentelemetry-api`, `opentelemetry-sdk` | Content-filtered OpenTelemetry outbox exporter (`rdk otel`). |
 
 ---

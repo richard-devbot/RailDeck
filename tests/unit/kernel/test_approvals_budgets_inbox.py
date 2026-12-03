@@ -284,3 +284,109 @@ def test_bidirectional_inbox_send_receive_ack_and_filter(tmp_path: Path) -> None
         agent_to_mgr = inbox.list_messages("run-1", direction="agent_to_manager")
         assert [m.message_id for m in agent_to_mgr] == ["msg-2"]
         assert len(inbox.list_messages("run-1")) == 3
+
+
+def test_approvals_deactivation_rejections_verdict_and_bidirectional_sod(tmp_path: Path) -> None:
+    with KernelDatabase(tmp_path / "k_sod.db") as db:
+        _setup_run(db, "run-a")
+        _setup_run(db, "run-b")
+        store = ApprovalStore(db)
+        store.register_principal(
+            PrincipalCreate("alice", "Alice", ("reviewer", "releaser"), "pw-alice")
+        )
+        store.register_principal(
+            PrincipalCreate("bob", "Bob", ("reviewer", "releaser"), "pw-bob")
+        )
+        store.register_principal(
+            PrincipalCreate("dave", "Dave", ("reviewer", "releaser"), "pw-dave")
+        )
+
+        # Deactivated principal cannot authenticate or approve.
+        deactivated = store.deactivate_principal("dave")
+        assert deactivated.active is False
+        assert store.authenticate("dave", "pw-dave") is None
+        assert any(p.principal_id == "alice" for p in store.list_principals(active_only=True))
+
+        g2 = GatePolicy(gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",))
+        g3 = GatePolicy(
+            gate_id="G3_RELEASE",
+            stage="release",
+            required_roles=("releaser",),
+            distinct_from_gates=("G2_REVIEW",),
+            max_approval_ttl_seconds=3600,
+        )
+
+        # Role, digest, TTL, and min_verdict / require_verdict fail-closed checks.
+        with pytest.raises(ApprovalError, match="not permitted"):
+            store.record_approval(
+                ApprovalRequest("run-a", g2, "alice", "pw-alice", "releaser", "sha256:d1")
+            )
+        with pytest.raises(ApprovalInvalidError, match="artifact_digest"):
+            store.record_approval(ApprovalRequest("run-a", g2, "alice", "pw-alice", "reviewer", ""))
+        with pytest.raises(ApprovalInvalidError, match="ttl_seconds"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-a", g3, "bob", "pw-bob", "releaser", "sha256:d1", ttl_seconds=0
+                )
+            )
+        with pytest.raises(ApprovalInvalidError, match="ttl_seconds"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-a", g3, "bob", "pw-bob", "releaser", "sha256:d1", ttl_seconds=3601
+                )
+            )
+        with pytest.raises(ApprovalInvalidError, match="none was recorded"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-a", g2, "alice", "pw-alice", "reviewer", "sha256:d1", require_verdict=True
+                )
+            )
+        with pytest.raises(ApprovalInvalidError, match="fails gate minimum"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-a",
+                    g2,
+                    "alice",
+                    "pw-alice",
+                    "reviewer",
+                    "sha256:d1",
+                    verdict=ValidationVerdict.FAIL,
+                )
+            )
+
+        # Rejections bypass min_verdict and cross-gate SoD (G2 approver CAN reject G3).
+        store.record_approval(
+            ApprovalRequest("run-a", g2, "alice", "pw-alice", "reviewer", "sha256:d1")
+        )
+        rej = store.record_approval(
+            ApprovalRequest(
+                "run-a",
+                g3,
+                "alice",
+                "pw-alice",
+                "releaser",
+                "sha256:d1",
+                decision="rejected",
+                verdict=ValidationVerdict.FAIL,
+            )
+        )
+        assert rej.decision == "rejected"
+
+        # A prior REJECTION on G3 does NOT block Bob from approving G2 on run-b.
+        store.record_approval(
+            ApprovalRequest(
+                "run-b", g3, "bob", "pw-bob", "releaser", "sha256:d2", decision="rejected"
+            )
+        )
+        store.record_approval(
+            ApprovalRequest("run-b", g2, "bob", "pw-bob", "reviewer", "sha256:d2")
+        )
+
+        # Bidirectional cross-gate SoD: Alice approving G3 FIRST blocks Alice from approving G2!
+        store.record_approval(
+            ApprovalRequest("run-b", g3, "alice", "pw-alice", "releaser", "sha256:d2")
+        )
+        with pytest.raises(SeparationOfDutiesError, match="already approved distinct gate"):
+            store.record_approval(
+                ApprovalRequest("run-b", g2, "alice", "pw-alice", "reviewer", "sha256:d2")
+            )

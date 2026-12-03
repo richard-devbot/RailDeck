@@ -1,5 +1,12 @@
 {
   "raildeck-policy-gate": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "rdk-hook --harness antigravity",
+        "timeout": 15
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "*",
@@ -22,6 +29,27 @@
             "timeout": 15
           }
         ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "rdk-hook --harness antigravity",
+        "timeout": 15
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "rdk-hook --harness antigravity",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "rdk-hook --harness antigravity",
+        "timeout": 15
       }
     ]
   }

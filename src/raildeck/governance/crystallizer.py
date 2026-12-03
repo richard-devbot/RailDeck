@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import re
 from collections.abc import Sequence
@@ -24,8 +23,8 @@ from raildeck.contracts import (
     canonical_sha256,
     utc_now,
 )
-from raildeck.governance.broker import PolicyBroker, decide
-from raildeck.governance.paths import normalize_path
+from raildeck.governance import broker as broker_mod
+from raildeck.governance.broker import PolicyBroker, evaluate_crystallized_guardrails
 
 
 class GuardrailRejectionSpec(TypedDict):
@@ -235,96 +234,26 @@ def compile_guardrail_from_rejection(
     )
 
 
-def _path_candidates(raw_path: str, workspace_root: str | None) -> tuple[str, ...]:
-    candidates: list[str] = [_normalize_glob_path(raw_path)]
-    try:
-        resolved = normalize_path(raw_path, workspace_root=workspace_root)
-    except (OSError, ValueError):
-        return tuple(candidates)
-    if resolved not in candidates:
-        candidates.append(resolved)
-    if workspace_root is not None:
-        try:
-            ws = normalize_path(workspace_root).rstrip("/")
-            prefix = f"{ws}/"
-            if resolved.startswith(prefix):
-                rel = resolved[len(prefix) :]
-                if rel and rel not in candidates:
-                    candidates.append(rel)
-        except (OSError, ValueError):
-            pass
-    return tuple(candidates)
-
-
-def _matches_path_globs(
-    target_paths: tuple[str, ...],
-    path_globs: tuple[str, ...],
-    workspace_root: str | None,
-) -> bool:
-    if not path_globs:
-        return True
-    if not target_paths:
-        return False
-    norm_globs = tuple(_normalize_glob_path(g) for g in path_globs if g.strip())
-    for raw_path in target_paths:
-        for candidate in _path_candidates(raw_path, workspace_root):
-            if any(fnmatch.fnmatchcase(candidate, glob) for glob in norm_globs):
-                return True
-    return False
-
-
-def _matches_host_globs(target_hosts: tuple[str, ...], host_globs: tuple[str, ...]) -> bool:
-    if not host_globs:
-        return True
-    if not target_hosts:
-        return False
-    norm_globs = tuple(_normalize_glob_host(g) for g in host_globs if g.strip())
-    for raw_host in target_hosts:
-        host = _normalize_glob_host(raw_host)
-        if host and any(fnmatch.fnmatchcase(host, glob) for glob in norm_globs):
-            return True
-    return False
-
-
-def _rule_matches(action: ToolAction, ctx: PolicyContext, rule: CrystallizedRule) -> bool:
-    if rule.tool_name != "*" and rule.tool_name != action.tool_name:
-        return False
-    if rule.effect is not None and rule.effect is not action.effect:
-        return False
-    if rule.role is not None and rule.role is not ctx.role:
-        return False
-    if not _matches_path_globs(action.target_paths, rule.path_globs, ctx.workspace_root):
-        return False
-    return _matches_host_globs(action.target_hosts, rule.host_globs)
-
-
 def evaluate_crystallized_rules(
     action: ToolAction,
     ctx: PolicyContext,
     rules: Sequence[CrystallizedRule],
 ) -> Decision | None:
-    """Evaluate DENY-only crystallized rules; returns DENY on first match or None."""
-    for rule in rules:
-        if _rule_matches(action, ctx, rule):
-            return Decision(
-                outcome=DecisionOutcome.DENY,
-                reason=(
-                    f"Blocked by crystallized guardrail '{rule.title}' ({rule.rule_id}): "
-                    f"{rule.reason} [evidence={rule.source_evidence_id}, run={rule.source_run_id}]"
-                ),
-                rule_id=f"CRYSTALLIZED:{rule.rule_id}",
-                blast_radius=BlastRadius.HIGH,
-                enforcement_tier=ctx.enforcement_tier,
-            )
-    return None
+    """Evaluate DENY-only crystallized rules with case-normalized matching."""
+    return evaluate_crystallized_guardrails(action, ctx, rules)
 
 
-def _fail_closed_decision(ctx: object, exc: Exception) -> Decision:
+def _fail_closed_decision(
+    ctx: object,
+    exc: Exception,
+    *,
+    rule_id: str = "CRYSTALLIZED:FAIL_CLOSED_ERROR",
+) -> Decision:
     tier = ctx.enforcement_tier if isinstance(ctx, PolicyContext) else EnforcementTier.TIER_1_KERNEL
     return Decision(
         outcome=DecisionOutcome.DENY,
         reason=f"Fail-closed crystallized policy error ({type(exc).__name__}): {exc}",
-        rule_id="CRYSTALLIZED:FAIL_CLOSED_ERROR",
+        rule_id=rule_id,
         blast_radius=BlastRadius.CRITICAL,
         enforcement_tier=tier,
     )
@@ -339,13 +268,14 @@ def decide_with_crystallized(
 ) -> Decision:
     """Run broker.decide() AND crystallized guardrails with fail-dominant DENY (never widens)."""
     try:
-        base = broker.decide(action, ctx) if broker is not None else decide(action, ctx)
-        if base.is_denied:
-            return base
-        crystallized = evaluate_crystallized_rules(action, ctx, rules)
-        if crystallized is not None:
-            return crystallized
+        base = broker.decide(action, ctx) if broker is not None else broker_mod.decide(action, ctx)
+    except Exception as exc:  # noqa: BLE001
+        return _fail_closed_decision(ctx, exc, rule_id="FAIL_CLOSED_ERROR")
+    if base.is_denied:
         return base
+    try:
+        crystallized = evaluate_crystallized_rules(action, ctx, rules)
+        return crystallized if crystallized is not None else base
     except Exception as exc:  # noqa: BLE001
         return _fail_closed_decision(ctx, exc)
 

@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from raildeck.contracts import utc_now
 from raildeck.kernel.db import dt_to_iso
@@ -258,7 +259,8 @@ def audit_legacy_db(db_path: Path | str) -> ShadowAuditReport:
     resolved = Path(db_path).resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Legacy database not found: {resolved}")
-    conn = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True)
+    encoded_path = quote(resolved.as_posix(), safe="/:")
+    conn = sqlite3.connect(f"file:{encoded_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         live_row = conn.execute("SELECT COUNT(*) AS c FROM legacy_runs WHERE live != 0").fetchone()

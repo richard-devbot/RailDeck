@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from raildeck.governance.paths import is_credential_path
+from raildeck.governance.paths import is_read_protected_path
 from raildeck.governance.secrets import SecretRedactor
 
 _IGNORED_NAMES: frozenset[str] = frozenset({".git", "__pycache__", ".venv", "node_modules"})
@@ -121,7 +121,7 @@ def resolve_workspace_path(root: Path | str, rel_path: str) -> Path:
     rel_resolved = resolved.relative_to(base).parts
     if _has_dot_git_segment(raw_parts) or _has_dot_git_segment(rel_resolved):
         raise WorkspacePathError("Access to .git internals is forbidden", status_code=403)
-    if is_credential_path(str(candidate), workspace_root=str(base)) or is_credential_path(
+    if is_read_protected_path(str(candidate), workspace_root=str(base)) or is_read_protected_path(
         str(resolved), workspace_root=str(base)
     ):
         raise WorkspacePathError("Access to HOST_PROTECTED credential path denied", status_code=403)
@@ -186,7 +186,7 @@ def _safe_child_meta(base: Path, child: Path) -> tuple[bool, int] | None:
         return None
     if resolved != base and not resolved.is_relative_to(base):
         return None
-    if is_credential_path(str(child), workspace_root=str(base)) or is_credential_path(
+    if is_read_protected_path(str(child), workspace_root=str(base)) or is_read_protected_path(
         str(resolved), workspace_root=str(base)
     ):
         return None

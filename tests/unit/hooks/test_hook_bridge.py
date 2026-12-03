@@ -113,7 +113,11 @@ def test_antigravity_allow_ask_deny_and_lifecycle(
 
 
 @pytest.mark.unit
-def test_claude_code_allow_and_exit_2_on_deny(tmp_path: Path) -> None:
+def test_claude_code_allow_and_exit_2_on_deny(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "auto_pilot")
     state = tmp_path / "state"
     allow_resp = evaluate_hook_payload(
         "claude-code",
@@ -202,7 +206,11 @@ def test_gemini_cli_before_after_and_fail_closed_ask(
 
 
 @pytest.mark.unit
-def test_codex_allow_deny_exit_2_and_stop(tmp_path: Path) -> None:
+def test_codex_allow_deny_exit_2_and_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "auto_pilot")
     state = tmp_path / "state"
     allow_resp = evaluate_hook_payload(
         "codex",
@@ -248,7 +256,11 @@ def test_codex_allow_deny_exit_2_and_stop(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_cursor_shell_file_and_mcp_normalization(tmp_path: Path) -> None:
+def test_cursor_shell_file_and_mcp_normalization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "auto_pilot")
     state = tmp_path / "state"
     shell_resp = evaluate_hook_payload(
         "cursor",
@@ -590,7 +602,7 @@ def test_cli_main_malformed_json_and_non_object_fail_closed(
     monkeypatch.setattr(sys, "stdin", io.StringIO('["array-not-object"]'))
     code2 = main(["--harness", "antigravity", "--workspace", str(tmp_path)])
     out2 = json.loads(capsys.readouterr().out)
-    assert code2 == 0
+    assert code2 == 2
     assert out2["decision"] == "deny"
 
 
@@ -627,5 +639,5 @@ def test_cli_subprocess_e2e_allow_deny_and_cross_process_dedup(tmp_path: Path) -
         _antigravity_payload("computer", {"action": "screenshot"}, call_id="sub-2", cwd=tmp_path)
     )
     proc_deny = subprocess.run(cmd, input=deny_in, text=True, capture_output=True, check=False)
-    assert proc_deny.returncode == 0
+    assert proc_deny.returncode == 2
     assert json.loads(proc_deny.stdout)["decision"] == "deny"

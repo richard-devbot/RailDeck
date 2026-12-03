@@ -8,12 +8,15 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from raildeck.contracts import (
     RDK_FAILURE_SIGNATURE_CUTOFF,
     Attempt,
+    BlastRadius,
     Decision,
+    DecisionOutcome,
     EvidenceAuthority,
     EvidenceRecord,
     InboxMessage,
@@ -31,7 +34,9 @@ from raildeck.governance import (
     SecretRedactor,
     normalize_failure_signature,
 )
+from raildeck.governance.crystallizer import CrystallizedRule, decide_with_crystallized
 from raildeck.kernel import EvidenceStore, InboxStore, LeaseFence, TaskStore
+from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
 
 ToolHandler = Callable[[ToolAction], Awaitable[dict[str, Any]] | dict[str, Any]]
 InboxKind = Literal["whisper", "pause", "resume", "question", "status", "escalation"]
@@ -78,6 +83,8 @@ class WorkerDeps:
     redactor: SecretRedactor | None = None
     registered_tools: frozenset[str] = frozenset()
     failure_signature_cutoff: int = RDK_FAILURE_SIGNATURE_CUTOFF
+    okf_db_path: Path | None = None
+    crystallized_rules: tuple[CrystallizedRule, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -260,9 +267,38 @@ class WorkerStepContext:
         self._evidence_ids.append(ev_id)
         return ev_id
 
+    def _resolve_crystallized_rules(self) -> tuple[CrystallizedRule, ...] | None:
+        if self.deps.crystallized_rules is not None:
+            return self.deps.crystallized_rules
+        db_path = self.deps.okf_db_path
+        if db_path is None:
+            ws = self.policy_ctx.workspace_root or self.run.workspace_root
+            if ws:
+                db_path = Path(ws) / ".raildeck" / "okf.sqlite3"
+        if db_path is None or not db_path.exists():
+            return ()
+        with CrystallizedRuleStore(db_path) as rule_store:
+            return tuple(rule_store.list_rules())
+
     async def invoke_tool(self, action: ToolAction, handler: ToolHandler) -> ToolCallResult:
-        """Gate every `ToolAction` through `PolicyBroker.decide()`, redact, and log evidence."""
-        decision = self.deps.broker.decide(action, self.policy_ctx)
+        """Gate every `ToolAction` through `PolicyBroker` + crystallized Cedar rules."""
+        try:
+            rules = self._resolve_crystallized_rules()
+        except Exception as exc:  # noqa: BLE001
+            decision = Decision(
+                outcome=DecisionOutcome.DENY,
+                reason=f"Fail-closed crystallized rule store error ({type(exc).__name__}): {exc}",
+                rule_id="CRYSTALLIZED:FAIL_CLOSED_ERROR",
+                blast_radius=BlastRadius.CRITICAL,
+                enforcement_tier=self.policy_ctx.enforcement_tier,
+            )
+            return self._handle_non_allow(action, decision)
+        if rules:
+            decision = decide_with_crystallized(
+                action, self.policy_ctx, rules, broker=self.deps.broker
+            )
+        else:
+            decision = self.deps.broker.decide(action, self.policy_ctx)
         if not decision.is_allowed:
             return self._handle_non_allow(action, decision)
         return await self._execute_allowed(action, decision, handler)

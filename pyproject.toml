@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "raildeck"
-version = "2.0.0"
+version = "2.1.0"
 description = "Responsible Harness Agent-OS for Agentic Auto-SDLC."
 readme = "README.md"
 license = "Apache-2.0"
@@ -54,8 +54,8 @@ Documentation = "https://github.com/richard-devbot/raildeck/blob/main/docs/QUICK
 Issues = "https://github.com/richard-devbot/raildeck/issues"
 
 [project.optional-dependencies]
-studio3d = ["raildeck-studio3d>=2.0.0,<3"]
-packs = ["raildeck-packs>=2.0.0,<3"]
+studio3d = ["raildeck-studio3d>=2.1.0,<3"]
+packs = ["raildeck-packs>=2.1.0,<3"]
 otel = ["opentelemetry-api>=1.27,<2", "opentelemetry-sdk>=1.27,<2"]
 
 [project.scripts]

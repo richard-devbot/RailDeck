@@ -26,6 +26,11 @@ DEFAULT_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "COMSPEC",
         "PATHEXT",
         "WINDIR",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
         "VIRTUAL_ENV",
         "PYTHONUTF8",
     }
@@ -59,6 +64,10 @@ _SECRET_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
     ("url_credentials", re.compile(r"(https?://)([^:@/\s]+):([^@/\s]+)@")),
+    (
+        "ed25519_seed_hex",
+        re.compile(r'(?i)(["\']seed_hex["\']\s*:\s*["\'])[0-9a-f]{64}(["\'])'),
+    ),
 )
 
 _MIN_KNOWN_SECRET_LEN = 6
@@ -134,6 +143,8 @@ class SecretRedactor:
             return pattern.subn(rf"\1{self._replacement}", text)
         if label == "url_credentials":
             return pattern.subn(rf"\1{self._replacement}@", text)
+        if label == "ed25519_seed_hex":
+            return pattern.subn(rf"\1{self._replacement}\2", text)
         return pattern.subn(self._replacement, text)
 
     def redact_data(self, value: Any) -> tuple[Any, tuple[str, ...]]:

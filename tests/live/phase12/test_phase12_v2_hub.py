@@ -178,7 +178,7 @@ def test_phase12_v2_non_canonical_evidence_and_consistent_ssr_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Certify v2.0.0 version, non-canonical evidence 200 OK, 0 #NNN leaks, 0 bad CSP, KPI match."""
-    assert raildeck.__version__ == "2.0.0"
+    assert raildeck.__version__ == "2.1.0"
     if str(STUDIO3D_SRC) not in sys.path:
         monkeypatch.syspath_prepend(str(STUDIO3D_SRC))
 

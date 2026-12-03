@@ -119,6 +119,19 @@ def key_id_from_public_bytes(public_bytes: bytes) -> str:
     return f"ed25519:{hashlib.sha256(public_bytes).hexdigest()[:16]}"
 
 
+def _is_neutral(pt: _Point) -> bool:
+    x, y, z, _ = pt
+    return (x % _P) == 0 and ((y - z) % _P) == 0
+
+
+def _is_small_order(pt: _Point) -> bool:
+    """Return True iff `pt` is a small-order torsion point (order 1, 2, 4, or 8)."""
+    p2 = _point_add(pt, pt)
+    p4 = _point_add(p2, p2)
+    p8 = _point_add(p4, p4)
+    return _is_neutral(p8)
+
+
 def verify_signature(public_key_hex: str, msg: bytes, sig: bytes) -> bool:
     """Verify a 64-byte RFC 8032 Ed25519 signature against a 32-byte hex public key."""
     if len(sig) != 64:
@@ -133,6 +146,8 @@ def verify_signature(public_key_hex: str, msg: bytes, sig: bytes) -> bool:
     r_bytes = sig[:32]
     r_pt = _point_decode(r_bytes)
     if pub_pt is None or r_pt is None:
+        return False
+    if _is_small_order(pub_pt) or _is_small_order(r_pt):
         return False
     s = int.from_bytes(sig[32:], "little")
     # Strict non-malleability check required by RFC 8032 Section 5.1.7.

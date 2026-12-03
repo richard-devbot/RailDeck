@@ -171,8 +171,8 @@ def test_cold_playbook_tools_and_role_based_rubric_isolation(
         assert "rubric" not in b_data
         assert b_data["operating_standard"]["uri"] == "raildeck://playbook/operating-standard"
 
-        # Validator receives the independent validator rubric alongside the stage playbook.
-        v_resp, _ = tr.handle_message(
+        # Builder session attempting to spoof role="validator" MUST NOT unlock #483 rubric.
+        spoof_resp, _ = tr.handle_message(
             _rpc(
                 "tools/call",
                 {
@@ -182,12 +182,40 @@ def test_cold_playbook_tools_and_role_based_rubric_isolation(
                 req_id=4,
             )
         )
-        assert v_resp is not None and v_resp["result"]["isError"] is False
-        v_data = v_resp["result"]["structuredContent"]["structured_content"]
-        assert v_data["stage_id"] == "07-code"
-        assert v_data["rubric_included"] is True
-        assert v_data["rubric"]["uri"] == "raildeck://playbook/rubric/07-code"
-        assert len(v_data["rubric"]["content"]) > 100
+        assert spoof_resp is not None and spoof_resp["result"]["isError"] is False
+        spoof_data = spoof_resp["result"]["structuredContent"]["structured_content"]
+        assert spoof_data["rubric_included"] is False
+        assert "rubric" not in spoof_data
+
+        # Server-pinned validator session receives the independent validator rubric.
+        val_server = RaildeckMcpServer(tmp_path, session_role="validator")
+        try:
+            v_tr = val_server.new_transport()
+            v_tr.handle_message(
+                _rpc(
+                    "tools/call",
+                    {"name": "discover_tools", "arguments": {"names": ["get_stage_playbook"]}},
+                    req_id=40,
+                )
+            )
+            v_resp, _ = v_tr.handle_message(
+                _rpc(
+                    "tools/call",
+                    {
+                        "name": "get_stage_playbook",
+                        "arguments": {"stage_id": "07-code.final", "role": "validator"},
+                    },
+                    req_id=41,
+                )
+            )
+            assert v_resp is not None and v_resp["result"]["isError"] is False
+            v_data = v_resp["result"]["structuredContent"]["structured_content"]
+            assert v_data["stage_id"] == "07-code"
+            assert v_data["rubric_included"] is True
+            assert v_data["rubric"]["uri"] == "raildeck://playbook/rubric/07-code"
+            assert len(v_data["rubric"]["content"]) > 100
+        finally:
+            val_server.close()
 
         # Graceful behavior when optional raildeck_packs is NOT installed.
         monkeypatch.setattr(mcp_catalog, "load_optional_packs_catalog", lambda: None)

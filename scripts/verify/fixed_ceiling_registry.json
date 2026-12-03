@@ -1,1 +1,8 @@
-{}
+{
+  "src/raildeck/kernel/attestation.py": {
+    "MAX_DSSE_SIGNATURES": {
+      "class": "protocol",
+      "reason": "Bounded DSSE envelope signature list ceiling (16) preventing pure-Python Ed25519 CPU DoS."
+    }
+  }
+}

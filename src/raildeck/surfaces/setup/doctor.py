@@ -11,9 +11,11 @@ from typing import Any, Literal
 
 from raildeck.surfaces.setup.clients import (
     ClientSpec,
+    accepted_server_names,
     detect_installed_clients,
     get_client,
     list_clients,
+    resolve_config_format,
     resolve_config_path,
 )
 from raildeck.surfaces.setup.formats import ConfigFormatError, parse_config
@@ -118,7 +120,7 @@ def _check_failure(
         client=client.name,
         display_name=client.display_name,
         config_path=str(target),
-        config_format=client.config_format,
+        config_format=resolve_config_format(client, target),
         server_key=client.server_key,
         ok=False,
         status=status,
@@ -130,19 +132,28 @@ def _check_failure(
 
 
 def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
+    effective_format = resolve_config_format(client, target)
     if not target.is_file():
         return _check_failure(client, target, "missing", f"Config file not found: {target}")
     try:
-        parsed = parse_config(target.read_text(encoding="utf-8"), client.config_format)
+        parsed = parse_config(target.read_text(encoding="utf-8"), effective_format)
     except (ConfigFormatError, OSError, UnicodeDecodeError) as exc:
-        return _check_failure(client, target, "invalid", f"Invalid {client.config_format}: {exc}")
+        return _check_failure(client, target, "invalid", f"Invalid {effective_format}: {exc}")
 
     table = parsed.get(client.server_key)
-    if not isinstance(table, Mapping) or not isinstance(table.get("raildeck"), Mapping):
-        msg = f"Missing '{client.server_key}.raildeck' registration."
+    matched_name: str | None = None
+    entry: Mapping[str, Any] | None = None
+    if isinstance(table, Mapping):
+        for candidate_name in accepted_server_names(client):
+            candidate = table.get(candidate_name)
+            if isinstance(candidate, Mapping):
+                matched_name = candidate_name
+                entry = candidate
+                break
+    if entry is None or matched_name is None:
+        msg = f"Missing '{client.server_key}.{client.server_name}' registration."
         return _check_failure(client, target, "unregistered", msg)
 
-    entry = table["raildeck"]
     profile = _extract_profile(entry, client)
     command = str(entry.get("command", "")).strip() or None
     if _is_entry_disabled(entry):
@@ -150,7 +161,7 @@ def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
             client=client.name,
             display_name=client.display_name,
             config_path=str(target),
-            config_format=client.config_format,
+            config_format=effective_format,
             server_key=client.server_key,
             ok=False,
             status="disabled",
@@ -164,21 +175,21 @@ def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
             client=client.name,
             display_name=client.display_name,
             config_path=str(target),
-            config_format=client.config_format,
+            config_format=effective_format,
             server_key=client.server_key,
             ok=False,
             status="ownership_mismatch",
             enforcement_tier=client.enforcement_tier,
             catalog_profile=profile,
             command=command,
-            issues=("Existing 'raildeck' entry does not point to a Raildeck launcher.",),
+            issues=(f"Existing '{matched_name}' entry does not point to a Raildeck launcher.",),
         )
     if command is None or not _command_exists(command):
         return ClientDoctorCheck(
             client=client.name,
             display_name=client.display_name,
             config_path=str(target),
-            config_format=client.config_format,
+            config_format=effective_format,
             server_key=client.server_key,
             ok=False,
             status="broken_binary",
@@ -191,7 +202,7 @@ def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
         client=client.name,
         display_name=client.display_name,
         config_path=str(target),
-        config_format=client.config_format,
+        config_format=effective_format,
         server_key=client.server_key,
         ok=True,
         status="ok",

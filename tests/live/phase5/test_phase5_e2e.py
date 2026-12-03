@@ -713,7 +713,9 @@ async def test_live_gate3_two_repo_a2a_federation_r8_and_merged_dsse_verify(
         assert merged.verdict is ValidationVerdict.PASS
         assert len(merged.children) == 2
         assert merged.enforcement_tier is EnforcementTier.TIER_2_HOST_HOOK
-        assert "VERIFIED (Ed25519 DSSE)" in render_pr_badge(merged.dsse_bundle)
+        assert "VERIFIED (Ed25519 DSSE)" in render_pr_badge(
+            merged.dsse_bundle, public_key_hex=coord_key.public_key_hex
+        )
         _assert_dsse_offline_and_tamper_rejected(
             merged.dsse_bundle,
             coord_key.public_key_hex,

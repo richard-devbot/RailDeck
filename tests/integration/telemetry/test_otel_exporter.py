@@ -338,9 +338,10 @@ def test_ssrf_endpoint_validation_rejects_unsafe_urls(bad_url: str) -> None:
 
 
 def test_loopback_toggle_and_public_collector_allowed() -> None:
-    assert validate_otlp_endpoint("https://otel.example.com/v1/traces") == (
-        "https://otel.example.com/v1/traces"
-    )
+    assert validate_otlp_endpoint(
+        "https://otel.example.com/v1/traces",
+        resolver=lambda _host, _port: ("93.184.216.34",),
+    ) == "https://otel.example.com/v1/traces"
     for loopback in (
         "http://127.0.0.1:4318/v1/traces",
         "http://localhost:4318/v1/traces",

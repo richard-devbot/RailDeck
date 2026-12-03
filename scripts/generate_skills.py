@@ -108,8 +108,12 @@ def _antigravity_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
     hook_cmd = {"type": "command", "command": "rdk-hook --harness antigravity", "timeout": 15}
     hooks = {
         "raildeck-policy-gate": {
+            "SessionStart": [hook_cmd],
             "PreToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
             "PostToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
+            "PreInvocation": [hook_cmd],
+            "PostInvocation": [hook_cmd],
+            "Stop": [hook_cmd],
         }
     }
     return {
@@ -169,10 +173,22 @@ def _claude_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
     }
     mcp = {"mcpServers": {"raildeck": _mcp_server_entry(HOT_COLD_ENV)}}
     hook_cmd = {"type": "command", "command": "rdk-hook --harness claude-code", "timeout": 15}
+    matched = [{"matcher": "*", "hooks": [hook_cmd]}]
+    unmatched = [{"hooks": [hook_cmd]}]
     hooks = {
         "hooks": {
-            "PreToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
-            "PostToolUse": [{"matcher": "*", "hooks": [hook_cmd]}],
+            "SessionStart": unmatched,
+            "UserPromptSubmit": unmatched,
+            "PreToolUse": matched,
+            "PermissionRequest": matched,
+            "PostToolUse": matched,
+            "PostToolUseFailure": matched,
+            "Notification": unmatched,
+            "SubagentStart": unmatched,
+            "SubagentStop": unmatched,
+            "PreCompact": unmatched,
+            "Stop": unmatched,
+            "SessionEnd": unmatched,
         }
     }
     return {
@@ -235,9 +251,14 @@ def _cursor_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
     hooks = {
         "version": 1,
         "hooks": {
+            "beforeSubmitPrompt": cursor_hook,
             "beforeShellExecution": cursor_hook,
             "beforeMCPExecution": cursor_hook,
+            "beforeReadFile": cursor_hook,
             "afterFileEdit": cursor_hook,
+            "afterShellExecution": cursor_hook,
+            "afterMCPExecution": cursor_hook,
+            "stop": cursor_hook,
         },
     }
     return {
@@ -258,8 +279,10 @@ def _gemini_cli_bundle(version: str) -> dict[str, bytes]:
     hook_cmd = {"type": "command", "command": "rdk-hook --harness gemini-cli", "timeout": 15}
     hooks = {
         "hooks": {
+            "SessionStart": [{"hooks": [hook_cmd]}],
             "BeforeTool": [{"matcher": "*", "hooks": [hook_cmd]}],
             "AfterTool": [{"matcher": "*", "hooks": [hook_cmd]}],
+            "SessionEnd": [{"hooks": [hook_cmd]}],
         }
     }
     return {

@@ -298,13 +298,20 @@ def test_flight_recorder_bundle_roundtrip(tmp_path: Path) -> None:
     assert bundle["signatures"][0]["keyid"] == kp.key_id
     assert bundle["signatures"][0]["publicKeyHex"] == kp.public_key_hex
 
-    res = verify_flight_recorder_bundle(bundle)
+    # Without a trusted key, verification rejects untrusted embedded keys by default.
+    untrusted = verify_flight_recorder_bundle(bundle)
+    assert untrusted.ok is False
+    assert any("untrusted_embedded_key" in err for err in untrusted.errors)
+
+    res = verify_flight_recorder_bundle(bundle, public_key_hex=kp.public_key_hex)
     assert res.ok is True
     assert res.run_id == run_id
     assert res.key_id == kp.key_id
     assert res.statement_digest == bundle["statementDigest"]
     assert res.errors == ()
-    assert verify_flight_recorder_bundle(bundle, public_key_hex=kp.public_key_hex).ok is True
+    assert (
+        verify_flight_recorder_bundle(bundle, allow_untrusted_embedded_key=True).ok is True
+    )
 
     stmt = json.loads(base64.b64decode(bundle["payload"]).decode("utf-8"))
     assert stmt["_type"] == IN_TOTO_STATEMENT_TYPE
@@ -367,9 +374,13 @@ def test_flight_recorder_tamper_rejection_and_pr_badge(tmp_path: Path) -> None:
     spoofed_kid["signatures"][0]["keyid"] = "ed25519:0000000000000000"
     assert verify_flight_recorder_bundle(spoofed_kid).ok is False
 
-    # PR badge reflects verified metadata and refuses to badge tampered bundles.
-    badge = render_pr_badge(bundle)
-    assert "VERIFIED" in badge
+    # PR badge reflects verified metadata with trusted key, self-signed without key,
+    # and refuses to badge tampered bundles.
+    self_signed_badge = render_pr_badge(bundle)
+    assert "UNVERIFIED (self-signed)" in self_signed_badge
+
+    badge = render_pr_badge(bundle, public_key_hex=kp.public_key_hex)
+    assert "VERIFIED (Ed25519 DSSE)" in badge
     assert run_id in badge
     assert "PASS" in badge
     assert IsolationTier.TIER_1_LOCAL_MICROVM.value in badge
@@ -377,7 +388,7 @@ def test_flight_recorder_tamper_rejection_and_pr_badge(tmp_path: Path) -> None:
     assert "2 approvals" in badge
     assert bundle["statementDigest"] in badge
 
-    bad_badge = render_pr_badge(tampered_sig)
+    bad_badge = render_pr_badge(tampered_sig, public_key_hex=kp.public_key_hex)
     assert "UNVERIFIED" in bad_badge
     assert "INVALID" in bad_badge
 

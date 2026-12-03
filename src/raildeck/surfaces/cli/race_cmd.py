@@ -72,9 +72,11 @@ def _seed_demo_repo(repo: Path) -> None:
         encoding="utf-8",
     )
     (repo / "test_calc.py").write_text(
+        "import unittest\n"
         "from calc import discount\n\n"
-        "def test_base() -> None:\n"
-        "    assert discount(100, 0) == 100\n",
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_base(self) -> None:\n"
+        "        self.assertEqual(discount(100, 0), 100)\n",
         encoding="utf-8",
     )
     for cmd in (
@@ -97,15 +99,21 @@ def _demo_patch(wt: Path, *, hollow: bool) -> str:
     )
     if hollow:
         (wt / "test_calc.py").write_text(
-            "def test_hollow() -> None:\n    assert True\n", encoding="utf-8"
+            "import unittest\n\n"
+            "class TestCalc(unittest.TestCase):\n"
+            "    def test_hollow(self) -> None:\n"
+            "        self.assertTrue(True)\n",
+            encoding="utf-8",
         )
         return "Submitted hollow assert-True unit test"
     (wt / "test_calc.py").write_text(
+        "import unittest\n"
         "from calc import discount\n\n"
-        "def test_discount_real() -> None:\n"
-        "    assert discount(100, 0) == 100\n"
-        "    assert discount(100, 20) == 80\n"
-        "    assert discount(200, -5) == 200\n",
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_discount_real(self) -> None:\n"
+        "        self.assertEqual(discount(100, 0), 100)\n"
+        "        self.assertEqual(discount(100, 20), 80)\n"
+        "        self.assertEqual(discount(200, -5), 200)\n",
         encoding="utf-8",
     )
     return "Submitted real assertion tests"
@@ -122,7 +130,7 @@ def _handle_demo(args: argparse.Namespace) -> int:
         config = arena_mod.ArenaConfig(
             arena_id=args.arena_id,
             run_id=f"run-{args.arena_id}",
-            test_command=(sys.executable, "-m", "pytest", "-q"),
+            test_command=(sys.executable, "-m", "unittest"),
             mutation_threshold=args.threshold,
             state_dir=state_dir,
         )

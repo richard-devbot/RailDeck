@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from raildeck import __version__
 from raildeck.contracts import (
     AgentRole,
     Attempt,
@@ -74,7 +75,7 @@ class A2ADispatcherConfig:
     registered_tools: frozenset[str] = frozenset({A2A_DELEGATE_TOOL})
     agent_name: str = ""
     description: str = "Raildeck governed autonomous SDLC agent node"
-    version: str = "2.0.0"
+    version: str = __version__
 
 
 def _rpc_ok(req_id: Any, result: Any) -> dict[str, Any]:

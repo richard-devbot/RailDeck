@@ -28,6 +28,7 @@ from raildeck.kernel.tasks import TaskStore
 IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 RAILD_PREDICATE_TYPE = "https://raildeck.dev/attestation/flight-recorder/v1"
 DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json"
+MAX_DSSE_SIGNATURES = 16
 
 _OPTION_KEYS = frozenset(
     {"signing_key", "base_commit", "diff_sha256", "enforcement_tier", "policy_digest"}
@@ -323,6 +324,7 @@ def verify_flight_recorder_bundle(
     bundle: dict[str, Any],
     *,
     public_key_hex: str | None = None,
+    allow_untrusted_embedded_key: bool = False,
 ) -> AttestationVerifyResult:
     """Verify DSSE envelope, canonical PAE Ed25519 signature, in-toto v1 schema, and digest."""
     raw_bundle: Any = bundle
@@ -341,9 +343,17 @@ def verify_flight_recorder_bundle(
         errors.append("statementDigest mismatch or missing")
     run_id, stmt_errors = _validate_statement(payload_bytes)
     errors.extend(stmt_errors)
+    if public_key_hex is None and not allow_untrusted_embedded_key:
+        errors.append(
+            "untrusted_embedded_key: trusted public_key_hex is required to verify DSSE bundle"
+        )
     sigs, key_id = raw_bundle.get("signatures"), ""
     if not isinstance(sigs, list) or not sigs:
         errors.append("DSSE envelope must contain at least one signature")
+    elif len(sigs) > MAX_DSSE_SIGNATURES:
+        errors.append(
+            f"DSSE envelope exceeds max signatures ({len(sigs)} > {MAX_DSSE_SIGNATURES})"
+        )
     else:
         pae = dsse_pae(DSSE_PAYLOAD_TYPE, payload_bytes)
         for entry in sigs:
@@ -357,9 +367,18 @@ def _safe_md(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
 
-def render_pr_badge(bundle: dict[str, Any]) -> str:
-    """Render a concise Markdown PR Verification Badge (refusing to badge tampered bundles)."""
-    result = verify_flight_recorder_bundle(bundle)
+def render_pr_badge(
+    bundle: dict[str, Any],
+    *,
+    public_key_hex: str | None = None,
+) -> str:
+    """Render a concise Markdown PR Verification Badge (refusing fake VERIFIED without a key)."""
+    trusted = public_key_hex is not None
+    result = verify_flight_recorder_bundle(
+        bundle,
+        public_key_hex=public_key_hex,
+        allow_untrusted_embedded_key=not trusted,
+    )
     if not result.ok:
         reasons = "; ".join(_safe_md(err) for err in result.errors) or "verification failed"
         return (
@@ -377,9 +396,20 @@ def render_pr_badge(bundle: dict[str, Any]) -> str:
     enf = _safe_md(gov.get("enforcement_tier", "unknown"))
     cost = _safe_md(pred.get("telemetry", {}).get("cost_display", "unpriced"))
     seq = _safe_md(pred.get("outbox", {}).get("high_water_seq", 0))
-    return (
+    heading = (
         "### Raildeck Flight Recorder: VERIFIED (Ed25519 DSSE)\n\n"
+        if trusted
+        else "### Raildeck Flight Recorder: UNVERIFIED (self-signed)\n\n"
+    )
+    trust_row = (
+        ""
+        if trusted
+        else "| **Trust** | `UNVERIFIED (self-signed; no trusted public key pinned)` |\n"
+    )
+    return (
+        f"{heading}"
         "| Field | Value |\n| :--- | :--- |\n"
+        f"{trust_row}"
         f"| **Run ID** | `{_safe_md(result.run_id)}` |\n"
         f"| **Verdict** | `{_safe_md(verdict)}` |\n"
         f"| **Isolation / Enforcement** | `{iso}` / `{enf}` |\n"
@@ -391,8 +421,8 @@ def render_pr_badge(bundle: dict[str, Any]) -> str:
 
 
 __all__ = [
-    "DSSE_PAYLOAD_TYPE", "IN_TOTO_STATEMENT_TYPE", "RAILD_PREDICATE_TYPE",
-    "AttestationVerifyResult", "Ed25519KeyPair", "FlightRecorderOptions",
-    "build_flight_recorder_bundle", "dsse_pae", "render_pr_badge",
-    "verify_flight_recorder_bundle",
+    "DSSE_PAYLOAD_TYPE", "IN_TOTO_STATEMENT_TYPE", "MAX_DSSE_SIGNATURES",
+    "RAILD_PREDICATE_TYPE", "AttestationVerifyResult", "Ed25519KeyPair",
+    "FlightRecorderOptions", "build_flight_recorder_bundle", "dsse_pae",
+    "render_pr_badge", "verify_flight_recorder_bundle",
 ]

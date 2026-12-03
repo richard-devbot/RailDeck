@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import secrets
 import time
@@ -18,6 +19,20 @@ from raildeck.runtime.worker import StepResult, ToolCallResult, ToolHandler, Wor
 KNOWN_HARNESSES: frozenset[str] = frozenset(
     {"antigravity", "claude_code", "codex", "cursor", "gemini_cli", "sh"}
 )
+
+
+def derive_assignment_id(run_id: str, task_id: str, fencing_epoch: int) -> str:
+    """Derive a deterministic assignment ID from `(run_id, task_id, fencing_epoch)`."""
+    digest = hashlib.sha256(f"{run_id}:{task_id}:{fencing_epoch}".encode()).hexdigest()[:16]
+    return f"assign_{digest}"
+
+
+def _accepted_assignment_ids(ctx: WorkerStepContext) -> tuple[str, ...]:
+    current = derive_assignment_id(ctx.run.run_id, ctx.task.task_id, ctx.task.fencing_epoch)
+    if ctx.task.fencing_epoch > 1:
+        prev = derive_assignment_id(ctx.run.run_id, ctx.task.task_id, ctx.task.fencing_epoch - 1)
+        return (current, prev)
+    return (current,)
 
 
 @dataclass(frozen=True)
@@ -99,12 +114,14 @@ def _parse_action_dict(raw: Mapping[str, Any]) -> HarnessAction:
 
 def _submission_from_inbox(
     msg: InboxMessage,
-    assignment_id: str,
+    accepted_ids: str | tuple[str, ...],
 ) -> ExternalHarnessSubmission | None:
     payload = msg.payload
     if payload.get("kind") != "harness_submission":
         return None
-    if payload.get("assignment_id") != assignment_id:
+    allowed = (accepted_ids,) if isinstance(accepted_ids, str) else accepted_ids
+    raw_aid = payload.get("assignment_id")
+    if not isinstance(raw_aid, str) or raw_aid not in allowed:
         return None
     raw_actions = payload.get("actions", ())
     parsed_actions = tuple(
@@ -114,7 +131,7 @@ def _submission_from_inbox(
     cost_usd = None if raw_cost is None else Decimal(str(raw_cost))
     artifacts = payload.get("artifacts", {})
     return ExternalHarnessSubmission(
-        assignment_id=assignment_id,
+        assignment_id=raw_aid,
         harness_id=str(payload.get("harness_id", msg.sender)),
         summary=str(payload.get("summary", msg.body)),
         succeeded=bool(payload.get("succeeded", True)),
@@ -221,24 +238,42 @@ class ExternalHarnessStepExecutor:
     def _poll_inbox_submission(
         self,
         ctx: WorkerStepContext,
-        assignment_id: str,
+        accepted_ids: tuple[str, ...],
     ) -> ExternalHarnessSubmission | None:
         inbox = ctx.deps.inbox_store
         if inbox is None:
             return None
         for msg in inbox.receive_unread(ctx.run.run_id, ctx.task.task_id):
-            parsed = _submission_from_inbox(msg, assignment_id)
+            parsed = _submission_from_inbox(msg, accepted_ids)
             if parsed is not None:
                 inbox.ack(msg.message_id)
                 return parsed
         return None
 
+    def _find_preexisting_submission(
+        self,
+        ctx: WorkerStepContext,
+        accepted_ids: tuple[str, ...],
+    ) -> ExternalHarnessSubmission | None:
+        for aid in accepted_ids:
+            direct = self._submissions.pop(aid, None)
+            if direct is not None:
+                return direct
+        by_task = self._by_task.pop(ctx.task.task_id, None)
+        if by_task is not None:
+            return by_task
+        for msg in ctx.unread_messages:
+            parsed = _submission_from_inbox(msg, accepted_ids)
+            if parsed is not None:
+                return parsed
+        return self._poll_inbox_submission(ctx, accepted_ids)
+
     async def _await_submission(
         self,
         ctx: WorkerStepContext,
         assignment: dict[str, Any],
+        accepted_ids: tuple[str, ...],
     ) -> ExternalHarnessSubmission | None:
-        assignment_id = str(assignment["assignment_id"])
         if self._provider is not None:
             raw = self._provider(assignment)
             provided = await raw if inspect.isawaitable(raw) else raw
@@ -247,12 +282,14 @@ class ExternalHarnessStepExecutor:
 
         deadline = time.monotonic() + self._config.wait_timeout_seconds
         while True:
-            direct = self._submissions.pop(assignment_id, None) or self._by_task.pop(
-                ctx.task.task_id, None
-            )
-            if direct is not None:
-                return direct
-            from_inbox = self._poll_inbox_submission(ctx, assignment_id)
+            for aid in accepted_ids:
+                direct = self._submissions.pop(aid, None)
+                if direct is not None:
+                    return direct
+            by_task = self._by_task.pop(ctx.task.task_id, None)
+            if by_task is not None:
+                return by_task
+            from_inbox = self._poll_inbox_submission(ctx, accepted_ids)
             if from_inbox is not None:
                 return from_inbox
             remaining = deadline - time.monotonic()
@@ -288,13 +325,19 @@ class ExternalHarnessStepExecutor:
 
     async def execute(self, ctx: WorkerStepContext) -> StepResult:
         """Dispatch assignment to external harness, await submission, and gate all actions."""
-        assignment_id = f"assign_{secrets.token_hex(8)}"
+        accepted_ids = _accepted_assignment_ids(ctx)
+        assignment_id = accepted_ids[0]
         assignment = _build_assignment_payload(ctx, assignment_id, self._config.harness_id)
-        dispatched = self._dispatch_to_inbox(ctx, assignment)
-
-        wait_t0 = time.monotonic()
-        submission = await self._await_submission(ctx, assignment)
-        human_wait_ms = max(0, int((time.monotonic() - wait_t0) * 1000))
+        preexisting = self._find_preexisting_submission(ctx, accepted_ids)
+        if preexisting is not None:
+            dispatched: InboxMessage | None = None
+            submission: ExternalHarnessSubmission | None = preexisting
+            human_wait_ms = 0
+        else:
+            dispatched = self._dispatch_to_inbox(ctx, assignment)
+            wait_t0 = time.monotonic()
+            submission = await self._await_submission(ctx, assignment, accepted_ids)
+            human_wait_ms = max(0, int((time.monotonic() - wait_t0) * 1000))
 
         if submission is None:
             msg = (

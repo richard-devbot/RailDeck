@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import os
 import re
 import shutil
 import tempfile
@@ -15,7 +16,18 @@ from raildeck.contracts import sha256_hex
 from raildeck.runtime.process_tree import run_process_tree
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-_SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".venv", ".raildeck"})
+_SKIP_DIRS = frozenset({
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    "target",
+    ".raildeck",
+})
 
 
 @dataclass(frozen=True)
@@ -54,24 +66,34 @@ def _copy_clean_tree(src: Path, dst: Path) -> None:
     def _ignore(_directory: str, names: list[str]) -> set[str]:
         return {name for name in names if name in _SKIP_DIRS}
 
-    shutil.copytree(src, dst, ignore=_ignore)
+    shutil.copytree(src, dst, symlinks=True, ignore=_ignore)
 
 
 def _iter_rel_files(root: Path) -> dict[str, Path]:
     found: dict[str, Path] = {}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(root)
-        if any(part in _SKIP_DIRS for part in rel.parts):
-            continue
-        found[rel.as_posix()] = path
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in sorted(dirnames) if d not in _SKIP_DIRS]
+        cur = Path(dirpath)
+        for name in sorted(filenames):
+            path = cur / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            found[rel.as_posix()] = path
     return found
 
 
-def _unified_file_diff(rel_path: str, old_text: str, new_text: str) -> str:
-    from_label = "/dev/null" if old_text == "" else f"a/{rel_path}"
-    to_label = "/dev/null" if new_text == "" else f"b/{rel_path}"
+def _unified_file_diff(
+    rel_path: str,
+    old_text: str,
+    new_text: str,
+    *,
+    change_kind: Literal["modified", "added", "deleted"] = "modified",
+) -> str:
+    is_added = change_kind == "added" or (change_kind == "modified" and old_text == "")
+    is_deleted = change_kind == "deleted" or (change_kind == "modified" and new_text == "")
+    from_label = "/dev/null" if is_added else f"a/{rel_path}"
+    to_label = "/dev/null" if is_deleted else f"b/{rel_path}"
     lines = list(
         difflib.unified_diff(
             old_text.splitlines(keepends=True),
@@ -80,20 +102,33 @@ def _unified_file_diff(rel_path: str, old_text: str, new_text: str) -> str:
             tofile=to_label,
         )
     )
-    return "".join(lines)
+    if lines:
+        return "".join(lines)
+    if change_kind == "deleted":
+        return f"--- a/{rel_path}\n+++ /dev/null\n"
+    if change_kind == "added":
+        return f"--- /dev/null\n+++ b/{rel_path}\n"
+    return ""
 
 
 def _count_diff_metrics(diff_text: str) -> tuple[int, int, tuple[str, ...]]:
     added = 0
     removed = 0
     files: list[str] = []
+    last_from: str | None = None
     for line in diff_text.splitlines():
-        if line.startswith("+++ "):
+        if line.startswith("--- "):
+            src = line[4:].strip()
+            last_from = (src[2:] if src.startswith("a/") else src) if src != "/dev/null" else None
+        elif line.startswith("+++ "):
             target = line[4:].strip()
             if target != "/dev/null":
                 cleaned = target[2:] if target.startswith("b/") else target
                 if cleaned not in files:
                     files.append(cleaned)
+            elif last_from is not None and last_from not in files:
+                files.append(last_from)
+            last_from = None
         elif line.startswith("+") and not line.startswith("+++"):
             added += 1
         elif line.startswith("-") and not line.startswith("---"):
@@ -110,8 +145,11 @@ def _diff_directories(base_root: Path, contender_root: Path) -> str:
         new_path = new_files.get(rel)
         old_text = old_path.read_text(encoding="utf-8", errors="replace") if old_path else ""
         new_text = new_path.read_text(encoding="utf-8", errors="replace") if new_path else ""
-        if old_text != new_text:
-            chunks.append(_unified_file_diff(rel, old_text, new_text))
+        if old_path is None or new_path is None or old_text != new_text:
+            kind: Literal["modified", "added", "deleted"] = (
+                "deleted" if new_path is None else ("added" if old_path is None else "modified")
+            )
+            chunks.append(_unified_file_diff(rel, old_text, new_text, change_kind=kind))
     return "".join(chunks)
 
 
@@ -131,6 +169,9 @@ def _copy_changed_files(
         if src.is_file():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+            applied.append(rel)
+        elif not src.exists() and not src.is_symlink() and (dst.is_symlink() or dst.is_file()):
+            dst.unlink()
             applied.append(rel)
     return applied
 

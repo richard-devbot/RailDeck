@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from raildeck import __version__
 from raildeck.contracts import EnforcementTier
 from raildeck.runtime.federation import PeerAgentCard
 
@@ -48,7 +49,7 @@ class AgentCardOptions:
     """Optional metadata fields for `build_agent_card` (keeps Law 1 param budget <= 4)."""
 
     description: str = "Raildeck governed autonomous SDLC agent node"
-    version: str = "2.0.0"
+    version: str = __version__
     repo_id: str = ""
     enforcement_tier: EnforcementTier = EnforcementTier.TIER_1_KERNEL
     capabilities: Mapping[str, Any] | None = None
@@ -110,7 +111,7 @@ def peer_card_from_agent_card(card: Mapping[str, Any]) -> PeerAgentCard:
     raw_tier = str(card.get("enforcementTier") or EnforcementTier.TIER_1_KERNEL.value)
     return PeerAgentCard(
         name=str(card["name"]),
-        version=str(card.get("version") or "2.0.0"),
+        version=str(card.get("version") or __version__),
         url=str(card["url"]),
         repo_id=str(card.get("repoId") or card["name"]),
         capabilities=cap_names,

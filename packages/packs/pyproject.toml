@@ -4,11 +4,28 @@ build-backend = "hatchling.build"
 
 [project]
 name = "raildeck-packs"
-version = "2.0.0"
+version = "2.1.0"
 description = "Optional SPDX-clean governance packs and skill metadata catalog for Raildeck."
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/richard-devbot/raildeck"
+Repository = "https://github.com/richard-devbot/raildeck"
+Documentation = "https://github.com/richard-devbot/raildeck/blob/main/README.md"
+Issues = "https://github.com/richard-devbot/raildeck/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/raildeck_packs"]

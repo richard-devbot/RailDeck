@@ -8,7 +8,7 @@ import json
 import socket
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlsplit
@@ -17,6 +17,7 @@ from raildeck.governance.secrets import SecretRedactor
 from raildeck.runtime.notifications.coalescer import IncidentSeverity, NotificationAlert
 
 WebhookSender = Callable[[str, bytes, dict[str, str], float], tuple[int, str]]
+DnsResolver = Callable[[str, int], Sequence[str] | Sequence[tuple[Any, ...]]]
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _BLOCKED_METADATA_HOSTS = frozenset(
@@ -37,8 +38,11 @@ _BLOCKED_NETS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("172.16.0.0/12"),
     ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::/96"),
     ipaddress.ip_network("::/128"),
     ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fd00:ec2::254/128"),
@@ -131,8 +135,41 @@ def _unwrap_ip(
     return tuple(ips)
 
 
-def validate_webhook_url(url: str) -> str:
-    """Validate that a webhook URL uses `http`/`https` and blocks metadata/SSRF targets."""
+def _check_webhook_ip(ip_addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    for cand in _unwrap_ip(ip_addr):
+        if (
+            cand.is_link_local or cand.is_unspecified or cand.is_multicast
+            or cand.is_reserved or cand.is_loopback or cand.is_private
+            or any(cand in net for net in _BLOCKED_NETS)
+        ):
+            raise WebhookUrlError(f"Blocked private/metadata webhook IP: {cand}")
+
+
+def _resolve_webhook_ips(host: str, port: int, resolver: DnsResolver | None) -> tuple[str, ...]:
+    try:
+        raw = (
+            socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if resolver is None
+            else resolver(host, port)
+        )
+    except OSError as exc:
+        raise WebhookUrlError(f"DNS resolution failed for webhook host {host!r}: {exc}") from exc
+    ips: list[str] = []
+    for item in raw:
+        ip_str = item if isinstance(item, str) else str(item[4][0])
+        ips.append(ip_str.split("%", maxsplit=1)[0])
+    if not ips:
+        raise WebhookUrlError(f"DNS resolution returned no addresses for webhook host: {host!r}")
+    return tuple(ips)
+
+
+def validate_webhook_url(
+    url: str,
+    *,
+    resolve_dns: bool = True,
+    resolver: DnsResolver | None = None,
+) -> str:
+    """Validate webhook URL scheme, literals, and optional fail-closed DNS resolution."""
     raw = url.strip()
     if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
         raise WebhookUrlError("Webhook URL is empty or contains control characters.")
@@ -146,23 +183,20 @@ def validate_webhook_url(url: str) -> str:
         raise WebhookUrlError("Embedded credentials in webhook URL are forbidden.")
     if not parsed.hostname:
         raise WebhookUrlError(f"Webhook URL missing hostname: {raw!r}")
-
     host = parsed.hostname.strip().rstrip(".").lower()
     if host in _BLOCKED_METADATA_HOSTS or host == "localhost" or host.endswith(".localhost"):
         raise WebhookUrlError(f"Blocked metadata or loopback webhook host: {host!r}")
     ip_addr = _parse_ip(host)
     if ip_addr is not None:
-        for candidate in _unwrap_ip(ip_addr):
-            if (
-                candidate.is_link_local
-                or candidate.is_unspecified
-                or candidate.is_multicast
-                or candidate.is_reserved
-                or candidate.is_loopback
-                or candidate.is_private
-                or any(candidate in net for net in _BLOCKED_NETS)
-            ):
-                raise WebhookUrlError(f"Blocked private/metadata webhook IP: {candidate}")
+        _check_webhook_ip(ip_addr)
+        return raw
+    if resolve_dns:
+        port = parsed.port or (443 if scheme == "https" else 80)
+        for ip_str in _resolve_webhook_ips(host, port, resolver):
+            resolved_ip = _parse_ip(ip_str)
+            if resolved_ip is None:
+                raise WebhookUrlError(f"Unparseable resolved webhook IP: {ip_str!r}")
+            _check_webhook_ip(resolved_ip)
     return raw
 
 
@@ -229,7 +263,8 @@ class _BaseWebhookChannel:
         sender: WebhookSender | None = None,
         timeout_seconds: float = 10.0,
     ) -> None:
-        self._url = validate_webhook_url(webhook_url)
+        self._resolve_dns = sender is None
+        self._url = validate_webhook_url(webhook_url, resolve_dns=False)
         self._name = name
         self._sender: WebhookSender = _urllib_post if sender is None else sender
         self._timeout_seconds = float(timeout_seconds)
@@ -295,14 +330,12 @@ class _BaseWebhookChannel:
                 dry_run=True,
             )
         encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "raildeck/0.1"}
+        headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "raildeck/2.1"}
         try:
+            if self._resolve_dns:
+                await asyncio.to_thread(validate_webhook_url, self._url, resolve_dns=True)
             status_code, resp_text = await asyncio.to_thread(
-                self._sender,
-                self._url,
-                encoded,
-                headers,
-                self._timeout_seconds,
+                self._sender, self._url, encoded, headers, self._timeout_seconds
             )
         except Exception as exc:  # noqa: BLE001
             return DeliveryResult(
@@ -326,21 +359,13 @@ class SlackWebhookChannel(_BaseWebhookChannel):
     """Slack Incoming Webhook adapter (Block Kit + plain fallback text)."""
 
     def __init__(
-        self,
-        webhook_url: str,
-        *,
-        name: str = "slack",
-        sender: WebhookSender | None = None,
-        timeout_seconds: float = 10.0,
+        self, webhook_url: str, *, name: str = "slack",
+        sender: WebhookSender | None = None, timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(webhook_url, name=name, sender=sender, timeout_seconds=timeout_seconds)
 
     def _build_raw_payload(
-        self,
-        alert: NotificationAlert,
-        title: str,
-        body: str,
-        metadata: dict[str, Any],
+        self, alert: NotificationAlert, title: str, body: str, metadata: dict[str, Any],
     ) -> dict[str, Any]:
         del metadata
         footer = _summary_footer(alert)
@@ -358,21 +383,13 @@ class TeamsWebhookChannel(_BaseWebhookChannel):
     """Microsoft Teams Incoming Webhook adapter (Adaptive Card v1.4)."""
 
     def __init__(
-        self,
-        webhook_url: str,
-        *,
-        name: str = "teams",
-        sender: WebhookSender | None = None,
-        timeout_seconds: float = 10.0,
+        self, webhook_url: str, *, name: str = "teams",
+        sender: WebhookSender | None = None, timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(webhook_url, name=name, sender=sender, timeout_seconds=timeout_seconds)
 
     def _build_raw_payload(
-        self,
-        alert: NotificationAlert,
-        title: str,
-        body: str,
-        metadata: dict[str, Any],
+        self, alert: NotificationAlert, title: str, body: str, metadata: dict[str, Any],
     ) -> dict[str, Any]:
         del metadata
         facts = [
@@ -393,10 +410,8 @@ class TeamsWebhookChannel(_BaseWebhookChannel):
                         "version": "1.4",
                         "body": [
                             {
-                                "type": "TextBlock",
-                                "text": title,
-                                "weight": "Bolder",
-                                "size": "Large",
+                                "type": "TextBlock", "text": title,
+                                "weight": "Bolder", "size": "Large",
                             },
                             {"type": "TextBlock", "text": body, "wrap": True},
                             {"type": "FactSet", "facts": facts},
@@ -411,21 +426,13 @@ class DiscordWebhookChannel(_BaseWebhookChannel):
     """Discord Webhook adapter using color-coded rich embeds."""
 
     def __init__(
-        self,
-        webhook_url: str,
-        *,
-        name: str = "discord",
-        sender: WebhookSender | None = None,
-        timeout_seconds: float = 10.0,
+        self, webhook_url: str, *, name: str = "discord",
+        sender: WebhookSender | None = None, timeout_seconds: float = 10.0,
     ) -> None:
         super().__init__(webhook_url, name=name, sender=sender, timeout_seconds=timeout_seconds)
 
     def _build_raw_payload(
-        self,
-        alert: NotificationAlert,
-        title: str,
-        body: str,
-        metadata: dict[str, Any],
+        self, alert: NotificationAlert, title: str, body: str, metadata: dict[str, Any],
     ) -> dict[str, Any]:
         del metadata
         fields = [
@@ -465,7 +472,7 @@ class TelegramBotChannel(_BaseWebhookChannel):
         clean_chat = chat_id.strip()
         if not clean_token or not clean_chat:
             raise ValueError("bot_token and chat_id must be non-empty")
-        base = validate_webhook_url(api_base_url).rstrip("/")
+        base = validate_webhook_url(api_base_url, resolve_dns=False).rstrip("/")
         self._chat_id = clean_chat
         self._bot_token = clean_token
         super().__init__(
@@ -564,6 +571,7 @@ class EmailWebhookChannel(_BaseWebhookChannel):
 __all__ = [
     "DeliveryResult",
     "DiscordWebhookChannel",
+    "DnsResolver",
     "EmailWebhookChannel",
     "NotificationChannel",
     "SlackWebhookChannel",

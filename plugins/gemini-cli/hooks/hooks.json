@@ -1,5 +1,16 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "matcher": "*",
@@ -15,6 +26,17 @@
     "AfterTool": [
       {
         "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rdk-hook --harness gemini-cli",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
         "hooks": [
           {
             "type": "command",

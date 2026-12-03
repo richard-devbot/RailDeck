@@ -19,7 +19,7 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.db import KernelDatabase, dt_to_iso
+from raildeck.kernel.db import KernelDatabase, dt_to_iso, json_loads_dict
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.drift import TraceabilityDriftScanner
 from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
@@ -266,6 +266,27 @@ class GoalVerifier:
             else f"verified={verified} min={pred.min_evidence_count} missing={missing}"
         )
         return _res(pred, passed, msg, {"verified_count": verified, "errors": len(errors)})
+    def _collect_builder_actors(self, run_id: str) -> set[str]:
+        system_actors = frozenset({"kernel", "validator", "orchestrator", "goal_verifier"})
+        owners = {t.lease_owner for t in self._tasks.list_tasks(run_id) if t.lease_owner}
+        rows = self._db.query_all(
+            "SELECT event_type, actor, payload_json FROM outbox WHERE run_id = ? "
+            "AND (event_type IN ('task.leased', 'task.state_changed', 'task.input_required', "
+            "'approval.recorded') OR event_type LIKE 'attempt.%')",
+            (run_id,),
+        )
+        for row in rows:
+            etype = str(row["event_type"])
+            actor = str(row["actor"] or "").strip()
+            payload = json_loads_dict(str(row["payload_json"]))
+            if etype != "approval.recorded" and actor and actor not in system_actors:
+                owners.add(actor)
+            for key in ("lease_owner", "builder_principal_id"):
+                val = payload.get(key)
+                if isinstance(val, str) and val.strip() and val.strip() not in system_actors:
+                    owners.add(val.strip())
+        return owners
+
     def _eval_sod(self, run_id: str, pred: GoalPredicate) -> PredicateResult:
         approvals = self._approvals.list_approvals(run_id)
         by_p: dict[str, set[str]] = {}
@@ -276,7 +297,7 @@ class GoalVerifier:
             f"cross_gate_sod:{p}" for p, g in sorted(by_p.items())
             for ga, gb in _SOD_GROUPS if (g & ga) and (g & gb)
         ]
-        owners = {t.lease_owner for t in self._tasks.list_tasks(run_id) if t.lease_owner}
+        owners = self._collect_builder_actors(run_id)
         bad.extend(f"builder_self_approval:{p}" for p in sorted(by_p) if p in owners)
         msg = "Separation of Duties clean" if not bad else f"SoD: {bad}"
         return _res(pred, not bad, msg, {"approvals": len(approvals), "violations": len(bad)})

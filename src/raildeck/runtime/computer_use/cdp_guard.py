@@ -6,9 +6,11 @@ import ipaddress
 import re
 import socket
 from collections.abc import Callable, Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 SecretResolver = Callable[[str], str | None]
+DnsResolver = Callable[[str, int], Sequence[str] | Sequence[tuple[Any, ...]]]
 
 _ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
@@ -27,7 +29,10 @@ _ALWAYS_BLOCKED_NETS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] 
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("::/96"),
     ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("fd00:ec2::254/128"),
 )
@@ -106,6 +111,10 @@ def _check_ip_address(
     allow_explicit_private: bool,
 ) -> None:
     for candidate in _unwrap_embedded_ips(addr):
+        if candidate.is_loopback:
+            if not allow_loopback:
+                raise CdpNavigationError(f"Blocked loopback target IP: {candidate}")
+            continue
         if (
             candidate.is_link_local
             or candidate.is_unspecified
@@ -114,10 +123,6 @@ def _check_ip_address(
             or any(candidate in net for net in _ALWAYS_BLOCKED_NETS)
         ):
             raise CdpNavigationError(f"Blocked SSRF/metadata target IP: {candidate}")
-        if candidate.is_loopback:
-            if not allow_loopback:
-                raise CdpNavigationError(f"Blocked loopback target IP: {candidate}")
-            continue
         if (
             any(candidate in net for net in _PRIVATE_NETS) or candidate.is_private
         ) and not allow_explicit_private:
@@ -129,21 +134,29 @@ def _check_resolved_dns(
     port: int,
     *,
     allow_loopback: bool,
+    resolver: DnsResolver | None = None,
 ) -> None:
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        # Offline/sandbox environments without DNS cannot resolve external hostnames.
-        return
-    for _, _, _, _, sockaddr in infos:
-        ip_str = str(sockaddr[0]).split("%", maxsplit=1)[0]
+        raw = (
+            socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if resolver is None
+            else resolver(host, port)
+        )
+    except OSError as exc:
+        msg = f"DNS resolution failed for navigation host {host!r}: {exc}"
+        raise CdpNavigationError(msg) from exc
+    ips = [(item if isinstance(item, str) else str(item[4][0])).split("%", 1)[0] for item in raw]
+    if not ips:
+        raise CdpNavigationError(f"DNS resolution returned no addresses for {host!r}")
+    for ip_str in ips:
         parsed_ip = _parse_ip_literal(ip_str)
-        if parsed_ip is not None:
-            _check_ip_address(
-                parsed_ip,
-                allow_loopback=allow_loopback,
-                allow_explicit_private=False,
-            )
+        if parsed_ip is None:
+            raise CdpNavigationError(f"Unparseable resolved navigation IP: {ip_str!r}")
+        _check_ip_address(
+            parsed_ip,
+            allow_loopback=allow_loopback,
+            allow_explicit_private=False,
+        )
 
 
 def validate_navigation_url(
@@ -151,6 +164,7 @@ def validate_navigation_url(
     *,
     allowed_hosts: Sequence[str] = (),
     allow_loopback: bool = False,
+    resolver: DnsResolver | None = None,
 ) -> str:
     """Validate a CDP navigation URL against dangerous schemes, SSRF, and DNS rebinding."""
     raw = url.strip()
@@ -192,8 +206,42 @@ def validate_navigation_url(
         return raw
 
     port = parsed.port or (443 if scheme == "https" else 80)
-    _check_resolved_dns(host, port, allow_loopback=loopback_ok)
+    _check_resolved_dns(host, port, allow_loopback=loopback_ok, resolver=resolver)
     return raw
+
+
+def enforce_allowlisted_navigation_url(
+    url: str,
+    *,
+    allowed_hosts: Sequence[str],
+    allow_loopback: bool = False,
+    resolver: DnsResolver | None = None,
+) -> str:
+    """Require an explicit non-empty `allowed_hosts` allowlist and fail-closed SSRF validation."""
+    if not any(h.strip() for h in allowed_hosts):
+        raise CdpNavigationError("CDP navigation requires a non-empty allowed_hosts allowlist.")
+    return validate_navigation_url(
+        url,
+        allowed_hosts=allowed_hosts,
+        allow_loopback=allow_loopback,
+        resolver=resolver,
+    )
+
+
+def validate_redirect_url(
+    redirect_url: str,
+    *,
+    allowed_hosts: Sequence[str] = (),
+    allow_loopback: bool = False,
+    resolver: DnsResolver | None = None,
+) -> str:
+    """Fail-closed guard for HTTP redirect targets, blocking `file://` and internal hosts."""
+    return validate_navigation_url(
+        redirect_url,
+        allowed_hosts=allowed_hosts,
+        allow_loopback=allow_loopback,
+        resolver=resolver,
+    )
 
 
 def expand_secret_placeholder(

@@ -61,7 +61,7 @@ def test_supported_clients_covers_all_eight_harnesses_and_profiles() -> None:
     assert len(list_clients()) == 8
 
     formats = {c.config_format for c in SUPPORTED_CLIENTS.values()}
-    assert formats == {"json", "jsonc", "toml", "yaml"}
+    assert formats == {"json", "jsonc", "toml"}
 
     server_keys = {c.server_key for c in SUPPORTED_CLIENTS.values()}
     assert server_keys == {"mcpServers", "mcp_servers", "mcp", "servers"}

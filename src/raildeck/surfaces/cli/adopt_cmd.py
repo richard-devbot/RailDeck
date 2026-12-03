@@ -58,20 +58,36 @@ def _run_scan(workspace: Path, *, as_json: bool, include_packs: bool) -> int:
     return 0
 
 
+def _resolve_workspace(args: argparse.Namespace) -> Path:
+    if args.workspace is not None:
+        return Path(args.workspace)
+    if args.workspace_pos is not None:
+        return Path(args.workspace_pos)
+    return Path(".")
+
+
 def _handle_adopt(args: argparse.Namespace) -> int:
-    return _run_scan(args.workspace, as_json=bool(args.as_json), include_packs=True)
+    return _run_scan(_resolve_workspace(args), as_json=bool(args.as_json), include_packs=True)
 
 
 def _handle_env_scan(args: argparse.Namespace) -> int:
-    return _run_scan(args.workspace, as_json=bool(args.as_json), include_packs=False)
+    return _run_scan(_resolve_workspace(args), as_json=bool(args.as_json), include_packs=False)
 
 
 def _add_common_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
+        "workspace_pos",
+        nargs="?",
+        type=Path,
+        default=None,
+        metavar="workspace",
+        help="Target repository directory to inspect read-only (default: .).",
+    )
+    parser.add_argument(
         "--workspace",
         type=Path,
-        default=Path("."),
-        help="Target repository directory to inspect read-only (default: .).",
+        default=None,
+        help="Target repository directory to inspect read-only (overrides positional path).",
     )
     parser.add_argument(
         "--json",

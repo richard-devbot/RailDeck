@@ -11,6 +11,20 @@ import subprocess
 from pathlib import Path
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+IO_REPARSE_TAG_SYMLINK = 0xA000000C
+IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_DANGEROUS_REPARSE_TAGS = frozenset({
+    IO_REPARSE_TAG_SYMLINK,
+    IO_REPARSE_TAG_MOUNT_POINT,
+})
+
+
+def _resolve_windows_principal() -> str:
+    domain = os.environ.get("USERDOMAIN", "").strip()
+    username = os.environ.get("USERNAME", "").strip()
+    if domain and username:
+        return f"{domain}\\{username}"
+    return getpass.getuser()
 
 
 def _apply_icacls(path: Path, grant_spec: str) -> None:
@@ -18,7 +32,7 @@ def _apply_icacls(path: Path, grant_spec: str) -> None:
     icacls = shutil.which("icacls")
     if not icacls or os.name != "nt":
         return
-    user = getpass.getuser()
+    user = _resolve_windows_principal()
     subprocess.run(
         [icacls, str(path), "/inheritance:r", "/grant:r", f"{user}:{grant_spec}"],
         check=False,
@@ -57,14 +71,20 @@ def set_writable_for_replace(path: Path) -> None:
 
 
 def reject_symlink_or_foreign_owner(path: Path) -> None:
-    """Reject symlinks and NTFS reparse points."""
+    """Reject symlinks and NTFS symlink/junction reparse points (allowing Cloud Files)."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return
+    if stat.S_ISLNK(st.st_mode):
+        raise PermissionError(f"Symlink rejected: {path}")
     attrs = getattr(st, "st_file_attributes", 0)
-    if stat.S_ISLNK(st.st_mode) or bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT):
-        raise PermissionError(f"Symlink or reparse point rejected: {path}")
+    if bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT):
+        reparse_tag = getattr(st, "st_reparse_tag", None)
+        if not reparse_tag or reparse_tag in _DANGEROUS_REPARSE_TAGS:
+            raise PermissionError(
+                f"Symlink or junction reparse point rejected (tag={reparse_tag!r}): {path}"
+            )
 
 
 def fsync_directory(path: Path) -> None:

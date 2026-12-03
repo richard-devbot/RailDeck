@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import time
 import urllib.error
@@ -21,6 +22,12 @@ from raildeck.runtime.executors.guards import PeerAntiLoopGuard
 from raildeck.runtime.worker import StepResult, ToolCallResult, ToolHandler, WorkerStepContext
 
 _MAX_ERROR_BODY_BYTES = 32_768
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_STDLIB_URLOPEN = urllib.request.urlopen
+_BLOCKED_LLM_HOSTS = frozenset({
+    "metadata", "metadata.goog", "metadata.google.internal",
+    "metadata.azure.internal", "instance-data", "instance-data.ec2.internal",
+})
 _COMPACT_HEADER = "[compacted earlier turns]"
 _PLAYBOOK_BLOCK_KINDS = frozenset(
     {"operating_standard", "core_role", "stage_playbook", "validator_rubric"}
@@ -80,8 +87,7 @@ class LlmToolSpec:
         return {
             "type": "function",
             "function": {
-                "name": self.tool_name,
-                "description": self.description,
+                "name": self.tool_name, "description": self.description,
                 "parameters": self.parameters_schema,
             },
         }
@@ -90,7 +96,6 @@ class LlmToolSpec:
 @dataclass(frozen=True)
 class LlmRequest:
     """Single chat completion request dispatched to an `LlmTransport`."""
-
     model: str
     messages: tuple[LlmMessage, ...]
     tools: tuple[LlmToolSpec, ...] = ()
@@ -101,7 +106,6 @@ class LlmRequest:
 @dataclass(frozen=True)
 class LlmResponse:
     """Normalized response returned by an `LlmTransport`."""
-
     content: str
     tool_calls: tuple[LlmToolCall, ...] = ()
     input_tokens: int = 0
@@ -112,7 +116,6 @@ class LlmResponse:
 
 class LlmTransport(Protocol):
     """Protocol implemented by stdlib HTTP or deterministic test LLM transports."""
-
     async def complete(self, request: LlmRequest) -> LlmResponse: ...
 
 
@@ -120,23 +123,16 @@ class LlmTransportError(RuntimeError):
     """HTTP transport error carrying status code, body, and headers for `classify_error`."""
 
     def __init__(
-        self,
-        message: str,
-        *,
-        status_code: int | None = None,
-        body: str = "",
-        headers: Mapping[str, str] | None = None,
+        self, message: str, *, status_code: int | None = None,
+        body: str = "", headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
-        self.status_code = status_code
-        self.body = body
-        self.headers = dict(headers or {})
+        self.status_code, self.body, self.headers = status_code, body, dict(headers or {})
 
 
 @dataclass(frozen=True)
 class OpenAIConfig:
     """Connection config for `OpenAICompatibleTransport` (OpenAI/Anthropic/Gemini/Ollama/vLLM)."""
-
     base_url: str
     api_key: str = ""
     timeout_seconds: float = 60.0
@@ -164,13 +160,68 @@ def _parse_openai_tool_calls(raw_calls: Any) -> tuple[LlmToolCall, ...]:
     return tuple(parsed)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block HTTP 3xx redirects so `Authorization: Bearer` tokens are never leaked."""
+
+    def _block(self, *args: Any, **kwargs: Any) -> Any:
+        code = int(args[2]) if len(args) > 2 else 302
+        raise LlmTransportError(f"LLM HTTP redirect blocked (status={code})", status_code=code)
+
+    redirect_request = http_error_301 = http_error_302 = _block
+    http_error_303 = http_error_307 = http_error_308 = _block
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_llm_base_url(base_url: str) -> str:
+    raw = base_url.strip()
+    if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError("LLM base_url is empty or contains control characters")
+    parsed = urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"Unsupported LLM endpoint scheme: {scheme!r}")
+    if "\\" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError("LLM base_url must not contain credentials or backslashes")
+    if not parsed.hostname:
+        raise ValueError(f"LLM endpoint missing hostname: {base_url!r}")
+    host = parsed.hostname.strip().rstrip(".").lower()
+    if host in _BLOCKED_LLM_HOSTS or host in {"169.254.169.254", "fd00:ec2::254"}:
+        raise ValueError(f"Blocked metadata LLM endpoint host: {host!r}")
+    if scheme == "http" and not _is_loopback_host(host):
+        raise ValueError(f"Insecure non-loopback HTTP LLM endpoint forbidden: {host!r}")
+    return raw.rstrip("/")
+
+
+def _read_bounded(resp: Any, limit: int) -> bytes:
+    try:
+        raw: bytes = resp.read(limit + 1)
+    except TypeError:
+        raw = resp.read()
+    if len(raw) > limit:
+        raise LlmTransportError(f"Provider response exceeded {limit} bytes")
+    return raw
+
+
 def _post_openai_sync(
     url: str, headers: dict[str, str], body_bytes: bytes, timeout_seconds: float
 ) -> dict[str, Any]:
     req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-            raw = resp.read()
+        opener = (
+            urllib.request.build_opener(_NoRedirectHandler()).open
+            if urllib.request.urlopen is _STDLIB_URLOPEN
+            else urllib.request.urlopen
+        )
+        with opener(req, timeout=timeout_seconds) as resp:  # noqa: S310
+            raw = _read_bounded(resp, MAX_RESPONSE_BYTES)
     except urllib.error.HTTPError as exc:
         err_body = exc.read(_MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
         hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
@@ -187,11 +238,9 @@ class OpenAICompatibleTransport:
     """Zero-dep stdlib transport for OpenAI-compatible chat endpoints via `asyncio.to_thread`."""
 
     def __init__(self, config: OpenAIConfig) -> None:
-        scheme = urlsplit(config.base_url).scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise ValueError(f"Unsupported LLM endpoint scheme: {scheme!r}")
+        base = _validate_llm_base_url(config.base_url)
         self._config = config
-        self._url = f"{config.base_url.rstrip('/')}/chat/completions"
+        self._url = f"{base}/chat/completions"
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         """Send chat completion request off the event loop via `asyncio.to_thread`."""
@@ -362,16 +411,11 @@ def _build_task_prompt(
 
 def _tool_result_message(call_id: str, res: ToolCallResult) -> LlmMessage:
     body = {
-        "ok": res.executed and res.error is None,
-        "outcome": res.decision.outcome.value,
-        "rule_id": res.decision.rule_id,
-        "output": res.output,
-        "error": res.error,
+        "ok": res.executed and res.error is None, "outcome": res.decision.outcome.value,
+        "rule_id": res.decision.rule_id, "output": res.output, "error": res.error,
     }
     return LlmMessage(
-        role="tool",
-        tool_call_id=call_id,
-        name=res.action.tool_name,
+        role="tool", tool_call_id=call_id, name=res.action.tool_name,
         content=json.dumps(body, sort_keys=True),
     )
 
@@ -380,15 +424,10 @@ class LlmStepExecutor:
     """Mode B multi-turn LLM StepExecutor with compaction, call-id dedup, and broker gating."""
 
     def __init__(
-        self,
-        transport: LlmTransport,
-        config: LlmExecutorConfig,
-        *,
-        tools: Sequence[LlmToolSpec] = (),
-        anti_loop: PeerAntiLoopGuard | None = None,
+        self, transport: LlmTransport, config: LlmExecutorConfig, *,
+        tools: Sequence[LlmToolSpec] = (), anti_loop: PeerAntiLoopGuard | None = None,
     ) -> None:
-        self._transport = transport
-        self._config = config
+        self._transport, self._config = transport, config
         self._tools = tuple(tools)
         self._tool_map = {spec.tool_name: spec for spec in self._tools}
         self._anti_loop = anti_loop or PeerAntiLoopGuard(
@@ -397,32 +436,25 @@ class LlmStepExecutor:
         )
 
     def _result(
-        self,
-        ctx: WorkerStepContext,
-        totals: _LoopTotals,
-        t0: float,
+        self, ctx: WorkerStepContext, totals: _LoopTotals, t0: float,
         outcome: tuple[str, bool, str | None, bool, bool],
     ) -> StepResult:
         summary, succeeded, error, is_infra, requires_input = outcome
         return StepResult(
-            summary=ctx.redactor.redact(summary),
-            succeeded=succeeded,
+            summary=ctx.redactor.redact(summary), succeeded=succeeded,
             output={
-                "model": self._config.model,
-                "infra_retries": totals.infra_retries,
+                "model": self._config.model, "infra_retries": totals.infra_retries,
                 "compactions": totals.compactions,
                 "deduped_call_ids": list(totals.deduped_call_ids),
                 "compacted_refs": list(totals.compacted_refs),
                 "playbook_uris": list(totals.playbook_uris),
                 "context_pack_sha256": totals.context_pack_sha256,
             },
-            cost_usd=totals.cost_usd,
-            input_tokens=totals.input_tokens,
+            cost_usd=totals.cost_usd, input_tokens=totals.input_tokens,
             output_tokens=totals.output_tokens,
             agent_exec_ms=max(0, int((time.monotonic() - t0) * 1000)),
             error=None if error is None else ctx.redactor.redact(error),
-            is_infra_failure=is_infra,
-            requires_input=requires_input,
+            is_infra_failure=is_infra, requires_input=requires_input,
         )
 
     async def _call_with_recovery(

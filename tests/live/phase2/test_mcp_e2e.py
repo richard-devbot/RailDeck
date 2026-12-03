@@ -255,18 +255,25 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             tmp_path / "full_ws", host="127.0.0.1", port=0, profile="full"
         ) as full,
     ):
-        # 1. Loopback Origin anti-DNS-rebinding guard.
+        hot_auth = {"Authorization": f"Bearer {hot.auth_token}"}
+        full_auth = {"Authorization": f"Bearer {full.auth_token}"}
+        # 1. Loopback Origin anti-DNS-rebinding guard + mandatory Bearer auth.
         bad_status, _, _ = await asyncio.to_thread(
             _http_post_sync,
             hot.url,
             _rpc("ping", req_id=1),
-            {"Origin": "https://evil.example"},
+            {"Origin": "https://evil.example", **hot_auth},
         )
         assert bad_status == 403
 
+        unauth_status, _, _ = await asyncio.to_thread(
+            _http_post_sync, hot.url, _rpc("ping", req_id=1)
+        )
+        assert unauth_status == 401
+
         # 2. Hot-cold vs full >= 95% reduction over real HTTP TCP loopback.
         st_init, hdr_init, body_init = await asyncio.to_thread(
-            _http_post_sync, hot.url, _rpc("initialize", req_id=1)
+            _http_post_sync, hot.url, _rpc("initialize", req_id=1), hot_auth
         )
         assert st_init == 200
         sid = hdr_init["mcp-session-id"]
@@ -276,10 +283,10 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             _http_post_sync,
             hot.url,
             _rpc("tools/list", req_id=2),
-            {"Mcp-Session-Id": sid},
+            {"Mcp-Session-Id": sid, **hot_auth},
         )
         _, _, full_list_body = await asyncio.to_thread(
-            _http_post_sync, full.url, _rpc("tools/list", req_id=2)
+            _http_post_sync, full.url, _rpc("tools/list", req_id=2), full_auth
         )
         hot_res = json.loads(hot_list_body)["result"]
         full_res = json.loads(full_list_body)["result"]
@@ -290,7 +297,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             _http_post_sync,
             hot.url,
             _rpc("tools/call", {"name": "store_evidence", "arguments": {}}, req_id=3),
-            {"Mcp-Session-Id": sid},
+            {"Mcp-Session-Id": sid, **hot_auth},
         )
         cold_json = json.loads(cold_body)
         assert cold_json["error"]["code"] == JSONRPC_INVALID_PARAMS
@@ -306,7 +313,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
                 {"name": "discover_tools", "arguments": {"names": ["store_evidence"]}},
                 req_id=4,
             ),
-            {"Mcp-Session-Id": sid, "Accept": "text/event-stream"},
+            {"Mcp-Session-Id": sid, "Accept": "text/event-stream", **hot_auth},
         )
         assert st_disc == 200
         assert "text/event-stream" in hdr_disc["content-type"]
@@ -322,7 +329,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             req_id=5,
         )
         _, _, store_body = await asyncio.to_thread(
-            _http_post_sync, hot.url, store_req, {"Mcp-Session-Id": sid}
+            _http_post_sync, hot.url, store_req, {"Mcp-Session-Id": sid, **hot_auth}
         )
         ev_id = json.loads(store_body)["result"]["structuredContent"]["structured_content"][
             "evidence_id"
@@ -333,7 +340,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             req_id=6,
         )
         _, _, get_body = await asyncio.to_thread(
-            _http_post_sync, hot.url, get_req, {"Mcp-Session-Id": sid}
+            _http_post_sync, hot.url, get_req, {"Mcp-Session-Id": sid, **hot_auth}
         )
         assert len(get_body) < 32_768
         get_json = json.loads(get_body)
@@ -347,7 +354,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
             _http_post_sync,
             hot.url,
             _rpc("tools/call", {"name": "approve_gate", "arguments": {}}, req_id=7),
-            {"Mcp-Session-Id": sid},
+            {"Mcp-Session-Id": sid, **hot_auth},
         )
         ban_json = json.loads(ban_body)
         assert ban_json["error"]["code"] == JSONRPC_INVALID_PARAMS
@@ -355,7 +362,7 @@ async def test_mcp_streamable_http_loopback_e2e(tmp_path: Path) -> None:
 
         # 6. Fresh HTTP connection resets cleanly to the 5-tool hot inventory.
         _, hdr_fresh, fresh_body = await asyncio.to_thread(
-            _http_post_sync, hot.url, _rpc("tools/list", req_id=8)
+            _http_post_sync, hot.url, _rpc("tools/list", req_id=8), hot_auth
         )
         assert hdr_fresh["mcp-session-id"] != sid
         assert tuple(t["name"] for t in json.loads(fresh_body)["result"]["tools"]) == (

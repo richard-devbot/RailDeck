@@ -29,6 +29,7 @@ from raildeck.kernel.os_compat import (
 )
 
 OtelSender = Callable[[str, bytes, dict[str, str], float], tuple[int, str]]
+DnsResolver = Callable[[str, int], Sequence[str] | Sequence[tuple[Any, ...]]]
 ScalarValue = str | int | float | bool
 DEFAULT_OTLP_ENDPOINT, DEFAULT_CURSOR_FILENAME, _MAX_ATTR_STR_LEN = (
     "http://127.0.0.1:4318/v1/traces", "otel_cursor.json", 256
@@ -47,7 +48,12 @@ _BLOCKED_METADATA_HOSTS = frozenset({
     "metadata", "metadata.goog", "metadata.google.internal",
     "metadata.azure.internal", "instance-data", "instance-data.ec2.internal",
 })
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_BLOCKED_OTLP_NETS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("::/96"),
+)
 
 class OtelEndpointError(ValueError):
     """Raised fail-closed when an OTLP endpoint URL violates scheme, SSRF, or redirect guards."""
@@ -140,14 +146,20 @@ def derive_span_id(event_id: str) -> str:
     d = hashlib.sha256(f"raildeck:span:{event_id}".encode()).hexdigest()[:16]
     return d if d != "0" * 16 else ("0" * 15) + "1"
 
-def _check_host_ip(host: str, *, allow_loopback: bool) -> None:
+def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        addr: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(host)
+        return ipaddress.ip_address(host)
     except ValueError:
-        try:
-            addr = ipaddress.IPv4Address(socket.inet_aton(host))
-        except OSError:
-            return
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except OSError:
+        return None
+
+
+def _check_ip_obj(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_loopback: bool
+) -> None:
     cands: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [addr]
     if isinstance(addr, ipaddress.IPv6Address):
         cands.extend(x for x in (addr.ipv4_mapped, addr.sixtofour) if x is not None)
@@ -156,18 +168,44 @@ def _check_host_ip(host: str, *, allow_loopback: bool) -> None:
         if cand.is_loopback:
             if not allow_loopback:
                 raise OtelEndpointError(f"Blocked loopback OTLP IP: {cand}")
-        elif not cand.is_global or cand.is_multicast or cand in _CGNAT_NET:
+        elif (
+            not cand.is_global or cand.is_multicast or cand.is_link_local or cand.is_unspecified
+            or cand.is_reserved or any(cand in net for net in _BLOCKED_OTLP_NETS)
+        ):
             raise OtelEndpointError(f"Blocked private/metadata OTLP IP: {cand}")
 
-def validate_otlp_endpoint(url: str, *, allow_loopback: bool = True) -> str:
-    """Validate an OTLP HTTP(S) endpoint URL against scheme and SSRF bypasses."""
+
+def _resolve_otlp_ips(host: str, port: int, resolver: DnsResolver | None) -> tuple[str, ...]:
+    try:
+        raw = (
+            socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if resolver is None
+            else resolver(host, port)
+        )
+    except OSError as exc:
+        raise OtelEndpointError(f"DNS resolution failed for OTLP host {host!r}: {exc}") from exc
+    ips = [(item if isinstance(item, str) else str(item[4][0])).split("%", 1)[0] for item in raw]
+    if not ips:
+        raise OtelEndpointError(f"DNS resolution returned no addresses for OTLP host: {host!r}")
+    return tuple(ips)
+
+
+def validate_otlp_endpoint(
+    url: str,
+    *,
+    allow_loopback: bool = True,
+    resolve_dns: bool = True,
+    resolver: DnsResolver | None = None,
+) -> str:
+    """Validate an OTLP HTTP(S) endpoint URL against scheme, IP literal, and DNS SSRF bypasses."""
     raw = url.strip()
     if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
         raise OtelEndpointError("OTLP endpoint URL is empty or contains control characters.")
     p = urlsplit(raw)
     if "\\" in p.netloc or p.username is not None or p.password is not None:
         raise OtelEndpointError("OTLP endpoint authority contains forbidden syntax or credentials.")
-    if p.scheme.lower() not in _ALLOWED_SCHEMES or not p.hostname:
+    scheme = p.scheme.lower()
+    if scheme not in _ALLOWED_SCHEMES or not p.hostname:
         raise OtelEndpointError(f"Invalid OTLP endpoint scheme or host: {raw!r}")
     host = p.hostname.strip().rstrip(".").lower()
     if host in _BLOCKED_METADATA_HOSTS:
@@ -176,7 +214,17 @@ def validate_otlp_endpoint(url: str, *, allow_loopback: bool = True) -> str:
         if not allow_loopback:
             raise OtelEndpointError(f"Blocked loopback OTLP host: {host!r}")
         return raw
-    _check_host_ip(host, allow_loopback=allow_loopback)
+    ip_addr = _parse_ip(host)
+    if ip_addr is not None:
+        _check_ip_obj(ip_addr, allow_loopback=allow_loopback)
+        return raw
+    if resolve_dns:
+        port = p.port or (443 if scheme == "https" else 80)
+        for ip_str in _resolve_otlp_ips(host, port, resolver):
+            resolved = _parse_ip(ip_str)
+            if resolved is None:
+                raise OtelEndpointError(f"Unparseable resolved OTLP IP: {ip_str!r}")
+            _check_ip_obj(resolved, allow_loopback=allow_loopback)
     return raw
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -297,7 +345,10 @@ class OutboxOtelExporter:
         *, redactor: SecretRedactor | None = None, sender: OtelSender | None = None,
     ) -> None:
         cfg = OtelExporterConfig() if config is None else config
-        self._endpoint = validate_otlp_endpoint(cfg.endpoint, allow_loopback=cfg.allow_loopback)
+        self._resolve_dns = sender is None
+        self._endpoint = validate_otlp_endpoint(
+            cfg.endpoint, allow_loopback=cfg.allow_loopback, resolve_dns=self._resolve_dns
+        )
         self._config, self._redactor = cfg, (SecretRedactor() if redactor is None else redactor)
         self._kernel_db = db if isinstance(db, KernelDatabase) else None
         self._db_path = db.path if isinstance(db, KernelDatabase) else Path(db)
@@ -346,6 +397,10 @@ class OutboxOtelExporter:
         encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         hdrs = {"Content-Type": "application/json; charset=utf-8", "User-Agent": f"rdk/{__version__}"}  # noqa: E501
         try:
+            if self._resolve_dns:
+                validate_otlp_endpoint(
+                    self._endpoint, allow_loopback=self._config.allow_loopback, resolve_dns=True
+                )
             code, resp = self._sender(self._endpoint, encoded, hdrs, float(self._config.timeout_seconds))  # noqa: E501
         except OtelEndpointError:
             raise

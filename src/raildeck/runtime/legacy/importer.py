@@ -30,6 +30,7 @@ _STAGE_OK = frozenset(
      "DONE", "DONE_WITH_CONCERNS", "SKIPPED", "UNRUN", "NEEDS_CONTEXT"}
 )
 _APP_OK = frozenset({"APPROVED", "REJECTED", "PENDING", "CONSUMED"})
+_FORBIDDEN_KERNEL_DB_NAMES = frozenset({"kernel.db", "kernel.sqlite3"})
 _MANIFESTS = ("manifest.json", "state.json", "run.json")
 _FK_IMP = "REFERENCES legacy_imports(import_id) ON DELETE CASCADE"
 _FK_RUN = "REFERENCES legacy_runs(run_id) ON DELETE CASCADE"
@@ -301,6 +302,9 @@ def _insert_run(sess: _Session, run_id: str, manifest: dict[str, Any], src: str)
     raw_j = json_dumps_canonical(manifest)
     sess.counts["runs"] += 1
     sess.run_ids.append(run_id)
+    # Idempotent re-import: remove prior snapshot of this run_id (cascades stages/approvals).
+    sess.conn.execute("DELETE FROM legacy_runs WHERE run_id = ?", (run_id,))
+    sess.conn.execute("DELETE FROM legacy_quarantine WHERE run_id = ?", (run_id,))
     sess.conn.execute("INSERT INTO legacy_runs VALUES (?,?,0,?,?,?,?,?,?,?,?,?)", (
         run_id, sess.import_id, status, str(manifest.get("goal") or ""),
         str(manifest.get("profile") or "legacy"), str(manifest.get("mode") or "interactive"),
@@ -345,9 +349,18 @@ def import_rstack_directory(
 ) -> LegacyImportResult:
     """Import a quiescent legacy `.rstack/` tree into an isolated `live = 0` SQLite DB."""
     cfg, root = config or LegacyImportConfig(), _verify_quiescent_and_safe(Path(source_dir))
-    target = Path(db_path) if db_path is not None else root.parent / "legacy" / "rstack.db"
-    if target.name == "kernel.db":
-        raise LegacyPathSecurityError("Refusing to import legacy state into live kernel.db")
+    target = (
+        Path(db_path)
+        if db_path is not None
+        else root.parent / ".raildeck" / "legacy" / "rstack.db"
+    )
+    if (
+        target.name.lower() in _FORBIDDEN_KERNEL_DB_NAMES
+        or target.resolve().name.lower() in _FORBIDDEN_KERNEL_DB_NAMES
+    ):
+        raise LegacyPathSecurityError(
+            f"Refusing to import legacy state into live kernel DB: {target.name}"
+        )
     set_private_dir(target.parent)
     reject_symlink_or_foreign_owner(target)
     imp_id, imp_at = f"imp_{uuid.uuid4().hex[:16]}", dt_to_iso(utc_now())
@@ -359,6 +372,11 @@ def import_rstack_directory(
         set_private_file(target)
         conn.execute("BEGIN IMMEDIATE")
         sha = hashlib.sha256(str(root).encode()).hexdigest()
+        conn.execute(
+            "DELETE FROM legacy_quarantine WHERE import_id IN "
+            "(SELECT import_id FROM legacy_imports WHERE source_dir = ?)",
+            (str(root),),
+        )
         conn.execute("INSERT INTO legacy_imports VALUES (?,?,?,?,0,0,0,0)",
                      (imp_id, str(root), sha, imp_at))
         sess = _Session(conn, imp_id, root, cfg, imp_at)

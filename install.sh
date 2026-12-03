@@ -8,10 +8,39 @@ PACKAGE="raildeck"
 VERSION="${RDK_VERSION:-}"
 DRY_RUN=0
 INSTALLER=""
+PIPX_PYTHON=""
 
 fail() {
   printf 'Raildeck installation failed: %s\n' "$1" >&2
   exit 1
+}
+
+warn() {
+  printf 'Warning: %s\n' "$1" >&2
+}
+
+check_sh_shadow() {
+  SH_PATH="$(command -v sh 2>/dev/null || true)"
+  case "$SH_PATH" in
+    ""|/bin/sh|/usr/bin/sh)
+      return 0
+      ;;
+    *)
+      warn "'sh' on PATH resolves to ${SH_PATH} (outside /bin/sh and /usr/bin/sh). Run scripts with /bin/sh to avoid shell shadowing."
+      ;;
+  esac
+}
+
+find_python312() {
+  for cand in python3.14 python3.13 python3.12 python3 python; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      if "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+        PIPX_PYTHON="$(command -v "$cand")"
+        return 0
+      fi
+    fi
+  done
+  return 1
 }
 
 usage() {
@@ -82,6 +111,8 @@ main() {
     esac
   done
 
+  check_sh_shadow
+
   if [ -n "$VERSION" ]; then
     validate_version "$VERSION"
     SPEC="${PACKAGE}==${VERSION}"
@@ -94,7 +125,14 @@ main() {
   if [ "$INSTALLER" = "uv" ]; then
     CMD_DESC="uv tool install --upgrade --python >=3.12 ${SPEC}"
   else
-    CMD_DESC="pipx install --force ${SPEC}"
+    if find_python312; then
+      CMD_DESC="pipx install --force --python ${PIPX_PYTHON} ${SPEC}"
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      warn "no Python >=3.12 interpreter detected on PATH; pipx install requires Python >=3.12."
+      CMD_DESC="pipx install --force --python python3.12 ${SPEC}"
+    else
+      fail "pipx install requires Python >=3.12 on PATH (none found). Install Python 3.12+ or use --installer uv."
+    fi
   fi
 
   printf 'Raildeck install plan\n'
@@ -113,11 +151,13 @@ main() {
   if [ "$INSTALLER" = "uv" ]; then
     uv tool install --upgrade --python ">=3.12" "$SPEC" || fail "uv tool install failed."
   else
-    pipx install --force "$SPEC" || fail "pipx install failed."
+    pipx install --force --python "$PIPX_PYTHON" "$SPEC" || fail "pipx install failed."
   fi
 
   if command -v rdk >/dev/null 2>&1; then
     printf 'Installed: %s\n' "$(rdk --version 2>/dev/null || printf 'rdk')"
+  else
+    warn "'rdk' was not found on PATH yet. Ensure ~/.local/bin is in your PATH."
   fi
 
   printf '\nNext steps:\n'

@@ -17,6 +17,7 @@ from raildeck.kernel.approvals import ApprovalStore
 
 SESSION_COOKIE_NAME = "raildeck_session"
 APPROVE_TOKEN_HEADER = "x-raildeck-approve-token"
+CSRF_TOKEN_HEADER = "x-raildeck-csrf"
 LAUNCH_CODE_TTL_SECONDS = 600
 SESSION_TTL_SECONDS = 28_800
 APPROVE_TOKEN_TTL_SECONDS = 1_800
@@ -24,6 +25,8 @@ APPROVE_TOKEN_TTL_SECONDS = 1_800
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _HOST_IPV4_OR_NAME_RE = re.compile(r"^(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?$")
 _HOST_IPV6_RE = re.compile(r"^\[::1\](?::([0-9]{1,5}))?$")
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_BROWSER_CSRF_HEADERS = frozenset({"origin", "referer", "sec-fetch-site", "sec-fetch-mode"})
 _SESSION_POOL_BOUND = 256
 
 
@@ -38,6 +41,25 @@ def _valid_port(port_str: str | None) -> bool:
     return 1 <= port <= 65_535
 
 
+def _parse_host_header(host: str, *, default_port: int = 80) -> tuple[str, int] | None:
+    cleaned = host.strip().lower()
+    if not cleaned:
+        return None
+    m_v4 = _HOST_IPV4_OR_NAME_RE.match(cleaned)
+    if m_v4 is not None:
+        if not _valid_port(m_v4.group(2)):
+            return None
+        port = default_port if m_v4.group(2) is None else int(m_v4.group(2))
+        return m_v4.group(1), port
+    m_v6 = _HOST_IPV6_RE.match(cleaned)
+    if m_v6 is not None:
+        if not _valid_port(m_v6.group(1)):
+            return None
+        port = default_port if m_v6.group(1) is None else int(m_v6.group(1))
+        return "::1", port
+    return None
+
+
 def is_loopback_bind_host(host: str) -> bool:
     """Return True iff `host` is a strict loopback bind address."""
     cleaned = host.strip().lower()
@@ -48,20 +70,15 @@ def is_loopback_bind_host(host: str) -> bool:
 
 def is_valid_host_header(host: str) -> bool:
     """Validate strict loopback HTTP `Host` header (anti-DNS-rebinding)."""
-    cleaned = host.strip().lower()
-    if not cleaned:
-        return False
-    m_v4 = _HOST_IPV4_OR_NAME_RE.match(cleaned)
-    if m_v4 is not None:
-        return _valid_port(m_v4.group(2))
-    m_v6 = _HOST_IPV6_RE.match(cleaned)
-    if m_v6 is not None:
-        return _valid_port(m_v6.group(1))
-    return False
+    return _parse_host_header(host) is not None
 
 
-def is_loopback_origin(origin: str) -> bool:
-    """Return True iff `origin` is a well-formed HTTP(S) loopback origin."""
+def is_loopback_origin(
+    origin: str,
+    *,
+    expected_host_header: str | None = None,
+) -> bool:
+    """Return True iff `origin` is a well-formed HTTP(S) loopback origin matching Host+port."""
     cleaned = origin.strip()
     if not cleaned or "@" in cleaned:
         return False
@@ -71,17 +88,61 @@ def is_loopback_origin(origin: str) -> bool:
     if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         return False
     hostname = (parsed.hostname or "").lower()
-    return hostname in _LOOPBACK_HOSTS
+    if hostname not in _LOOPBACK_HOSTS:
+        return False
+    default_port = 443 if parsed.scheme == "https" else 80
+    try:
+        origin_port = default_port if parsed.port is None else int(parsed.port)
+    except ValueError:
+        return False
+    if expected_host_header is not None:
+        expected = _parse_host_header(expected_host_header, default_port=default_port)
+        if expected is None:
+            return False
+        exp_host, exp_port = expected
+        return hostname == exp_host and origin_port == exp_port
+    return True
 
 
 def check_loopback_request(headers: Mapping[str, str]) -> tuple[int, str] | None:
-    """Enforce Tier 3 Host allowlist (421) and loopback Origin policy (403)."""
+    """Enforce Tier 3 Host allowlist (421) and exact host+port loopback Origin policy (403)."""
     norm = {k.lower(): v for k, v in headers.items()}
     host_hdr = norm.get("host", "")
     if not is_valid_host_header(host_hdr):
         return (421, "Misdirected Request: loopback Host header required")
-    if "origin" in norm and not is_loopback_origin(norm["origin"]):
+    if "origin" in norm and not is_loopback_origin(
+        norm["origin"], expected_host_header=host_hdr
+    ):
         return (403, "Forbidden: cross-origin request rejected")
+    return None
+
+
+def validate_csrf_token(
+    session: ReadSession,
+    headers: Mapping[str, str],
+    *,
+    require_header: bool = False,
+) -> bool:
+    """Validate `X-Raildeck-CSRF` header against `session.csrf_token` in constant time."""
+    norm = {k.lower(): v for k, v in headers.items()}
+    supplied = norm.get(CSRF_TOKEN_HEADER)
+    if supplied is not None:
+        return bool(supplied.strip()) and hmac.compare_digest(
+            supplied.strip(), session.csrf_token
+        )
+    return not (require_header or any(hdr in norm for hdr in _BROWSER_CSRF_HEADERS))
+
+
+def check_csrf_request(
+    session: ReadSession,
+    method: str,
+    headers: Mapping[str, str],
+) -> tuple[int, str] | None:
+    """Enforce `X-Raildeck-CSRF` on cookie-authenticated mutating requests."""
+    if method.upper() not in _MUTATING_METHODS:
+        return None
+    if not validate_csrf_token(session, headers):
+        return (403, "Forbidden: missing or invalid X-Raildeck-CSRF token")
     return None
 
 

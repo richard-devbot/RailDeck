@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
+import os
 import secrets
 import sys
 from collections import OrderedDict
@@ -29,6 +31,7 @@ from raildeck.surfaces.mcp.transport import (
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _HTTP_BODY_GUARD = 16_777_216
+_HTTP_READ_TIMEOUT_SECONDS = 15.0
 _SESSION_POOL_BOUND = 256
 
 
@@ -40,22 +43,75 @@ class McpServerOptions(TypedDict, total=False):
     families: str | None
     output_schema_profile: str | None
     catalog_path: Path | None
+    session_role: str | None
+    auth_token: str | None
+
+
+def _parse_loopback_host_port(
+    host_header: str,
+    *,
+    default_port: int = 80,
+) -> tuple[str, int] | None:
+    cleaned = host_header.strip().lower()
+    if not cleaned:
+        return None
+    port = default_port
+    if cleaned.startswith("["):
+        if "]" not in cleaned:
+            return None
+        end = cleaned.index("]")
+        hostname = cleaned[1:end]
+        rest = cleaned[end + 1 :]
+        if rest:
+            if not rest.startswith(":") or not rest[1:].isdigit():
+                return None
+            port = int(rest[1:])
+    elif ":" in cleaned:
+        if cleaned.count(":") != 1:
+            return None
+        hostname, port_str = cleaned.split(":", maxsplit=1)
+        if not port_str.isdigit():
+            return None
+        port = int(port_str)
+    else:
+        hostname = cleaned
+    if hostname not in _LOOPBACK_HOSTS or not (1 <= port <= 65_535):
+        return None
+    return hostname, port
 
 
 def _is_loopback_host(host: str) -> bool:
-    cleaned = host.strip().lower()
-    if cleaned.startswith("[") and "]" in cleaned:
-        cleaned = cleaned[1 : cleaned.index("]")]
-    elif ":" in cleaned and cleaned.count(":") == 1:
-        cleaned = cleaned.split(":", maxsplit=1)[0]
-    return cleaned in _LOOPBACK_HOSTS
+    return _parse_loopback_host_port(host) is not None
 
 
-def _is_valid_loopback_origin(origin: str) -> bool:
-    parsed = urlparse(origin.strip())
+def _is_valid_loopback_origin(
+    origin: str,
+    *,
+    expected_host_header: str | None = None,
+) -> bool:
+    cleaned = origin.strip()
+    if not cleaned or "@" in cleaned:
+        return False
+    parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False
-    return parsed.hostname.lower() in _LOOPBACK_HOSTS
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        return False
+    origin_host = parsed.hostname.lower()
+    if origin_host not in _LOOPBACK_HOSTS:
+        return False
+    default_port = 443 if parsed.scheme == "https" else 80
+    try:
+        origin_port = default_port if parsed.port is None else int(parsed.port)
+    except ValueError:
+        return False
+    if expected_host_header is not None:
+        expected = _parse_loopback_host_port(expected_host_header, default_port=default_port)
+        if expected is None:
+            return False
+        exp_host, exp_port = expected
+        return origin_host == exp_host and origin_port == exp_port
+    return True
 
 
 class _PlaybookAwareTransport(ErrorRecoveryTransport):
@@ -78,14 +134,17 @@ class _PlaybookAwareTransport(ErrorRecoveryTransport):
                 templates.extend(playbook_resource_templates())
                 result["resourceTemplates"] = templates
             return resp, notes
-        if method == "resources/read":
+        if method in {"resources/read", "tools/call"}:
             try:
                 return super()._dispatch(req_id, method, params)
             except PermissionError as exc:
+                rule_id = (
+                    "RUBRIC_ISOLATION" if method == "resources/read" else "MCP_PERMISSION_DENIED"
+                )
                 err = {
                     "code": JSONRPC_INVALID_PARAMS,
                     "message": str(exc),
-                    "data": {"permission_denied": True, "rule_id": "RUBRIC_ISOLATION"},
+                    "data": {"permission_denied": True, "rule_id": rule_id},
                 }
                 return {"jsonrpc": "2.0", "id": req_id, "error": err}, []
         return super()._dispatch(req_id, method, params)
@@ -109,6 +168,7 @@ class RaildeckMcpServer:
         self._runtime = LazyMcpRuntime(
             self._workspace_root,
             db_path=options.get("db_path"),
+            session_role=options.get("session_role") or "builder",
         )
 
     @property
@@ -245,6 +305,7 @@ class RunningMcpHttpServer:
     port: int
     mcp_server: RaildeckMcpServer
     _asyncio_server: asyncio.Server
+    auth_token: str = ""
 
     @property
     def url(self) -> str:
@@ -263,21 +324,37 @@ class RunningMcpHttpServer:
 
 
 class StreamableHttpApp:
-    """Loopback-guarded Streamable HTTP POST /mcp app with per-session hot reset."""
+    """Loopback + Bearer-guarded Streamable HTTP POST /mcp app with per-session hot reset."""
 
     def __init__(
         self,
         mcp_server: RaildeckMcpServer,
         *,
         session_pool_bound: int = _SESSION_POOL_BOUND,
+        auth_token: str | None = None,
     ) -> None:
         self._server = mcp_server
         self._session_pool_bound = max(1, session_pool_bound)
         self._sessions: OrderedDict[str, ErrorRecoveryTransport] = OrderedDict()
+        explicit = (auth_token or "").strip()
+        env_tok = os.environ.get("RDK_MCP_HTTP_TOKEN", "").strip()
+        self._auth_token = explicit or env_tok or secrets.token_urlsafe(32)
+
+    @property
+    def auth_token(self) -> str:
+        """Return the active Bearer token required for Streamable HTTP requests."""
+        return self._auth_token
 
     @property
     def session_count(self) -> int:
         return len(self._sessions)
+
+    def _is_authorized(self, headers: dict[str, str]) -> bool:
+        raw = headers.get("authorization", "").strip()
+        if len(raw) < 8 or raw[:7].lower() != "bearer ":
+            return False
+        candidate = raw[7:].strip()
+        return bool(candidate) and hmac.compare_digest(candidate, self._auth_token)
 
     async def handle_client(
         self,
@@ -285,12 +362,18 @@ class StreamableHttpApp:
         writer: asyncio.StreamWriter,
     ) -> None:
         try:
-            parsed = await _read_http_request(reader)
+            parsed = await asyncio.wait_for(
+                _read_http_request(reader),
+                timeout=_HTTP_READ_TIMEOUT_SECONDS,
+            )
             if parsed is None:
                 resp = HttpResponse(400, "Bad Request", "text/plain", b"Bad request", {})
             else:
                 resp = self.handle_request(*parsed)
             writer.write(resp.to_wire_bytes())
+            await writer.drain()
+        except TimeoutError:
+            writer.write(_build_http_bytes("408 Request Timeout", "text/plain", b"Request timeout"))
             await writer.drain()
         except asyncio.LimitOverrunError:
             writer.write(
@@ -313,14 +396,24 @@ class StreamableHttpApp:
         headers: dict[str, str],
         body: bytes,
     ) -> HttpResponse:
-        """Route one HTTP request enforcing loopback Host/Origin and session isolation."""
+        """Route one HTTP request enforcing loopback Host/Origin, Bearer auth, and isolation."""
         norm = {k.lower(): v for k, v in headers.items()}
         host_hdr = norm.get("host", "")
         if not host_hdr or not _is_loopback_host(host_hdr):
             return HttpResponse(403, "Forbidden", "text/plain", b"Loopback Host required", {})
         origin_hdr = norm.get("origin")
-        if origin_hdr and not _is_valid_loopback_origin(origin_hdr):
+        if origin_hdr and not _is_valid_loopback_origin(
+            origin_hdr, expected_host_header=host_hdr
+        ):
             return HttpResponse(403, "Forbidden", "text/plain", b"Loopback Origin required", {})
+        if not self._is_authorized(norm):
+            return HttpResponse(
+                401,
+                "Unauthorized",
+                "application/json",
+                b'{"error":"Bearer token required"}',
+                {"WWW-Authenticate": "Bearer"},
+            )
         if path != "/mcp":
             return HttpResponse(404, "Not Found", "text/plain", b"Not found", {})
         if method == "DELETE":
@@ -400,11 +493,12 @@ async def start_http_server(
     port: int = 0,
     **options: Unpack[McpServerOptions],
 ) -> RunningMcpHttpServer:
-    """Start an async loopback-only Streamable HTTP MCP server (ideal for in-process E2E)."""
+    """Start an async loopback-only Bearer-authenticated Streamable HTTP MCP server."""
     if not _is_loopback_host(host):
         raise ValueError(f"Streamable HTTP MCP server requires loopback host, got {host!r}")
+    auth_token = options.get("auth_token")
     mcp_server = RaildeckMcpServer(workspace_root, **options)
-    app = StreamableHttpApp(mcp_server)
+    app = StreamableHttpApp(mcp_server, auth_token=auth_token)
     asyncio_server = await asyncio.start_server(app.handle_client, host=host, port=port)
     sockets = asyncio_server.sockets or ()
     bound_port = int(sockets[0].getsockname()[1]) if sockets else port
@@ -413,6 +507,7 @@ async def start_http_server(
         port=bound_port,
         mcp_server=mcp_server,
         _asyncio_server=asyncio_server,
+        auth_token=app.auth_token,
     )
 
 
@@ -428,6 +523,12 @@ def run_http_server(
     async def _serve() -> None:
         running = await start_http_server(workspace_root, host=host, port=port, **options)
         try:
+            print(
+                f"Raildeck MCP HTTP: {running.url} "
+                f"(Authorization: Bearer {running.auth_token})",
+                file=sys.stderr,
+                flush=True,
+            )
             await running._asyncio_server.serve_forever()
         finally:
             await running.close()

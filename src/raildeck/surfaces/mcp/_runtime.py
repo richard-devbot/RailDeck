@@ -22,6 +22,9 @@ _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) |
 )
 _MCP_ENVELOPE_RESERVE = 1024
 _MIN_DELIVERY_BUDGET = 4096
+_RESERVED_INBOX_SENDERS: frozenset[str] = frozenset(
+    {"manager", "human", "approver", "kernel", "system"}
+)
 
 
 def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
@@ -49,13 +52,20 @@ def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
 class LazyMcpRuntime:
     """Lazily materializes governance, SQLite kernel, evidence, and MCP task stores."""
 
-    def __init__(self, workspace_root: Path, *, db_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        db_path: Path | None = None,
+        session_role: str = "builder",
+    ) -> None:
         self.workspace_root = workspace_root.resolve()
         self._db_path = (
             db_path.resolve()
             if db_path is not None
             else (self.workspace_root / ".raildeck" / "kernel.sqlite3")
         )
+        self._session_role = (session_role or "builder").strip().lower() or "builder"
         self.is_initialized = False
         self._broker: Any = None
         self._db: Any = None
@@ -67,6 +77,33 @@ class LazyMcpRuntime:
         self._budgets: Any = None
         self._inbox: Any = None
         self._mcp_tasks: Any = None
+
+    @property
+    def session_role(self) -> str:
+        """Return server-pinned session role (never caller-mutable)."""
+        return self._session_role
+
+    def _decide_policy(self, action: Any, ctx: Any) -> Any:
+        broker = self.ensure_broker()
+        okf_path = self._db_path.parent / "okf.sqlite3"
+        if not okf_path.exists():
+            return broker.decide(action, ctx)
+        from raildeck.contracts import BlastRadius, Decision, DecisionOutcome
+        from raildeck.governance.crystallizer import decide_with_crystallized
+        from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
+
+        try:
+            with CrystallizedRuleStore(okf_path) as store:
+                rules = store.list_rules()
+        except Exception as exc:  # noqa: BLE001
+            return Decision(
+                outcome=DecisionOutcome.DENY,
+                reason=f"Fail-closed crystallized rule store error: {exc}",
+                rule_id="CRYSTALLIZED:FAIL_CLOSED_ERROR",
+                blast_radius=BlastRadius.CRITICAL,
+                enforcement_tier=ctx.enforcement_tier,
+            )
+        return decide_with_crystallized(action, ctx, rules, broker=broker)
 
     def ensure_broker(self) -> Any:
         if self._broker is None:
@@ -109,10 +146,17 @@ class LazyMcpRuntime:
     ) -> Any:
         import raildeck.contracts as rc
 
-        paths = [str(p) for p in (arguments.get("target_paths") or []) if isinstance(p, str) and p]
-        caller_path = arguments.get("caller_input_path")
-        if isinstance(caller_path, str) and caller_path.strip():
-            paths.append(caller_path)
+        paths: list[str] = []
+        # `propose_action` and `check_policy` are read-only policy dry-run simulators whose
+        # `target_paths` argument describes the hypothetical action being evaluated, not a
+        # filesystem path accessed by the simulator itself.
+        if tool_name not in {"propose_action", "check_policy"}:
+            paths = [
+                str(p) for p in (arguments.get("target_paths") or []) if isinstance(p, str) and p
+            ]
+            caller_path = arguments.get("caller_input_path")
+            if isinstance(caller_path, str) and caller_path.strip():
+                paths.append(caller_path)
         action = rc.ToolAction(
             tool_name=tool_name,
             effect=rc.ToolEffect(effect_str),
@@ -133,7 +177,7 @@ class LazyMcpRuntime:
             workspace_root=str(self.workspace_root),
             registered_tools=registered_tools,
         )
-        return self.ensure_broker().decide(action, ctx)
+        return self._decide_policy(action, ctx)
 
     def execute_tool(self, name: str, args: dict[str, Any], budget_bytes: int) -> dict[str, Any]:
         self.ensure()
@@ -184,6 +228,7 @@ class LazyMcpRuntime:
             args,
             self.workspace_root,
             packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
+            session_role=self._session_role,
         )
 
     def _workflow_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -303,7 +348,7 @@ class LazyMcpRuntime:
                 workspace_root=str(self.workspace_root),
                 registered_tools=_CANONICAL_POLICY_TOOLS - HUMAN_ONLY_FORBIDDEN_TOOLS,
             )
-            return dict(self._broker.decide(action, ctx).model_dump(mode="json"))
+            return dict(self._decide_policy(action, ctx).model_dump(mode="json"))
         run_id = str(args["run_id"])
         task_id = str(args["task_id"]) if args.get("task_id") else None
         s = self._budgets.summarize(run_id, task_id=task_id)
@@ -320,11 +365,59 @@ class LazyMcpRuntime:
         }
         if name == "breaker_status":
             sample = args.get("sample_error")
-            out["tripped"] = False
+            out.update(self._query_breaker_state(run_id, task_id))
             out["normalized_signature"] = (
                 normalize_failure_signature(str(sample)) if isinstance(sample, str) else None
             )
         return out
+
+    def _query_breaker_state(self, run_id: str, task_id: str | None) -> dict[str, Any]:
+        from raildeck.contracts import RDK_FAILURE_SIGNATURE_CUTOFF
+
+        params: tuple[Any, ...] = (run_id,) if task_id is None else (run_id, task_id)
+        task_clause = "" if task_id is None else " AND task_id = ?"
+        sig_rows = self._db.query_all(
+            "SELECT failure_signature, COUNT(*) AS cnt FROM attempts "
+            f"WHERE run_id = ?{task_clause} "
+            "AND failure_signature IS NOT NULL AND failure_signature != '' "
+            "GROUP BY failure_signature",
+            params,
+        )
+        sig_counts = {str(r["failure_signature"]): int(r["cnt"]) for r in sig_rows}
+        tripped_sigs = sorted(
+            sig for sig, cnt in sig_counts.items() if cnt >= RDK_FAILURE_SIGNATURE_CUTOFF
+        )
+        evt_rows = self._db.query_all(
+            "SELECT event_type, payload_json FROM outbox "
+            f"WHERE run_id = ?{task_clause} "
+            "AND event_type IN ('breaker.tripped', 'task.validation_committed')",
+            params,
+        )
+        breaker_events = 0
+        for row in evt_rows:
+            if str(row["event_type"]) == "breaker.tripped":
+                breaker_events += 1
+                continue
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict) and bool(payload.get("breaker_tripped")):
+                breaker_events += 1
+        failed_rows = self._db.query_all(
+            f"SELECT task_id FROM tasks WHERE run_id = ?{task_clause} AND state = 'failed'",
+            params,
+        )
+        failed_tasks = [str(r["task_id"]) for r in failed_rows]
+        tripped = bool(breaker_events > 0 or tripped_sigs or failed_tasks)
+        return {
+            "tripped": tripped,
+            "failure_signature_cutoff": RDK_FAILURE_SIGNATURE_CUTOFF,
+            "failure_signatures": sig_counts,
+            "tripped_signatures": tripped_sigs,
+            "breaker_events": breaker_events,
+            "failed_tasks": failed_tasks,
+        }
 
     def _evidence_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import EvidenceAuthority, EvidenceRecord
@@ -427,10 +520,21 @@ class LazyMcpRuntime:
                 "count": len(msgs),
                 "messages": [m.model_dump(mode="json") for m in msgs],
             }
+        direction = str(args["direction"]).strip()
+        sender = str(args["sender"]).strip()
+        if direction.lower() == "manager_to_agent":
+            raise PermissionError(
+                "MCP agent sessions are forbidden from sending 'manager_to_agent' messages"
+            )
+        sender_root = sender.lower().split(":", maxsplit=1)[0].split("/", maxsplit=1)[0].strip()
+        if sender_root in _RESERVED_INBOX_SENDERS:
+            raise PermissionError(
+                f"MCP agent sessions cannot spoof reserved sender {sender!r}"
+            )
         msg = InboxMessage(
             message_id=f"msg_{secrets.token_hex(8)}",
             run_id=run_id,
-            sender=str(args["sender"]),
+            sender=sender,
             recipient=str(args["recipient"]),
             direction=args["direction"],
             kind=args["kind"],
@@ -458,7 +562,9 @@ class LazyMcpRuntime:
             }
         if uri.startswith(("raildeck://playbook/", "raildeck://skill/")):
             return read_playbook_resource(
-                uri, packs_loader=lambda: mcp_catalog.load_optional_packs_catalog()
+                uri,
+                packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
+                session_role=self._session_role,
             )
         self.ensure()
         if uri.startswith("raildeck://evidence/"):

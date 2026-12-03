@@ -1,6 +1,11 @@
 {
   "version": 1,
   "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
     "beforeShellExecution": [
       {
         "command": "rdk-hook --harness cursor"
@@ -11,7 +16,27 @@
         "command": "rdk-hook --harness cursor"
       }
     ],
+    "beforeReadFile": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
     "afterFileEdit": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "afterShellExecution": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "afterMCPExecution": [
+      {
+        "command": "rdk-hook --harness cursor"
+      }
+    ],
+    "stop": [
       {
         "command": "rdk-hook --harness cursor"
       }

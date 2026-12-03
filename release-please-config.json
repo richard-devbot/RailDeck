@@ -22,6 +22,20 @@
           "jsonpath": "$.project.version"
         },
         {
+          "type": "generic",
+          "path": "src/raildeck/__init__.py"
+        },
+        {
+          "type": "toml",
+          "path": "packages/packs/pyproject.toml",
+          "jsonpath": "$.project.version"
+        },
+        {
+          "type": "toml",
+          "path": "packages/studio3d/pyproject.toml",
+          "jsonpath": "$.project.version"
+        },
+        {
           "type": "json",
           "path": "server.json",
           "jsonpath": "$.version"

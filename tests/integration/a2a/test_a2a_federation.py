@@ -546,7 +546,9 @@ async def test_two_repo_federation_r8_merged_dsse_and_tamper_rejection(tmp_path:
             merged.dsse_bundle, public_key_hex=coord_key.public_key_hex
         )
         assert offline_ok.ok and offline_ok.run_id == "rel-orders-v2"
-        assert "VERIFIED (Ed25519 DSSE)" in render_pr_badge(merged.dsse_bundle)
+        assert "VERIFIED (Ed25519 DSSE)" in render_pr_badge(
+            merged.dsse_bundle, public_key_hex=coord_key.public_key_hex
+        )
 
         # 4. 1-bit tamper on merged payload OR signature MUST fail offline verification!
         tampered_payload = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import tempfile
@@ -26,15 +27,21 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.governance import action_digest
-from raildeck.governance import broker as broker_mod
+from raildeck.governance.crystallizer import CrystallizedRule, decide_with_crystallized
+from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
 from raildeck.surfaces.hooks.adapters import (
     HARNESS_ADAPTERS,
+    LIFECYCLE_PHASES,
     HarnessAdapter,
     NormalizedHookEvent,
     extract_target_hosts,
     extract_target_paths,
     get_adapter,
     map_host_tool,
+)
+from raildeck.surfaces.hooks.lifecycle import (
+    emit_pre_tool_telemetry,
+    evaluate_lifecycle_event,
 )
 
 # Default builder-mode registered tools; GUI and unrecognized tools remain unregistered (#628).
@@ -124,10 +131,113 @@ class HookDedupStore:
 
 def _resolve_autonomy_level() -> AutonomyLevel:
     raw = os.environ.get("RDK_AUTONOMY_LEVEL")
-    # Empty string does not clobber default (#629).
+    # Empty string does not clobber default (#629); default to SUPERVISED_WRITES.
     if raw is None or not raw.strip():
-        return AutonomyLevel.AUTO_PILOT
+        return AutonomyLevel.SUPERVISED_WRITES
     return AutonomyLevel(raw.strip().lower())
+
+
+_PROJECT_MARKERS: tuple[str, ...] = (
+    ".git", ".raildeck", "pyproject.toml", "package.json", "Cargo.toml", "go.mod",
+)
+_PLUGIN_CWD_PARTS: frozenset[str] = frozenset({".gemini", ".claude", ".cursor"})
+_FORBIDDEN_SUBTREE_ROOTS: tuple[str, ...] = ("/etc", "/usr", "/System", "/Library")
+_FORBIDDEN_HOME_DOTDIRS: tuple[str, ...] = (
+    ".ssh", ".aws", ".gnupg", ".gemini", ".claude", ".config", ".kube", ".docker",
+)
+
+
+def _is_forbidden_workspace(candidate: Path) -> bool:
+    home = Path.home().resolve()
+    exact_forbidden = {Path("/").resolve(), Path("/var").resolve(), home}
+    if candidate in exact_forbidden:
+        return True
+    subtrees = [Path(raw) for raw in _FORBIDDEN_SUBTREE_ROOTS]
+    subtrees.extend(home / dot for dot in _FORBIDDEN_HOME_DOTDIRS)
+    for root in subtrees:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            continue
+        if candidate == resolved or candidate.is_relative_to(resolved):
+            return True
+    return False
+
+
+def _is_plugin_or_generic_cwd(base_cwd: Path) -> bool:
+    if os.environ.get("PLUGIN_ROOT", "").strip():
+        return True
+    if base_cwd in {Path.home().resolve(), Path("/").resolve()}:
+        return True
+    return any(part in _PLUGIN_CWD_PARTS for part in base_cwd.parts)
+
+
+def _has_project_marker(directory: Path) -> bool:
+    return any((directory / marker).exists() for marker in _PROJECT_MARKERS)
+
+
+def _is_project_directory(candidate: Path) -> bool:
+    if _has_project_marker(candidate):
+        return True
+    try:
+        children = list(itertools.islice(candidate.iterdir(), 64))
+    except OSError:
+        return False
+    for child in children:
+        if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+            continue
+        if _has_project_marker(child):
+            return True
+    return False
+
+
+def _resolve_effective_workspace(
+    explicit_workspace: Path | None,
+    payload_workspace: str | None,
+) -> Path:
+    if explicit_workspace is not None:
+        return explicit_workspace.resolve()
+    env_ws = os.environ.get("RDK_WORKSPACE_ROOT")
+    if env_ws is not None and env_ws.strip():
+        return Path(env_ws.strip()).resolve()
+    base_cwd = Path.cwd().resolve()
+    if not payload_workspace:
+        return base_cwd
+    try:
+        candidate = Path(payload_workspace).resolve()
+    except OSError:
+        return base_cwd
+    if not candidate.is_dir() or _is_forbidden_workspace(candidate):
+        return base_cwd
+    if candidate == base_cwd or candidate.is_relative_to(base_cwd):
+        return candidate
+    if _is_plugin_or_generic_cwd(base_cwd) and _is_project_directory(candidate):
+        return candidate
+    return base_cwd
+
+
+def _load_crystallized_rules(workspace_root: Path) -> tuple[CrystallizedRule, ...]:
+    okf_path = workspace_root / ".raildeck" / "okf.sqlite3"
+    if not okf_path.exists() and not okf_path.is_symlink():
+        return ()
+    with CrystallizedRuleStore(okf_path) as store:
+        return tuple(store.list_rules())
+
+
+def _adapt_rules_for_hook(
+    rules: tuple[CrystallizedRule, ...],
+    canonical_name: str,
+    raw_tool_name: str,
+) -> tuple[CrystallizedRule, ...]:
+    adapted: list[CrystallizedRule] = []
+    for rule in rules:
+        matches_alias = rule.tool_name not in {"*", canonical_name} and (
+            rule.tool_name == raw_tool_name or map_host_tool(rule.tool_name)[0] == canonical_name
+        )
+        adapted.append(
+            rule.model_copy(update={"tool_name": canonical_name}) if matches_alias else rule
+        )
+    return tuple(adapted)
 
 
 def _resolve_state_dir(state_dir: Path | None, workspace_root: Path) -> Path:
@@ -157,7 +267,11 @@ def _build_context(
     )
 
 
-def _hook_cache_digest(action: ToolAction, ctx: PolicyContext) -> str:
+def _hook_cache_digest(
+    action: ToolAction,
+    ctx: PolicyContext,
+    rules: tuple[CrystallizedRule, ...] = (),
+) -> str:
     return canonical_sha256(
         {
             "action_digest": action_digest(action),
@@ -169,6 +283,7 @@ def _hook_cache_digest(action: ToolAction, ctx: PolicyContext) -> str:
             "workspace_root": ctx.workspace_root,
             "registered_tools": ctx.registered_tools,
             "approved_digests": ctx.approved_digests,
+            "crystallized_rule_ids": tuple(rule.rule_id for rule in rules),
         }
     )
 
@@ -221,6 +336,8 @@ def _evaluate_pre_tool(
         call_id=event.call_id,
     )
     ctx = _build_context(event, adapter, workspace_root)
+    raw_rules = _load_crystallized_rules(workspace_root)
+    effective_rules = _adapt_rules_for_hook(raw_rules, canonical_name, event.raw_tool_name)
     dedup_store: HookDedupStore | None = None
     deduplicated = False
     decision: Decision | None = None
@@ -228,13 +345,16 @@ def _evaluate_pre_tool(
     if event.call_id:
         dedup_path = _resolve_state_dir(state_dir, workspace_root) / "hook_dedup.sqlite3"
         dedup_store = HookDedupStore(dedup_path)
-        cache_key = (event.session_id, event.call_id, _hook_cache_digest(action, ctx))
+        digest = _hook_cache_digest(action, ctx, effective_rules)
+        cache_key = (event.session_id, event.call_id, digest)
         decision = dedup_store.get(cache_key)
         deduplicated = decision is not None
     if decision is None:
-        decision = broker_mod.decide(action, ctx)
+        decision = decide_with_crystallized(action, ctx, effective_rules)
         if dedup_store is not None and cache_key is not None:
             dedup_store.put(cache_key, decision)
+    if not deduplicated:
+        emit_pre_tool_telemetry(workspace_root, event, decision)
     exit_code, stdout_payload = adapter.format_output(decision, "pre_tool")
     return HookResponse(
         exit_code=exit_code,
@@ -263,15 +383,11 @@ def evaluate_hook_payload(
             return fail_closed_response(harness, "Fail-closed: hook payload must be a JSON object.")
         adapter = get_adapter(harness)
         event = adapter.parse(validated_payload)
-        if event.phase in {"post_tool", "session_start", "stop"}:
-            decision = Decision(
-                outcome=DecisionOutcome.ALLOW,
-                reason=f"Passive hook phase '{event.phase}' recorded.",
-                rule_id="HOOK_LIFECYCLE_AUDIT",
-                blast_radius=BlastRadius.NONE,
-                enforcement_tier=adapter.enforcement_tier,
+        effective_ws = _resolve_effective_workspace(workspace_root, event.workspace_root)
+        if event.phase in LIFECYCLE_PHASES:
+            decision, exit_code, stdout_payload = evaluate_lifecycle_event(
+                event, adapter, effective_ws, validated_payload
             )
-            exit_code, stdout_payload = adapter.format_output(decision, event.phase)
             return HookResponse(
                 exit_code=exit_code,
                 stdout_payload=stdout_payload,
@@ -279,11 +395,6 @@ def evaluate_hook_payload(
                 deduplicated=False,
                 enforcement_tier=adapter.enforcement_tier,
             )
-        effective_ws = (
-            workspace_root
-            if workspace_root is not None
-            else (Path(event.workspace_root) if event.workspace_root else Path.cwd())
-        )
         return _evaluate_pre_tool(event, adapter, effective_ws, state_dir)
     except Exception as exc:  # noqa: BLE001
         return fail_closed_response(

@@ -380,7 +380,8 @@ def _record_kernel_promotion(
         att_path, (json.dumps(bundle, indent=2, sort_keys=True) + "\n").encode("utf-8"),
         readonly=False,
     )
-    return str(att_path), str(bundle["statementDigest"]), verify_flight_recorder_bundle(bundle).ok
+    verified = verify_flight_recorder_bundle(bundle, public_key_hex=key.public_key_hex).ok
+    return str(att_path), str(bundle["statementDigest"]), verified
 
 
 class SpeculativeArenaRunner:

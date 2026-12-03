@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -15,9 +16,20 @@ HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     ".github/workflows",
     ".raildeck/policy",
     ".raildeck/registries",
+    ".raildeck/kernel.sqlite3*",
+    ".raildeck/okf.sqlite3*",
+    ".raildeck/evidence",
+    ".raildeck/a2a_node_key.json",
+    ".raildeck/validators",
+    ".raildeck/state",
+    ".mcp.json",
+    ".claude.json",
+    ".codex/config.toml",
+    ".cursor/mcp.json",
+    ".gemini/antigravity/mcp_config.json",
 )
 
-# Host credential stores (read/write/exec/GUI hard-denied unless digest-approved).
+# Host credential stores and secret-bearing configs (blocked even on READ unless digest-approved).
 HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".ssh",
     ".aws",
@@ -29,11 +41,21 @@ HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".netrc",
     ".npmrc",
     ".pypirc",
+    ".git/config",
+    ".raildeck/a2a_node_key.json",
+    ".env",
+    ".env.*",
 )
 
-HOST_PROTECTED_PATTERNS: tuple[str, ...] = (
-    *HOST_GOVERNANCE_PATTERNS,
+# Paths blocked on READ (credential stores plus Raildeck's own SQLite governance databases).
+HOST_READ_PROTECTED_PATTERNS: tuple[str, ...] = (
     *HOST_CREDENTIAL_PATTERNS,
+    ".raildeck/kernel.sqlite3*",
+    ".raildeck/okf.sqlite3*",
+)
+
+HOST_PROTECTED_PATTERNS: tuple[str, ...] = tuple(
+    dict.fromkeys((*HOST_GOVERNANCE_PATTERNS, *HOST_CREDENTIAL_PATTERNS))
 )
 
 _GOV_SEQUENCES: tuple[tuple[str, ...], ...] = tuple(
@@ -41,6 +63,9 @@ _GOV_SEQUENCES: tuple[tuple[str, ...], ...] = tuple(
 )
 _CRED_SEQUENCES: tuple[tuple[str, ...], ...] = tuple(
     tuple(p.lower().split("/")) for p in HOST_CREDENTIAL_PATTERNS
+)
+_READ_PROTECTED_SEQUENCES: tuple[tuple[str, ...], ...] = tuple(
+    tuple(p.lower().split("/")) for p in HOST_READ_PROTECTED_PATTERNS
 )
 _ALL_SEQUENCES: tuple[tuple[str, ...], ...] = (*_GOV_SEQUENCES, *_CRED_SEQUENCES)
 
@@ -94,6 +119,16 @@ def _path_segments_lower(canonical_path: str) -> tuple[str, ...]:
     return tuple(part.lower() for part in cleaned.split("/") if part and part != ".")
 
 
+def _segment_matches(segment: str, pattern: str) -> bool:
+    if "*" in pattern or "?" in pattern:
+        return fnmatch.fnmatchcase(segment, pattern)
+    return segment == pattern
+
+
+def _window_matches(segments: tuple[str, ...], start: int, seq: tuple[str, ...]) -> bool:
+    return all(_segment_matches(segments[start + offset], pat) for offset, pat in enumerate(seq))
+
+
 def _matches_sequences(segments: tuple[str, ...], sequences: tuple[tuple[str, ...], ...]) -> bool:
     seg_len = len(segments)
     for seq in sequences:
@@ -101,7 +136,7 @@ def _matches_sequences(segments: tuple[str, ...], sequences: tuple[tuple[str, ..
         if seq_len > seg_len:
             continue
         for idx in range(seg_len - seq_len + 1):
-            if segments[idx : idx + seq_len] == seq:
+            if _window_matches(segments, idx, seq):
                 return True
     return False
 
@@ -138,6 +173,11 @@ def is_credential_path(raw_path: str, workspace_root: str | None = None) -> bool
     return _matches_protected(raw_path, workspace_root, _CRED_SEQUENCES)
 
 
+def is_read_protected_path(raw_path: str, workspace_root: str | None = None) -> bool:
+    """Return True if `raw_path` is forbidden even on READ (credentials + Raildeck DBs)."""
+    return _matches_protected(raw_path, workspace_root, _READ_PROTECTED_SEQUENCES)
+
+
 def _is_same_or_child(candidate: str, root: str) -> bool:
     cand = candidate.rstrip("/") or "/"
     base = root.rstrip("/") or "/"
@@ -161,7 +201,7 @@ def is_within_allowed_paths(
         return False
     roots = allowed_paths if allowed_paths else ((workspace_root,) if workspace_root else ())
     if not roots:
-        return True
+        return False
     for root in roots:
         try:
             norm_root = normalize_path(root, workspace_root=workspace_root)

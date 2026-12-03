@@ -501,6 +501,7 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
 
     server = RaildeckMcpServer(tmp_path, profile="hot-cold")
     app = StreamableHttpApp(server)
+    auth_hdr = {"Authorization": f"Bearer {app.auth_token}"}
     try:
         ping_body = json.dumps(_rpc("ping")).encode("utf-8")
         bad_host = app.handle_request("POST", "/mcp", {"Host": "evil.example:8765"}, ping_body)
@@ -509,15 +510,18 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
         bad_origin = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765", "Origin": "https://evil.example"},
+            {"Host": "127.0.0.1:8765", "Origin": "https://evil.example", **auth_hdr},
             ping_body,
         )
         assert bad_origin.status_code == 403
 
+        unauth = app.handle_request("POST", "/mcp", {"Host": "127.0.0.1:8765"}, ping_body)
+        assert unauth.status_code == 401
+
         r1 = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765"},
+            {"Host": "127.0.0.1:8765", **auth_hdr},
             json.dumps(_rpc("initialize", req_id=1)).encode("utf-8"),
         )
         assert r1.status_code == 200
@@ -534,7 +538,12 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
         r2 = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sid1, "Accept": "text/event-stream"},
+            {
+                "Host": "127.0.0.1:8765",
+                "Mcp-Session-Id": sid1,
+                "Accept": "text/event-stream",
+                **auth_hdr,
+            },
             disc_body,
         )
         assert r2.status_code == 200
@@ -547,7 +556,7 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
         r3 = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sid1},
+            {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sid1, **auth_hdr},
             call_body,
         )
         assert r3.status_code == 200
@@ -557,7 +566,7 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
         r4 = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765"},
+            {"Host": "127.0.0.1:8765", **auth_hdr},
             json.dumps(_rpc("tools/list", req_id=4)).encode("utf-8"),
         )
         assert r4.status_code == 200
@@ -565,7 +574,10 @@ async def test_streamable_http_sessions_reset_and_loopback_guards(tmp_path: Path
         assert len(json.loads(r4.body)["result"]["tools"]) == 5
 
         r5 = app.handle_request(
-            "DELETE", "/mcp", {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sid1}, b""
+            "DELETE",
+            "/mcp",
+            {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sid1, **auth_hdr},
+            b"",
         )
         assert r5.status_code == 204
     finally:
@@ -688,11 +700,12 @@ async def test_discover_names_limit_exclusivity_and_http_session_hygiene(tmp_pat
         assert bad["error"]["code"] == JSONRPC_INVALID_PARAMS
 
         app = StreamableHttpApp(server, session_pool_bound=2)
+        auth_hdr = {"Authorization": f"Bearer {app.auth_token}"}
         # Invalid JSON-RPC payloads must NOT persist zombie sessions.
         invalid = app.handle_request(
             "POST",
             "/mcp",
-            {"Host": "127.0.0.1:8765"},
+            {"Host": "127.0.0.1:8765", **auth_hdr},
             json.dumps({"not": "jsonrpc"}).encode("utf-8"),
         )
         assert invalid.status_code == 200
@@ -703,11 +716,16 @@ async def test_discover_names_limit_exclusivity_and_http_session_hygiene(tmp_pat
         ping = json.dumps(_rpc("ping")).encode("utf-8")
         sids: list[str] = []
         for _ in range(3):
-            resp = app.handle_request("POST", "/mcp", {"Host": "127.0.0.1:8765"}, ping)
+            resp = app.handle_request(
+                "POST", "/mcp", {"Host": "127.0.0.1:8765", **auth_hdr}, ping
+            )
             sids.append(resp.headers["Mcp-Session-Id"])
         assert app.session_count == 2
         stale = app.handle_request(
-            "POST", "/mcp", {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sids[0]}, ping
+            "POST",
+            "/mcp",
+            {"Host": "127.0.0.1:8765", "Mcp-Session-Id": sids[0], **auth_hdr},
+            ping,
         )
         assert stale.status_code == 404
 
