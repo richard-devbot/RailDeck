@@ -5,8 +5,6 @@ from raildeck.surfaces.hooks.adapters import (
     LIFECYCLE_PHASES,
     HarnessAdapter,
     NormalizedHookEvent,
-    extract_target_hosts,
-    extract_target_paths,
     get_adapter,
     map_host_tool,
 )
@@ -31,6 +29,11 @@ from raildeck.surfaces.hooks.manifests import (
     format_hook_command,
     list_harness_hook_events,
 )
+from raildeck.surfaces.hooks.shell_scan import (
+    detect_shell_obfuscation,
+    extract_target_hosts,
+    extract_target_paths,
+)
 
 __all__ = [
     "DEFAULT_HOOK_REGISTERED_TOOLS",
@@ -42,6 +45,7 @@ __all__ = [
     "HookResponse",
     "NormalizedHookEvent",
     "build_harness_hooks_payload",
+    "detect_shell_obfuscation",
     "emit_hook_outbox",
     "evaluate_hook_payload",
     "evaluate_lifecycle_event",

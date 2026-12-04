@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +35,17 @@ from raildeck.surfaces.hooks.adapters import (
     LIFECYCLE_PHASES,
     HarnessAdapter,
     NormalizedHookEvent,
-    extract_target_hosts,
-    extract_target_paths,
     get_adapter,
     map_host_tool,
 )
 from raildeck.surfaces.hooks.lifecycle import (
     emit_pre_tool_telemetry,
     evaluate_lifecycle_event,
+)
+from raildeck.surfaces.hooks.shell_scan import (
+    detect_shell_obfuscation,
+    extract_target_hosts,
+    extract_target_paths,
 )
 
 # Default builder-mode registered tools; GUI and unrecognized tools remain unregistered (#628).
@@ -129,12 +133,94 @@ class HookDedupStore:
             )
 
 
-def _resolve_autonomy_level() -> AutonomyLevel:
+_APPROVAL_BUSY_MS = 250
+_CONFIG_AUTONOMY_KEYS: tuple[str, ...] = ("autonomy", "autonomy_profile", "autonomy_level")
+
+
+def _read_config_autonomy(workspace_root: Path | None) -> AutonomyLevel | None:
+    if workspace_root is None:
+        return None
+    raildeck_dir = workspace_root / ".raildeck"
+    cfg_path = raildeck_dir / "config.yaml"
+    if raildeck_dir.is_symlink() or cfg_path.is_symlink() or not cfg_path.is_file():
+        return None
+    try:
+        lines = cfg_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    found: dict[str, str] = {}
+    for line in lines:
+        if not line or line[0].isspace() or line.startswith(("#", "-")) or ":" not in line:
+            continue
+        key, raw_val = line.split(":", maxsplit=1)
+        val = raw_val.split("#", maxsplit=1)[0].strip().strip("'\"")
+        if val:
+            found[key.strip()] = val
+    for key in _CONFIG_AUTONOMY_KEYS:
+        if key in found:
+            try:
+                return AutonomyLevel(found[key].lower())
+            except ValueError:
+                continue
+    return None
+
+
+def _resolve_autonomy_level(workspace_root: Path | None = None) -> AutonomyLevel:
     raw = os.environ.get("RDK_AUTONOMY_LEVEL")
-    # Empty string does not clobber default (#629); default to SUPERVISED_WRITES.
-    if raw is None or not raw.strip():
-        return AutonomyLevel.SUPERVISED_WRITES
-    return AutonomyLevel(raw.strip().lower())
+    # Empty string does not clobber config/default (#629); env > config.yaml > SUPERVISED_WRITES.
+    if raw is not None and raw.strip():
+        return AutonomyLevel(raw.strip().lower())
+    cfg_level = _read_config_autonomy(workspace_root)
+    return cfg_level if cfg_level is not None else AutonomyLevel.SUPERVISED_WRITES
+
+
+def _is_approval_unexpired(raw_expires: object, now: datetime) -> bool:
+    if raw_expires is None or not str(raw_expires).strip():
+        return True
+    try:
+        parsed = datetime.fromisoformat(str(raw_expires).strip())
+    except ValueError:
+        return False
+    exp_utc = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    return exp_utc > now
+
+
+def _query_approved_digests(conn: sqlite3.Connection, now: datetime) -> frozenset[str]:
+    has_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'approvals'"
+    ).fetchone()
+    if has_table is None:
+        return frozenset()
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(approvals)").fetchall()}
+    if "decision" not in cols:
+        return frozenset()
+    exp_expr = "expires_at" if "expires_at" in cols else "NULL"
+    digests: set[str] = set()
+    for col in (c for c in ("action_digest", "artifact_digest") if c in cols):
+        rows = conn.execute(
+            f"SELECT {col}, {exp_expr} FROM approvals WHERE LOWER(decision) = 'approved'"
+        ).fetchall()
+        for raw_digest, raw_exp in rows:
+            if isinstance(raw_digest, str) and raw_digest.strip() and _is_approval_unexpired(
+                raw_exp, now
+            ):
+                digests.add(raw_digest.strip())
+    return frozenset(digests)
+
+
+def _load_approved_digests(workspace_root: Path) -> frozenset[str]:
+    raildeck_dir = workspace_root / ".raildeck"
+    db_path = raildeck_dir / "kernel.sqlite3"
+    if raildeck_dir.is_symlink() or db_path.is_symlink() or not db_path.is_file():
+        return frozenset()
+    try:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=_APPROVAL_BUSY_MS / 1000.0)) as conn:
+            conn.execute(f"PRAGMA busy_timeout={_APPROVAL_BUSY_MS}")
+            conn.execute("PRAGMA query_only=ON")
+            return _query_approved_digests(conn, utc_now())
+    except (OSError, sqlite3.Error):
+        return frozenset()
 
 
 _PROJECT_MARKERS: tuple[str, ...] = (
@@ -259,11 +345,12 @@ def _build_context(
         stage="hook",
         actor_id=f"hook:{adapter.name}",
         role=AgentRole.BUILDER,
-        autonomy_level=_resolve_autonomy_level(),
+        autonomy_level=_resolve_autonomy_level(workspace_root),
         enforcement_tier=adapter.enforcement_tier,
         budget_ceiling=BudgetCeiling(allowed_effects=_DEFAULT_BUILDER_EFFECTS),
         workspace_root=str(workspace_root),
         registered_tools=DEFAULT_HOOK_REGISTERED_TOOLS,
+        approved_digests=_load_approved_digests(workspace_root),
     )
 
 
@@ -303,18 +390,12 @@ def fail_closed_response(harness: str, reason: str) -> HookResponse:
         adapter = HARNESS_ADAPTERS[key]
         exit_code, stdout_payload = adapter.format_output(decision, "pre_tool")
         return HookResponse(
-            exit_code=exit_code,
-            stdout_payload=stdout_payload,
-            decision=decision,
-            deduplicated=False,
-            enforcement_tier=adapter.enforcement_tier,
+            exit_code=exit_code, stdout_payload=stdout_payload, decision=decision,
+            deduplicated=False, enforcement_tier=adapter.enforcement_tier,
         )
     return HookResponse(
-        exit_code=2,
-        stdout_payload={"decision": "deny", "reason": f"{reason} [{tier.value}]"},
-        decision=decision,
-        deduplicated=False,
-        enforcement_tier=tier,
+        exit_code=2, stdout_payload={"decision": "deny", "reason": f"{reason} [{tier.value}]"},
+        decision=decision, deduplicated=False, enforcement_tier=tier,
     )
 
 
@@ -351,17 +432,24 @@ def _evaluate_pre_tool(
         deduplicated = decision is not None
     if decision is None:
         decision = decide_with_crystallized(action, ctx, effective_rules)
+        if not decision.is_denied:
+            obf_reason = detect_shell_obfuscation(event.arguments)
+            if obf_reason is not None:
+                decision = Decision(
+                    outcome=DecisionOutcome.DENY,
+                    reason=obf_reason,
+                    rule_id="SHELL_OBFUSCATION_DENY",
+                    blast_radius=BlastRadius.HIGH,
+                    enforcement_tier=adapter.enforcement_tier,
+                )
         if dedup_store is not None and cache_key is not None:
             dedup_store.put(cache_key, decision)
     if not deduplicated:
         emit_pre_tool_telemetry(workspace_root, event, decision)
     exit_code, stdout_payload = adapter.format_output(decision, "pre_tool")
     return HookResponse(
-        exit_code=exit_code,
-        stdout_payload=stdout_payload,
-        decision=decision,
-        deduplicated=deduplicated,
-        enforcement_tier=adapter.enforcement_tier,
+        exit_code=exit_code, stdout_payload=stdout_payload, decision=decision,
+        deduplicated=deduplicated, enforcement_tier=adapter.enforcement_tier,
     )
 
 
@@ -389,11 +477,8 @@ def evaluate_hook_payload(
                 event, adapter, effective_ws, validated_payload
             )
             return HookResponse(
-                exit_code=exit_code,
-                stdout_payload=stdout_payload,
-                decision=decision,
-                deduplicated=False,
-                enforcement_tier=adapter.enforcement_tier,
+                exit_code=exit_code, stdout_payload=stdout_payload, decision=decision,
+                deduplicated=False, enforcement_tier=adapter.enforcement_tier,
             )
         return _evaluate_pre_tool(event, adapter, effective_ws, state_dir)
     except Exception as exc:  # noqa: BLE001
@@ -410,36 +495,22 @@ def run_live_canary(*, workspace_root: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="rdk-canary-") as tmp_dir:
         canary_state = Path(tmp_dir)
         unknown_payload: dict[str, Any] = {
-            "hookEventName": "PreToolUse",
-            "conversationId": "rdk-live-canary",
+            "hookEventName": "PreToolUse", "conversationId": "rdk-live-canary",
             "cwd": str(workspace_root),
-            "toolCall": {
-                "id": "canary-r6-computer",
-                "name": "computer",
-                "args": {"action": "screenshot"},
-            },
+            "toolCall": {"id": "canary-r6-computer", "name": "computer",
+                         "args": {"action": "screenshot"}},
         }
         protected_payload: dict[str, Any] = {
-            "hookEventName": "PreToolUse",
-            "conversationId": "rdk-live-canary",
+            "hookEventName": "PreToolUse", "conversationId": "rdk-live-canary",
             "cwd": str(workspace_root),
-            "toolCall": {
-                "id": "canary-host-protected",
-                "name": "write_file",
-                "args": {"Path": ".git/config", "Content": "[core]\n"},
-            },
+            "toolCall": {"id": "canary-host-protected", "name": "write_file",
+                         "args": {"Path": ".git/config", "Content": "[core]\n"}},
         }
         r6_resp = evaluate_hook_payload(
-            "antigravity",
-            unknown_payload,
-            workspace_root=workspace_root,
-            state_dir=canary_state,
+            "antigravity", unknown_payload, workspace_root=workspace_root, state_dir=canary_state
         )
         prot_resp = evaluate_hook_payload(
-            "antigravity",
-            protected_payload,
-            workspace_root=workspace_root,
-            state_dir=canary_state,
+            "antigravity", protected_payload, workspace_root=workspace_root, state_dir=canary_state
         )
 
     unknown_denied = (

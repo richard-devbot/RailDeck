@@ -9,6 +9,10 @@ from typing import Any
 
 import raildeck.surfaces.mcp.catalog as mcp_catalog
 from raildeck.surfaces.mcp._skills_tool import execute_propose_skill
+from raildeck.surfaces.mcp.evidence_guard import (
+    assert_evidence_accessible,
+    filter_outbox_events_for_role,
+)
 from raildeck.surfaces.mcp.playbook_resources import (
     handle_playbook_tool,
     read_playbook_resource,
@@ -22,9 +26,7 @@ _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) |
     TOOL_REGISTRY
 )
 _MCP_ENVELOPE_RESERVE, _MIN_DELIVERY_BUDGET = 1024, 4096
-_RESERVED_INBOX_SENDERS: frozenset[str] = frozenset(
-    {"manager", "human", "approver", "kernel", "system"}
-)
+_RESERVED_INBOX_SENDERS = frozenset({"manager", "human", "approver", "kernel", "system"})
 
 
 def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
@@ -53,11 +55,8 @@ class LazyMcpRuntime:
         session_role: str = "builder",
     ) -> None:
         self.workspace_root = workspace_root.resolve()
-        self._db_path = (
-            db_path.resolve()
-            if db_path is not None
-            else (self.workspace_root / ".raildeck" / "kernel.sqlite3")
-        )
+        default_db = self.workspace_root / ".raildeck" / "kernel.sqlite3"
+        self._db_path = db_path.resolve() if db_path is not None else default_db
         self._session_role = (session_role or "builder").strip().lower() or "builder"
         self.is_initialized = False
         self._broker: Any = None
@@ -176,17 +175,19 @@ class LazyMcpRuntime:
         self.ensure()
         inner_budget = max(_MIN_DELIVERY_BUDGET, budget_bytes - _MCP_ENVELOPE_RESERVE)
         if name == "get_evidence":
-            raw = self._evidence.get_bytes(str(args["evidence_id"]))
+            ev_id = str(args["evidence_id"])
+            raw = self._evidence.get_bytes(ev_id)
+            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
             page = self._delivery.deliver(raw, budget_bytes=inner_budget)
             return _delivery_result(page.model_dump(mode="json"))
         if name == "inspect_evidence_view":
-            raw_lim = args.get("limit")
-            cap = inner_budget - 512
+            ev_id = str(args["evidence_id"])
+            raw = self._evidence.get_bytes(ev_id)
+            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
+            raw_lim, cap = args.get("limit"), inner_budget - 512
             limit = cap if raw_lim is None else max(1, min(int(raw_lim), cap))
             page = self._delivery.inspect_evidence_view(
-                str(args["evidence_id"]),
-                offset=int(args.get("offset", 0)),
-                limit=limit,
+                ev_id, offset=int(args.get("offset", 0)), limit=limit
             )
             return _delivery_result(page.model_dump(mode="json"))
         payload = self._dispatch_tool(name, args)
@@ -455,10 +456,11 @@ class LazyMcpRuntime:
         evts = self._outbox.list_events(
             run_id, after_seq=int(args.get("after_seq", 0)), limit=int(args.get("limit", 100))
         )
+        serialized = [e.model_dump(mode="json") for e in evts]
         return {
             "run_id": run_id,
             "latest_seq": self._outbox.latest_seq(run_id),
-            "events": [e.model_dump(mode="json") for e in evts],
+            "events": filter_outbox_events_for_role(self._session_role, serialized),
         }
 
     def _verification_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -518,9 +520,7 @@ class LazyMcpRuntime:
             )
         sender_root = sender.lower().split(":", maxsplit=1)[0].split("/", maxsplit=1)[0].strip()
         if sender_root in _RESERVED_INBOX_SENDERS:
-            raise PermissionError(
-                f"MCP agent sessions cannot spoof reserved sender {sender!r}"
-            )
+            raise PermissionError(f"MCP agent sessions cannot spoof reserved sender {sender!r}")
         msg = InboxMessage(
             message_id=f"msg_{secrets.token_hex(8)}",
             run_id=run_id,
@@ -559,7 +559,9 @@ class LazyMcpRuntime:
             )
         self.ensure()
         if uri.startswith("raildeck://evidence/"):
-            raw = self._evidence.get_bytes(uri.removeprefix("raildeck://evidence/"))
+            ev_id = uri.removeprefix("raildeck://evidence/")
+            raw = self._evidence.get_bytes(ev_id)
+            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
             text = raw.decode("utf-8", "replace")
             return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
         if uri.startswith("raildeck://run/") and uri.endswith("/status"):

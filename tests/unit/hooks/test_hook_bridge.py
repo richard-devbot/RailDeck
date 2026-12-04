@@ -179,7 +179,7 @@ def test_gemini_cli_before_after_and_fail_closed_ask(
     assert allow_resp.stdout_payload["decision"] == "allow"
 
     monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "supervised_writes")
-    ask_as_deny = evaluate_hook_payload(
+    ask_resp = evaluate_hook_payload(
         "gemini-cli",
         {
             "hook_event_name": "BeforeTool",
@@ -192,7 +192,24 @@ def test_gemini_cli_before_after_and_fail_closed_ask(
         workspace_root=tmp_path,
         state_dir=state,
     )
-    assert ask_as_deny.stdout_payload["decision"] == "deny"
+    assert ask_resp.exit_code == 0
+    assert ask_resp.stdout_payload["decision"] == "ask"
+    assert "RDK_AUTONOMY_LEVEL=auto_pilot" in ask_resp.stdout_payload["reason"]
+    deny_resp = evaluate_hook_payload(
+        "gemini-cli",
+        {
+            "hook_event_name": "BeforeTool",
+            "session_id": "gem-1",
+            "tool_use_id": "g-3",
+            "tool_name": "write_file",
+            "tool_input": {"path": ".git/config"},
+            "cwd": str(tmp_path),
+        },
+        workspace_root=tmp_path,
+        state_dir=state,
+    )
+    assert deny_resp.exit_code == 2
+    assert deny_resp.stdout_payload["decision"] == "deny"
     monkeypatch.delenv("RDK_AUTONOMY_LEVEL")
 
     after_resp = evaluate_hook_payload(

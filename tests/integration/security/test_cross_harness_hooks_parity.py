@@ -512,6 +512,7 @@ def test_codex_all_10_native_events_and_hook_specific_output(
 
 def test_antigravity_synthesized_subagent_telemetry_and_no_db_creation(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A. Workspace WITHOUT .raildeck/kernel.sqlite3 MUST stay 100% untouched.
     clean_ws = tmp_path / "non-raildeck"
@@ -535,7 +536,9 @@ def test_antigravity_synthesized_subagent_telemetry_and_no_db_creation(
         assert resp.exit_code == 0
     assert list(clean_ws.iterdir()) == []
 
-    # B. Workspace WITH existing .raildeck/kernel.sqlite3 emits redacted subagent lifecycle events.
+    # B. Workspace WITH existing .raildeck/kernel.sqlite3 emits redacted subagent lifecycle events
+    #    once subagent spawning is allowed (auto_pilot or approved_digest).
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "auto_pilot")
     ws = tmp_path / "raildeck-ws"
     ws.mkdir()
     db_path = _seed_kernel(ws, run_id="run-ag-sub")

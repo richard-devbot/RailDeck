@@ -24,9 +24,9 @@ from raildeck.governance.secrets import SecretRedactor
 from raildeck.surfaces.hooks.adapters import (
     HarnessAdapter,
     NormalizedHookEvent,
-    extract_target_paths,
     map_host_tool,
 )
+from raildeck.surfaces.hooks.shell_scan import extract_target_paths
 
 _TELEMETRY_BUSY_MS = 250
 _TERMINAL_STATES = ("succeeded", "completed", "done", "failed", "cancelled")
@@ -220,15 +220,11 @@ def write_compact_handoff(
     redactor = SecretRedactor()
     snapshot, _ = redactor.redact_data(
         {
-            "schema_version": 1,
-            "workspace_root": str(workspace_root),
-            "session_id": event.session_id,
-            "harness": event.harness,
+            "schema_version": 1, "workspace_root": str(workspace_root),
+            "session_id": event.session_id, "harness": event.harness,
             "trigger": _first_text(raw_payload, ("trigger", "compact_trigger", "reason")) or "auto",
-            "active_runs": summary["active_runs"],
-            "pending_gates": summary["pending_gates"],
-            "incomplete_tasks": summary["incomplete_tasks"],
-            "timestamp": utc_now().isoformat(),
+            "active_runs": summary["active_runs"], "pending_gates": summary["pending_gates"],
+            "incomplete_tasks": summary["incomplete_tasks"], "timestamp": utc_now().isoformat(),
         }
     )
     try:
@@ -286,17 +282,12 @@ def emit_pre_tool_telemetry(
         map_host_tool(event.raw_tool_name) if event.raw_tool_name else ("unknown", None)
     )
     return emit_hook_outbox(
-        workspace_root,
-        event_type,
-        event.session_id,
+        workspace_root, event_type, event.session_id,
         {
-            "harness": event.harness,
-            "call_id": event.call_id,
-            "raw_tool_name": event.raw_tool_name,
-            "canonical_tool": canonical,
+            "harness": event.harness, "call_id": event.call_id,
+            "raw_tool_name": event.raw_tool_name, "canonical_tool": canonical,
             "effect": effect.value if effect is not None else "unknown",
-            "outcome": decision.outcome.value,
-            "rule_id": decision.rule_id,
+            "outcome": decision.outcome.value, "rule_id": decision.rule_id,
             "reason": _truncate(decision.reason, 256),
             "target_paths": list(extract_target_paths(event.arguments))[:16],
         },
@@ -335,10 +326,8 @@ def _format_block(harness: str, reason: str, *, ag_mode: str) -> tuple[int, dict
             return (0, {"decision": "continue", "reason": reason})
         return (
             0,
-            {
-                "injectSteps": [{"errorMessage": {"userMessage": reason}}],
-                "terminationBehavior": "terminate",
-            },
+            {"injectSteps": [{"errorMessage": {"userMessage": reason}}],
+             "terminationBehavior": "terminate"},
         )
     if harness == "claude-code" and ag_mode == "prompt":
         return (2, {"decision": "block", "reason": reason, "continue": False, "stopReason": reason})
@@ -362,15 +351,10 @@ def _handle_session_start(
     gates = summary["pending_gates"]
     tasks = summary["incomplete_tasks"]
     emit_hook_outbox(
-        workspace_root,
-        "hook.session_start",
-        event.session_id,
+        workspace_root, "hook.session_start", event.session_id,
         {
-            "harness": event.harness,
-            "session_id": event.session_id,
-            "active_runs": len(runs),
-            "pending_gates": len(gates),
-            "incomplete_tasks": len(tasks),
+            "harness": event.harness, "session_id": event.session_id,
+            "active_runs": len(runs), "pending_gates": len(gates), "incomplete_tasks": len(tasks),
         },
     )
     decision = _allow_decision(adapter.enforcement_tier, "session_start")
@@ -386,29 +370,39 @@ def _handle_session_start(
     return (decision, code, body)
 
 
+def _optional_int(payload: Mapping[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        val = payload.get(key)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    return None
+
+
 def _handle_user_prompt(
     event: NormalizedHookEvent,
     adapter: HarnessAdapter,
     workspace_root: Path,
     raw_payload: Mapping[str, Any],
 ) -> tuple[Decision, int, dict[str, Any]]:
+    if event.raw_event_name.strip().lower() in {"preinvocation", "pre_invocation"}:
+        inv_num = _optional_int(raw_payload, "invocationNum", "invocation_num")
+        if inv_num is not None and inv_num > 1:
+            return (_allow_decision(adapter.enforcement_tier, "user_prompt_submit"), 0, {})
     prompt_text = _first_text(
         raw_payload, ("prompt", "user_prompt", "userPrompt", "lastUserInput", "message", "text")
     )
     redacted_prompt, matches = SecretRedactor().redact_with_matches(prompt_text)
-    hard_hit = bool(set(matches) & _HARD_BLOCK_PROMPT_SECRETS)
-    strict_hit = bool(matches) and _env_flag("RDK_HOOK_BLOCK_PROMPT_SECRETS")
-    blocked = hard_hit or strict_hit
+    blocked = bool(set(matches) & _HARD_BLOCK_PROMPT_SECRETS) or (
+        bool(matches) and _env_flag("RDK_HOOK_BLOCK_PROMPT_SECRETS")
+    )
     emit_hook_outbox(
         workspace_root,
         "hook.user_prompt",
         event.session_id,
         {
-            "harness": event.harness,
-            "session_id": event.session_id,
+            "harness": event.harness, "session_id": event.session_id,
             "prompt_preview": _truncate(redacted_prompt, 256),
-            "secret_categories": list(matches),
-            "blocked": blocked,
+            "secret_categories": list(matches), "blocked": blocked,
         },
     )
     if blocked:
@@ -418,11 +412,8 @@ def _handle_user_prompt(
             f"Remove raw secrets before submitting. [{adapter.enforcement_tier.value}]"
         )
         decision = Decision(
-            outcome=DecisionOutcome.DENY,
-            reason=reason,
-            rule_id="PROMPT_SECRET_BLOCKED",
-            blast_radius=BlastRadius.HIGH,
-            enforcement_tier=adapter.enforcement_tier,
+            outcome=DecisionOutcome.DENY, reason=reason, rule_id="PROMPT_SECRET_BLOCKED",
+            blast_radius=BlastRadius.HIGH, enforcement_tier=adapter.enforcement_tier,
         )
         code, body = _format_block(adapter.name, reason, ag_mode="prompt")
         return (decision, code, body)
@@ -450,16 +441,12 @@ def _handle_stop(
     incomplete = query_kernel_summary(workspace_root)["incomplete_tasks"] if enforce_gate else []
     blocked = bool(incomplete)
     emit_hook_outbox(
-        workspace_root,
-        "hook.stop",
-        event.session_id,
+        workspace_root, "hook.stop", event.session_id,
         {
-            "harness": event.harness,
-            "session_id": event.session_id,
+            "harness": event.harness, "session_id": event.session_id,
             "termination_reason": termination_reason,
             "fully_idle": bool(fully_idle) if isinstance(fully_idle, bool) else None,
-            "loop_guard_active": loop_guard,
-            "blocked": blocked,
+            "loop_guard_active": loop_guard, "blocked": blocked,
         },
     )
     if blocked:
@@ -469,11 +456,8 @@ def _handle_stop(
             f"[{adapter.enforcement_tier.value}]"
         )
         decision = Decision(
-            outcome=DecisionOutcome.DENY,
-            reason=reason,
-            rule_id="STOP_GATE_INCOMPLETE_TASKS",
-            blast_radius=BlastRadius.LOW,
-            enforcement_tier=adapter.enforcement_tier,
+            outcome=DecisionOutcome.DENY, reason=reason, rule_id="STOP_GATE_INCOMPLETE_TASKS",
+            blast_radius=BlastRadius.LOW, enforcement_tier=adapter.enforcement_tier,
         )
         code, body = _format_block(adapter.name, reason, ag_mode="stop")
         return (decision, code, body)
@@ -521,6 +505,12 @@ def _build_audit_payload(
             "target_paths": list(extract_target_paths(event.arguments))[:16],
         })
         return ("hook.post_tool", base)
+    if event.phase == "post_invocation":
+        base.update({
+            "invocation_num": _optional_int(raw_payload, "invocationNum", "invocation_num"),
+            "initial_num_steps": _optional_int(raw_payload, "initialNumSteps", "initial_num_steps"),
+        })
+        return ("hook.post_invocation", base)
     if event.phase == "post_tool_failure":
         base.update({
             "call_id": event.call_id, "raw_tool_name": event.raw_tool_name,

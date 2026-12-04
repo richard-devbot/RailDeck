@@ -92,9 +92,8 @@ def _read_outbox(db_path: Path) -> list[tuple[str, dict[str, Any]]]:
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "read_board", "post_message", "swarm", "swarm_wait", "update_steps", "update_focus",
-        "manage_task", "manage_subagents", "invoke_subagent", "define_subagent", "send_message",
-        "ask_question", "list_plugin_accounts", "schedule", "search_marketplace",
+        "read_board", "swarm_wait", "update_steps", "update_focus",
+        "ask_question", "list_plugin_accounts", "search_marketplace",
         "list_resources", "read_resource", "read_terminal", "list_dir", "find_by_name",
         "grep_search", "view_file", "view_file_outline", "view_code_item", "command_status",
     ],
@@ -125,9 +124,8 @@ def test_bug_a_antigravity_coordination_and_read_tools_allowed(
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "TodoRead", "TodoWrite", "Task", "TaskCreate", "TaskUpdate", "TaskList",
-        "TaskGet", "AskUserQuestion", "Agent", "NotebookRead", "EnterPlanMode",
-        "ExitPlanMode", "Skill",
+        "TodoRead", "TaskList", "TaskGet", "AskUserQuestion", "NotebookRead",
+        "EnterPlanMode", "ExitPlanMode", "Skill",
     ],
 )
 def test_bug_a_claude_cursor_codex_coordination_tools_allowed(

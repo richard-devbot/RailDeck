@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
-import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -26,15 +24,11 @@ _TOOL_GROUPS: tuple[tuple[str, ToolEffect, tuple[str, ...]], ...] = (
             "read", "read_file", "Read", "view_file", "view_file_outline", "view_code_item",
             "grep", "Grep", "grep_search", "glob", "Glob", "find_by_name",
             "list_dir", "ls", "LS", "beforeReadFile",
-            # Antigravity built-in coordination & read-only tools:
-            "read_board", "post_message", "swarm", "swarm_wait", "update_steps", "update_focus",
-            "manage_task", "manage_subagents", "invoke_subagent", "define_subagent",
-            "send_message", "ask_question", "list_plugin_accounts", "schedule",
-            "search_marketplace", "list_resources", "read_resource", "read_terminal",
-            "command_status",
-            # Claude Code / Cursor / Codex built-in coordination & read-only tools:
-            "TodoRead", "TodoWrite", "Task", "TaskCreate", "TaskUpdate", "TaskList",
-            "TaskGet", "AskUserQuestion", "Agent", "NotebookRead",
+            # Genuinely read-only / UI-status tools across harnesses:
+            "read_board", "swarm_wait", "update_steps", "update_focus",
+            "ask_question", "list_plugin_accounts", "search_marketplace",
+            "list_resources", "read_resource", "read_terminal", "command_status",
+            "TodoRead", "TaskList", "TaskGet", "AskUserQuestion", "NotebookRead",
             "EnterPlanMode", "ExitPlanMode", "Skill",
         ),
     ),
@@ -45,6 +39,9 @@ _TOOL_GROUPS: tuple[tuple[str, ToolEffect, tuple[str, ...]], ...] = (
             "write", "write_file", "edit_file", "Write", "Edit", "MultiEdit", "NotebookEdit",
             "write_to_file", "replace_file_content", "multi_replace_file_content",
             "apply_patch", "str_replace_editor", "delete_file",
+            # Cross-agent messaging & mutating task-tracking tools:
+            "post_message", "send_message", "manage_task",
+            "TodoWrite", "TaskCreate", "TaskUpdate",
         ),
     ),
     (
@@ -53,6 +50,9 @@ _TOOL_GROUPS: tuple[tuple[str, ToolEffect, tuple[str, ...]], ...] = (
         (
             "exec", "run_command", "Bash", "bash", "terminal", "shell",
             "execute_command", "run_shell_command", "send_command_input",
+            # Agent-spawning, workflow, scheduling & dynamic MCP invocation tools:
+            "invoke_subagent", "define_subagent", "swarm", "schedule", "manage_subagents",
+            "Agent", "Task", "run_workflow", "call_mcp_tool",
         ),
     ),
     (
@@ -75,54 +75,10 @@ _TOOL_MAP: dict[str, tuple[str, ToolEffect]] = {
     for alias in aliases
 }
 
-_PATH_SCALAR_KEYS: tuple[str, ...] = (
-    "Path", "path", "file_path", "filePath", "target_file", "TargetFile",
-    "TargetPath", "target_path", "AbsolutePath", "absolute_path",
-    "DirectoryPath", "directory_path", "SearchPath", "search_path",
-    "notebook_path", "notebookPath", "NotebookPath",
-    "filename", "file", "destination", "dest", "source", "src",
-)
-_PATH_LIST_KEYS: tuple[str, ...] = ("paths", "Paths", "files", "Files", "target_paths")
-_CMD_KEYS: tuple[str, ...] = ("command", "CommandLine", "cmd", "command_line", "script")
-_PATCH_KEYS: tuple[str, ...] = ("patch", "diff", "input", "raw_patch", "patch_text", "patchText")
-_URL_KEYS: tuple[str, ...] = ("url", "Url", "URL", "uri", "endpoint")
-_HOST_KEYS: tuple[str, ...] = ("host", "Host", "hostname", "Hostname")
-
-_REDIR_OPS: frozenset[str] = frozenset({">", ">>", "<", "<>", ">|", "&>", "&>>"})
-_SHELL_OPS: frozenset[str] = frozenset({";", "&", "&&", "|", "||", "(", ")", *_REDIR_OPS})
-_SCHEME_URL_RE = re.compile(r"(?:https?|ftp|sftp|wss?)://[^\s'\"`<>|;()]+", re.IGNORECASE)
-_ENV_HOME_RE = re.compile(r"^(?:\$\{?(?:HOME|USERPROFILE)\}?|%USERPROFILE%)([\\/])", re.IGNORECASE)
-_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
-_PATCH_CODEX_RE = re.compile(r"^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+?)\s*$")
-_PATCH_MOVE_RE = re.compile(r"^\*\*\*\s+Move\s+to:\s*(.+?)\s*$")
-_PATCH_UNIFIED_RE = re.compile(r"^(?:---|\+\+\+)\s+(.+?)(?:\t.*)?$")
-_PATCH_DIFF_GIT_RE = re.compile(r"^diff\s+--git\s+a/(.+?)\s+b/(.+?)\s*$")
-_PATCH_RENAME_RE = re.compile(r"^(?:rename|copy)\s+(?:from|to)\s+(.+?)\s*$")
-_PROTECTED_SUBSTR_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])"
-    r"(?:(?:~|\$\{?(?:HOME|USERPROFILE)\}?|%USERPROFILE%|[A-Za-z]:)[\\/])?"
-    r"(?:\.git(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.github[\\/]workflows(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.raildeck(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.ssh(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.aws(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.gnupg(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.kube(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.gemini[\\/](?:config|antigravity[\\/]mcp_config\.json)(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.config[\\/]gh(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"\.docker[\\/]config\.json|"
-    r"\.codex[\\/]config\.toml|"
-    r"\.cursor[\\/]mcp\.json|"
-    r"\.mcp\.json|\.claude\.json|\.netrc|\.npmrc|\.pypirc|"
-    r"\.env(?:\.[A-Za-z0-9_.-]+)?)"
-    r"(?=$|[\s'\"`<>|;(),:\]}])",
-    re.IGNORECASE,
-)
-
 LIFECYCLE_PHASES: frozenset[str] = frozenset({
     "session_start", "user_prompt_submit", "permission_request", "post_tool",
-    "post_tool_failure", "notification", "subagent_start", "subagent_stop",
-    "pre_compact", "stop", "session_end",
+    "post_tool_failure", "post_invocation", "notification", "subagent_start",
+    "subagent_stop", "pre_compact", "stop", "session_end",
 })
 
 
@@ -156,163 +112,6 @@ def map_host_tool(raw_name: str) -> tuple[str, ToolEffect]:
         return ("read", ToolEffect.READ)
     # Fail-closed (#628): never map unknown tools to a safe default or registered alias.
     return (cleaned, ToolEffect.EXEC)
-
-
-def _append_unique(items: list[str], seen: set[str], value: str) -> None:
-    stripped = value.strip()
-    if stripped and stripped not in seen:
-        seen.add(stripped)
-        items.append(stripped)
-
-
-def _normalize_shell_candidate(raw: str) -> str:
-    cleaned = raw.strip().rstrip(",;")
-    if cleaned.startswith("@"):
-        cleaned = cleaned[1:]
-    return _ENV_HOME_RE.sub(r"~\1", cleaned)
-
-
-def _looks_like_shell_path(cand: str, after_redir: bool) -> bool:
-    if not cand or cand in {".", "..", "/dev/null"} or _SCHEME_URL_RE.match(cand):
-        return False
-    if after_redir:
-        return cand[0] not in ";&|<>()"
-    if cand.startswith(("~", "/", "./", "../")) or _WIN_DRIVE_RE.match(cand):
-        return True
-    return "/" in cand or "\\" in cand or (cand.startswith(".") and len(cand) > 1)
-
-
-def _unwrap_shell_token(token: str, after_redir: bool) -> list[str]:
-    if token in _SHELL_OPS:
-        return []
-    if token.startswith("-"):
-        if "=" in token:
-            return [token.split("=", maxsplit=1)[1]]
-        if "@" in token:
-            return [token.split("@", maxsplit=1)[1]]
-        return []
-    if "=" in token and not after_redir:
-        lhs, rhs = token.split("=", maxsplit=1)
-        return [rhs, token] if ("/" in lhs or "\\" in lhs) else [rhs]
-    return [token]
-
-
-def _scan_protected_substrings(text: str, paths: list[str], seen: set[str]) -> None:
-    for match in _PROTECTED_SUBSTR_RE.finditer(text):
-        cand = _normalize_shell_candidate(match.group(0))
-        if cand:
-            _append_unique(paths, seen, cand)
-
-
-def _extract_shell_paths(cmd: str, paths: list[str], seen: set[str]) -> None:
-    _scan_protected_substrings(cmd, paths, seen)
-    try:
-        lexer = shlex.shlex(cmd, posix=True, punctuation_chars=";&|<>()")
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:
-        # Fail closed on unparseable shell quoting: also scan quote-stripped text.
-        _scan_protected_substrings(re.sub(r"['\"]", "", cmd), paths, seen)
-        return
-    after_redir = False
-    for tok in tokens:
-        if tok in _REDIR_OPS:
-            after_redir = True
-            continue
-        if tok in _SHELL_OPS:
-            after_redir = False
-            continue
-        for raw_cand in _unwrap_shell_token(tok, after_redir):
-            cand = _normalize_shell_candidate(raw_cand)
-            if _looks_like_shell_path(cand, after_redir):
-                _append_unique(paths, seen, cand)
-        after_redir = False
-
-
-def _clean_diff_path(raw: str, *, strip_ab: bool) -> str | None:
-    cleaned = raw.strip().strip('"').strip("'")
-    if not cleaned or cleaned == "/dev/null":
-        return None
-    if strip_ab and (cleaned.startswith("a/") or cleaned.startswith("b/")):
-        cleaned = cleaned[2:]
-    return cleaned if cleaned and cleaned != "/dev/null" else None
-
-
-def _extract_patch_paths(patch_text: str, paths: list[str], seen: set[str]) -> None:
-    for line in patch_text.splitlines():
-        codex_m = _PATCH_CODEX_RE.match(line) or _PATCH_MOVE_RE.match(line)
-        if codex_m:
-            cand = _clean_diff_path(codex_m.group(1), strip_ab=False)
-            if cand:
-                _append_unique(paths, seen, cand)
-            continue
-        uni_m = _PATCH_UNIFIED_RE.match(line)
-        if uni_m:
-            cand = _clean_diff_path(uni_m.group(1), strip_ab=True)
-            if cand:
-                _append_unique(paths, seen, cand)
-            continue
-        git_m = _PATCH_DIFF_GIT_RE.match(line)
-        if git_m:
-            for grp in (git_m.group(1), git_m.group(2)):
-                cand = _clean_diff_path(grp, strip_ab=False)
-                if cand:
-                    _append_unique(paths, seen, cand)
-            continue
-        ren_m = _PATCH_RENAME_RE.match(line)
-        if ren_m:
-            cand = _clean_diff_path(ren_m.group(1), strip_ab=False)
-            if cand:
-                _append_unique(paths, seen, cand)
-
-
-def extract_target_paths(arguments: Mapping[str, Any]) -> tuple[str, ...]:
-    """Extract target file/directory paths from path keys, shell commands, and patch diffs."""
-    paths: list[str] = []
-    seen: set[str] = set()
-    for key in _PATH_SCALAR_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str):
-            _append_unique(paths, seen, val)
-    for key in _PATH_LIST_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, list):
-            for entry in val:
-                if isinstance(entry, str):
-                    _append_unique(paths, seen, entry)
-    for key in _CMD_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str) and val.strip():
-            _extract_shell_paths(val, paths, seen)
-    for key in _PATCH_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str) and val.strip():
-            _extract_patch_paths(val, paths, seen)
-    return tuple(paths)
-
-
-def extract_target_hosts(arguments: Mapping[str, Any]) -> tuple[str, ...]:
-    """Extract target hostnames from URL/host tool arguments and shell command URLs."""
-    hosts: list[str] = []
-    seen: set[str] = set()
-    for key in _HOST_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str):
-            _append_unique(hosts, seen, val)
-    for key in _URL_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str) and val.strip():
-            hostname = urlparse(val.strip()).hostname
-            if hostname:
-                _append_unique(hosts, seen, hostname)
-    for key in _CMD_KEYS:
-        val = arguments.get(key)
-        if isinstance(val, str) and val.strip():
-            for match in _SCHEME_URL_RE.finditer(val):
-                hostname = urlparse(match.group(0)).hostname
-                if hostname:
-                    _append_unique(hosts, seen, hostname)
-    return tuple(hosts)
 
 
 def _first_str(payload: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -498,8 +297,11 @@ def _format_claude_code(decision: Decision, phase: str) -> tuple[int, dict[str, 
 def _format_gemini_cli(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:
     if phase in LIFECYCLE_PHASES:
         return (0, {})
-    mapped = "allow" if decision.outcome is DecisionOutcome.ALLOW else "deny"
-    return (0, {"decision": mapped, "reason": _format_reason(decision)})
+    reason = _format_reason(decision)
+    if decision.outcome is DecisionOutcome.ASK and "RDK_AUTONOMY_LEVEL=auto_pilot" not in reason:
+        reason = f"{reason} Approve via Hub or set RDK_AUTONOMY_LEVEL=auto_pilot."
+    exit_code = 2 if decision.outcome is DecisionOutcome.DENY else 0
+    return (exit_code, {"decision": decision.outcome.value, "reason": reason})
 
 
 def _format_codex(decision: Decision, phase: str) -> tuple[int, dict[str, Any]]:
@@ -526,7 +328,15 @@ def _format_opencode(decision: Decision, phase: str) -> tuple[int, dict[str, Any
     if phase in LIFECYCLE_PHASES:
         return (0, {"allow": True})
     allow = decision.outcome is DecisionOutcome.ALLOW
-    body = {"allow": allow, "decision": decision.outcome.value, "reason": _format_reason(decision)}
+    reason = _format_reason(decision)
+    if decision.outcome is DecisionOutcome.ASK and "approval required" not in reason.lower():
+        reason = (
+            f"Approval required (ask): {reason} "
+            "Approve via Hub or set RDK_AUTONOMY_LEVEL=auto_pilot."
+        )
+    elif decision.outcome is DecisionOutcome.DENY and "denied" not in reason.lower():
+        reason = f"Denied: {reason}"
+    body = {"allow": allow, "decision": decision.outcome.value, "reason": reason}
     return (0, body)
 
 
