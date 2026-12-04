@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
 import os
@@ -262,6 +263,12 @@ async def _read_http_request(
     return method, path, headers, body
 
 
+async def _safe_write(writer: asyncio.StreamWriter, data: bytes) -> None:
+    with contextlib.suppress(ConnectionError, OSError):
+        writer.write(data)
+        await writer.drain()
+
+
 def _build_http_bytes(
     status: str,
     content_type: str,
@@ -372,24 +379,28 @@ class StreamableHttpApp:
                 resp = HttpResponse(400, "Bad Request", "text/plain", b"Bad request", {})
             else:
                 resp = self.handle_request(*parsed)
-            writer.write(resp.to_wire_bytes())
-            await writer.drain()
+            await _safe_write(writer, resp.to_wire_bytes())
         except TimeoutError:
-            writer.write(_build_http_bytes("408 Request Timeout", "text/plain", b"Request timeout"))
-            await writer.drain()
+            await _safe_write(
+                writer, _build_http_bytes("408 Request Timeout", "text/plain", b"Request timeout")
+            )
         except asyncio.LimitOverrunError:
-            writer.write(
+            await _safe_write(
+                writer,
                 _build_http_bytes(
                     "431 Request Header Fields Too Large", "text/plain", b"Headers too large"
-                )
+                ),
             )
-            await writer.drain()
         except (asyncio.IncompleteReadError, ValueError):
-            writer.write(_build_http_bytes("400 Bad Request", "text/plain", b"Malformed request"))
-            await writer.drain()
+            await _safe_write(
+                writer, _build_http_bytes("400 Bad Request", "text/plain", b"Malformed request")
+            )
+        except ConnectionError:
+            pass
         finally:
             writer.close()
-            await writer.wait_closed()
+            with contextlib.suppress(ConnectionError, OSError):
+                await writer.wait_closed()
 
     def handle_request(
         self,
@@ -479,6 +490,8 @@ class StreamableHttpApp:
                 for item in [*notifications, response]
             ]
             return HttpResponse(200, "OK", "text/event-stream", "".join(frames).encode(), extra)
+        if notifications:
+            extra["X-Raildeck-Notifications-Dropped"] = str(len(notifications))
         return HttpResponse(
             200,
             "OK",

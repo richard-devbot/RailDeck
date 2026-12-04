@@ -39,8 +39,8 @@ _HTML_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; "
-        "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
+        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
+        "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -141,8 +141,7 @@ def _build_env_notification_pump(db: KernelDatabase, outbox: Any) -> Any | None:
 
     channels: list[notif.NotificationChannel] = []
     pairs = (
-        (slack, notif.SlackWebhookChannel),
-        (teams, notif.TeamsWebhookChannel),
+        (slack, notif.SlackWebhookChannel), (teams, notif.TeamsWebhookChannel),
         (discord, notif.DiscordWebhookChannel),
     )
     for url, cls in pairs:
@@ -212,21 +211,17 @@ class HubServer:
         auth: hub_auth.HubAuthManager | None = None, db: KernelDatabase | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
-        if db is not None:
-            self.db, self._owns_db = db, False
-        else:
-            default_db = self.workspace_root / ".raildeck" / "kernel.sqlite3"
-            target = db_path.resolve() if db_path else default_db
-            self.db, self._owns_db = KernelDatabase(target), True
+        default_db = self.workspace_root / ".raildeck" / "kernel.sqlite3"
+        self.db = db if db is not None else KernelDatabase(db_path.resolve() if db_path else default_db)  # noqa: E501
+        self._owns_db = db is None
         self.stores = hub_steer.SteeringStores.from_db(self.db)
         self.auth = auth if auth is not None else hub_auth.HubAuthManager()
         self.event_hub = hub_ws.EventHub()
+        self._bound_base_url: str = "http://127.0.0.1:8770"
         self._outbox_poll_interval: float = 1.0
         self._read_timeout_seconds: float = _HTTP_READ_TIMEOUT_SECONDS
         self._published_seqs: set[int] = set()
-        self.notification_pump: Any | None = _build_env_notification_pump(
-            self.db, self.stores.outbox
-        )
+        self.notification_pump: Any | None = _build_env_notification_pump(self.db, self.stores.outbox)  # noqa: E501
         self.router = RouteTable()
         self._register_core_routes()
         self.discovered_route_modules = hub_routes.discover_routes(self.router)
@@ -244,12 +239,15 @@ class HubServer:
         r.add("POST", "/api/steer/{action}", _route_steer, auth_tier="approver")
         r.add("POST", "/api/approvals/decide", _route_approvals_decide, auth_tier="approver")
 
+    @property
+    def bound_base_url(self) -> str:
+        return self._bound_base_url
+
     def issue_launch_code(self) -> str:
         """Issue a single-use CLI launch code for Tier 1 login."""
         return self.auth.issue_launch_code()
 
     def close(self) -> None:
-        """Close the underlying SQLite database if owned by this HubServer."""
         if self._owns_db:
             self.db.close()
 
@@ -347,11 +345,9 @@ class HubServer:
                 await writer.wait_closed()
 
     def _start_bg_tasks(self) -> tuple[asyncio.Task[None], asyncio.Task[None] | None]:
-        iv = self._outbox_poll_interval
+        iv, pump = self._outbox_poll_interval, self.notification_pump
         tail = asyncio.create_task(_tail_outbox_loop(self, iv))
-        pump = self.notification_pump
-        pump_task = asyncio.create_task(_notification_pump_loop(pump, iv)) if pump else None
-        return tail, pump_task
+        return tail, asyncio.create_task(_notification_pump_loop(pump, iv)) if pump else None
 
     async def start_tcp_server(self, host: str = "127.0.0.1", port: int = 8770) -> RunningHubServer:
         """Start an async loopback-only TCP server."""
@@ -359,6 +355,8 @@ class HubServer:
             raise ValueError(f"HubServer requires loopback host, got {host!r}")
         srv = await asyncio.start_server(self.handle_client, host=host, port=port)
         bound_port = int(srv.sockets[0].getsockname()[1]) if srv.sockets else port
+        display = f"[{host}]" if ":" in host else host
+        self._bound_base_url = f"http://{display}:{bound_port}"
         tail, pump_task = self._start_bg_tasks()
         return RunningHubServer(
             self, srv, host=host, port=bound_port,

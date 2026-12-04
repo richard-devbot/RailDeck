@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import tempfile
 from collections.abc import Mapping
 from contextlib import closing
@@ -30,12 +31,21 @@ from raildeck.surfaces.hooks.shell_scan import extract_target_paths
 
 _TELEMETRY_BUSY_MS = 250
 _TERMINAL_STATES = ("succeeded", "completed", "done", "failed", "cancelled")
-_HARD_BLOCK_PROMPT_SECRETS: frozenset[str] = frozenset({"pem_private_key", "ed25519_seed_hex"})
+_HARD_BLOCK_PROMPT_SECRETS: frozenset[str] = frozenset({
+    "pem_private_key", "ed25519_seed_hex", "openai_anthropic_key", "github_token",
+    "aws_access_key", "google_api_key", "slack_token", "url_credentials",
+})
 _CANARY_SESSION_ID = "rdk-live-canary"
 
 
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _debug_hook_error(context: str, exc: Exception) -> None:
+    if _env_flag("RDK_HOOK_DEBUG"):
+        msg = SecretRedactor().redact(f"[rdk-hook] {context}: {type(exc).__name__}: {exc}\n")
+        sys.stderr.write(msg)
 
 
 def _first_text(payload: Mapping[str, Any], keys: tuple[str, ...]) -> str:
@@ -120,7 +130,8 @@ def emit_hook_outbox(
                 ),
             )
             return True
-    except Exception:  # noqa: BLE001
+    except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
+        _debug_hook_error("emit_hook_outbox", exc)
         return False
 
 
@@ -196,7 +207,8 @@ def query_kernel_summary(workspace_root: Path) -> dict[str, list[dict[str, str]]
                     }
                     for r in inbox_rows
                 )
-    except Exception:  # noqa: BLE001
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        _debug_hook_error("query_kernel_summary", exc)
         return empty
     return empty
 
@@ -240,7 +252,8 @@ def write_compact_handoff(
                 os.unlink(tmp_name)
             raise
         return target
-    except Exception:  # noqa: BLE001
+    except (OSError, TypeError, ValueError) as exc:
+        _debug_hook_error("write_compact_handoff", exc)
         return None
 
 
@@ -392,8 +405,9 @@ def _handle_user_prompt(
         raw_payload, ("prompt", "user_prompt", "userPrompt", "lastUserInput", "message", "text")
     )
     redacted_prompt, matches = SecretRedactor().redact_with_matches(prompt_text)
-    blocked = bool(set(matches) & _HARD_BLOCK_PROMPT_SECRETS) or (
-        bool(matches) and _env_flag("RDK_HOOK_BLOCK_PROMPT_SECRETS")
+    blocked = not _env_flag("RDK_HOOK_ALLOW_PROMPT_SECRETS") and (
+        bool(set(matches) & _HARD_BLOCK_PROMPT_SECRETS)
+        or (bool(matches) and _env_flag("RDK_HOOK_BLOCK_PROMPT_SECRETS"))
     )
     emit_hook_outbox(
         workspace_root,

@@ -70,6 +70,7 @@ class GoalVerifyOptions:
     max_iterations: int = 3
     workspace_dir: Path | None = None
     step_callback: rl.GoalStepCallback | None = None
+    allow_simulated: bool = False
 @dataclass(frozen=True)
 class PipelineRunOutcome:
     """Complete auditable outcome emitted after starting or resuming a Raildeck run."""
@@ -90,7 +91,7 @@ class PipelineRunOutcome:
     stage_contexts: dict[str, rs.StageContext] = field(default_factory=dict)
     def to_dict(self) -> dict[str, Any]:
         sh, rp, rel = self.self_hardening, self.recovery_plan, self.release_receipt
-        return {
+        out: dict[str, Any] = {
             "ok": self.state is not rc.TaskState.FAILED, "run_id": self.run_id, "mode": self.mode,
             "state": self.state.value, "profile": self.profile, "express": self.express,
             "task_count": len(self.tasks), "suspended_tasks": list(self.suspended_tasks),
@@ -103,6 +104,15 @@ class PipelineRunOutcome:
             "self_hardening": sh.to_dict() if sh else None,
             "recovery_plan": rp.to_dict() if rp else None,
         }
+        if self.mode == "llm":
+            out["tool_scope"] = "read_only (fs.read)"
+        if self.state is rc.TaskState.INPUT_REQUIRED and self.mode == "external":
+            out["next_action"] = (
+                "external harness handoff pending — submit work via MCP inbox_send "
+                "(kind='harness_submission') or 'rdk hub', then run "
+                f"'rdk run resume {self.run_id}' (or use '--mode dry-run' for local simulation)."
+            )
+        return out
 
 def _detect_stage_command_checks(
     ws: Path, cfg: ResumeRunOptions
@@ -479,9 +489,11 @@ class PipelineDriver:
             gp.evidence_present(min_count=1), gp.sod_clean()]
         preds.extend(gp.command_exit_zero(c, name=f"check_cmd_{i}")
                      for i, c in enumerate(opts.check_commands, 1))
-        spec = rl.GoalSpec(opts.goal_id or f"goal_{run_id}", run_id, tuple(preds),
-                           workspace_dir=opts.workspace_dir or Path(run.workspace_root),
-                           max_iterations=opts.max_iterations)
+        spec = rl.GoalSpec(
+            opts.goal_id or f"goal_{run_id}", run_id, tuple(preds),
+            workspace_dir=opts.workspace_dir or Path(run.workspace_root),
+            max_iterations=opts.max_iterations, allow_simulated=opts.allow_simulated,
+        )
         gv = rl.GoalVerifier(self.db, ev, decisions=self.decisions, outbox=self.outbox)
         return await gv.verify_until_met(spec, step_callback=opts.step_callback,
                                          max_iterations=opts.max_iterations)

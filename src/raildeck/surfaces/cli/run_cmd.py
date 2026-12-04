@@ -50,8 +50,12 @@ def _print_outcome_lines(data: dict[str, Any]) -> list[str]:
         f"usage: events={usage.get('total_events', 0)} priced={usage.get('priced_events', 0)} "
         f"unpriced={usage.get('unpriced_events', 0)} cost_usd={usage.get('total_cost_usd', '0')}",
     ]
+    if data.get("tool_scope"):
+        lines.append(f"tool_scope: {data['tool_scope']}")
     if data.get("suspended_tasks"):
         lines.append(f"suspended: {', '.join(data['suspended_tasks'])}")
+    if data.get("next_action"):
+        lines.append(f"next: {data['next_action']}")
     if data.get("release_receipt"):
         rel = data["release_receipt"]
         lines.append(
@@ -153,6 +157,7 @@ def _handle_goal_verify(args: argparse.Namespace) -> int:
         check_commands=cmds,
         max_iterations=int(args.max_iter),
         workspace_dir=args.workspace.resolve() if args.workspace is not None else None,
+        allow_simulated=bool(args.allow_simulated),
     )
     try:
         with drv_mod.PipelineDriver(db_path) as driver:
@@ -192,7 +197,15 @@ def _register_run_subcommands(run_sub: Any) -> None:
     st.add_argument("--objective", required=True, help="Operator objective for the run.")
     st.add_argument("--profile", choices=_PROFILES, default="business-flex", help="Profile name.")
     st.add_argument("--express", action="store_true", help="Run 7-task express DAG.")
-    st.add_argument("--mode", choices=_MODES, default="external", help="Execution mode.")
+    st.add_argument(
+        "--mode",
+        choices=_MODES,
+        default="external",
+        help=(
+            "Execution mode: external (host harness execution), "
+            "llm (read-only analysis with fs.read), dry-run (local deterministic simulation)."
+        ),
+    )
     st.add_argument("--run-id", default=None, help="Optional explicit run ID.")
     st.add_argument("--self-harden", action="store_true", help="Run SelfHardeningLoop after run.")
     _add_db_json_flags(st)
@@ -206,7 +219,10 @@ def _register_run_subcommands(run_sub: Any) -> None:
         "--mode",
         choices=_MODES,
         default=None,
-        help="Execution mode (defaults to the run's persisted mode or external).",
+        help=(
+            "Execution mode (defaults to persisted mode or external): external (host harness "
+            "execution), llm (read-only analysis with fs.read), dry-run (local simulation)."
+        ),
     )
     res.add_argument("--self-harden", action="store_true", help="Run SelfHardeningLoop after run.")
     _add_db_json_flags(res)
@@ -231,6 +247,11 @@ def _register_goal_subcommands(goal_sub: Any) -> None:
     )
     ver.add_argument("--max-iter", type=int, default=3, help="Max verification iterations.")
     ver.add_argument("--goal-id", default=None, help="Optional explicit goal identifier.")
+    ver.add_argument(
+        "--allow-simulated",
+        action="store_true",
+        help="Allow simulated dry-run approvals (dryrun-*) to satisfy sod_clean.",
+    )
     _add_db_json_flags(ver)
     ver.set_defaults(handler=_handle_goal_verify)
 

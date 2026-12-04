@@ -1,4 +1,11 @@
-"""Pure-Python RFC 8032 Ed25519 signing and verification (zero external dependencies)."""
+"""Pure-Python RFC 8032 Ed25519 signing and verification (zero external dependencies).
+
+Scalar multiplication uses a fixed 256-iteration branchless Montgomery ladder with
+arithmetic conditional swaps to eliminate secret-dependent Python control-flow
+branching. Note that Python's arbitrary-precision big-integer arithmetic is not
+hardware constant-time; deployments requiring hardware side-channel resistance
+should delegate signing to a native constant-time library or HSM.
+"""
 
 from __future__ import annotations
 
@@ -72,16 +79,33 @@ def _point_add(p1: _Point, p2: _Point) -> _Point:
     return ((e * f) % _P, (g * h) % _P, (f * g) % _P, (e * h) % _P)
 
 
+def _cswap(bit: int, p0: _Point, p1: _Point) -> tuple[_Point, _Point]:
+    mask = -(bit & 1)
+    x0, y0, z0, t0 = p0
+    x1, y1, z1, t1 = p1
+    dx = (x0 ^ x1) & mask
+    dy = (y0 ^ y1) & mask
+    dz = (z0 ^ z1) & mask
+    dt = (t0 ^ t1) & mask
+    return (
+        (x0 ^ dx, y0 ^ dy, z0 ^ dz, t0 ^ dt),
+        (x1 ^ dx, y1 ^ dy, z1 ^ dz, t1 ^ dt),
+    )
+
+
 def _point_mul(scalar: int, pt: _Point) -> _Point:
-    acc = _NEUTRAL
-    addend = pt
-    k = scalar
-    while k > 0:
-        if k & 1:
-            acc = _point_add(acc, addend)
-        addend = _point_add(addend, addend)
-        k >>= 1
-    return acc
+    r0: _Point = _NEUTRAL
+    r1: _Point = pt
+    swap = 0
+    for i in range(255, -1, -1):
+        bit = (scalar >> i) & 1
+        swap ^= bit
+        r0, r1 = _cswap(swap, r0, r1)
+        swap = bit
+        r1 = _point_add(r0, r1)
+        r0 = _point_add(r0, r0)
+    r0, r1 = _cswap(swap, r0, r1)
+    return r0
 
 
 def _point_encode(pt: _Point) -> bytes:

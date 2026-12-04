@@ -69,12 +69,18 @@ async def _login_cookie(hub: HubServer) -> str:
     return pair
 
 
+def _csrf(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock(hub: HubServer, cookie: str, principal_id: str, secret: str) -> str:
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": _HOST, "cookie": cookie},
+            {"host": _HOST, "cookie": cookie, "x-raildeck-csrf": _csrf(hub, cookie)},
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -350,11 +356,18 @@ async def test_skills_api_auth_and_toctou_tamper_guards(tmp_path: Path) -> None:
         assert r_no_tok.status_code == 403
 
         # Agent identity ("orchestrator") forbidden -> 403.
+        csrf = _csrf(hub, cookie)
         agent_tok = await _unlock(hub, cookie, "orchestrator", "orch-pw")
+        agent_hdrs = {
+            "host": _HOST,
+            "cookie": cookie,
+            "x-raildeck-csrf": csrf,
+            APPROVE_TOKEN_HEADER: agent_tok,
+        }
         r_agent = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/approve",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: agent_tok},
+                agent_hdrs,
                 body=json.dumps({"expected_sha256": orig_sha}).encode("utf-8"),
             )
         )
@@ -362,10 +375,16 @@ async def test_skills_api_auth_and_toctou_tamper_guards(tmp_path: Path) -> None:
 
         # Wrong expected_sha256 -> 409.
         human_tok = await _unlock(hub, cookie, "alice", "alice-pw")
+        human_hdrs = {
+            "host": _HOST,
+            "cookie": cookie,
+            "x-raildeck-csrf": csrf,
+            APPROVE_TOKEN_HEADER: human_tok,
+        }
         r_bad_sha = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/approve",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: human_tok},
+                human_hdrs,
                 body=json.dumps({"expected_sha256": "0" * 64}).encode("utf-8"),
             )
         )
@@ -381,7 +400,7 @@ async def test_skills_api_auth_and_toctou_tamper_guards(tmp_path: Path) -> None:
         r_tamper = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/approve",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: human_tok},
+                human_hdrs,
                 body=json.dumps({"expected_sha256": orig_sha}).encode("utf-8"),
             )
         )
@@ -398,11 +417,18 @@ async def test_skills_api_human_approval_rejection_and_ws_dedupe(tmp_path: Path)
         human_tok = await _unlock(hub, cookie, "alice", "alice-pw")
 
         # Subscribe to EventHub and verify approve publishes + records _published_seqs.
+        csrf = _csrf(hub, cookie)
+        appr_hdrs = {
+            "host": _HOST,
+            "cookie": cookie,
+            "x-raildeck-csrf": csrf,
+            APPROVE_TOKEN_HEADER: human_tok,
+        }
         _sub_id, sub_q = hub.event_hub.subscribe()
         r_ok = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/approve",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: human_tok},
+                appr_hdrs,
                 body=json.dumps({"expected_sha256": orig_sha}).encode("utf-8"),
             )
         )
@@ -421,7 +447,7 @@ async def test_skills_api_human_approval_rejection_and_ws_dedupe(tmp_path: Path)
         r_rej_empty = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/reject",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: human_tok},
+                appr_hdrs,
                 body=json.dumps({"reason": "   "}).encode("utf-8"),
             )
         )
@@ -430,7 +456,7 @@ async def test_skills_api_human_approval_rejection_and_ws_dedupe(tmp_path: Path)
         r_rej = await hub.handle_http_request(
             HttpRequest(
                 "POST", "/api/skills/ws-zero-downtime/reject",
-                {"host": _HOST, "cookie": cookie, APPROVE_TOKEN_HEADER: human_tok},
+                appr_hdrs,
                 body=json.dumps({"reason": "Superseded by org policy"}).encode("utf-8"),
             )
         )

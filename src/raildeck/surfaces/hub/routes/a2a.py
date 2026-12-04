@@ -8,6 +8,7 @@ from typing import Any
 from raildeck.kernel.ed25519 import Ed25519KeyPair
 from raildeck.runtime.federation import FederationCoordinator
 from raildeck.surfaces.a2a import A2ADispatcherConfig, A2ARpcDispatcher
+from raildeck.surfaces.hub.auth import is_valid_host_header
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, json_response
 
 _NO_STORE: dict[str, str] = {"Cache-Control": "no-store"}
@@ -50,15 +51,28 @@ def _resolve_coordinator(hub: Any) -> FederationCoordinator:
     return coord
 
 
+def _resolve_base_url(
+    hub: Any,
+    req: HttpRequest,
+    fallback: str = "http://127.0.0.1:8770",
+) -> str:
+    bound = getattr(hub, "bound_base_url", None)
+    if isinstance(bound, str) and bound.strip():
+        return bound.strip()
+    host = req.header("host").strip()
+    if host and is_valid_host_header(host):
+        return f"http://{host}"
+    return fallback
+
+
 def _resolve_dispatcher(hub: Any, req: HttpRequest) -> A2ARpcDispatcher:
     attached = getattr(hub, "a2a_dispatcher", None)
     if isinstance(attached, A2ARpcDispatcher):
         return attached
     coord = _resolve_coordinator(hub)
-    host = req.header("host") or "127.0.0.1:8770"
     cfg = A2ADispatcherConfig(
         repo_id=coord.source_repo,
-        url=f"http://{host}",
+        url=_resolve_base_url(hub, req),
         signing_key=coord.signing_key,
         workspace_root=str(hub.workspace_root),
     )
@@ -69,8 +83,7 @@ def _resolve_dispatcher(hub: Any, req: HttpRequest) -> A2ARpcDispatcher:
 
 def _route_agent_card(hub: Any, req: HttpRequest) -> HttpResponse:
     dispatcher = _resolve_dispatcher(hub, req)
-    host = req.header("host")
-    url = f"http://{host}" if host else dispatcher.config.url
+    url = _resolve_base_url(hub, req, fallback=dispatcher.config.url)
     return json_response(dispatcher.agent_card(url=url), headers=_NO_STORE)
 
 

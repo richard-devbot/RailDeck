@@ -223,10 +223,19 @@ def test_phase11_live_full_loop_cli_intake_resume_goal_and_metering(tmp_path: Pa
     assert r_data["usage"]["unpriced_events"] == 7
     assert r_data["self_hardening"]["auto_enforced"] is False
 
-    # 4. `rdk goal verify` seals receipt and emits `goal.verified`.
+    # 4. `rdk goal verify` rejects dry-run by default; --allow-simulated emits goal.verified.
+    goal_default = _run_rdk(
+        "goal", "verify", "run-p11-live", "--check-cmd", f"{sys.executable} -c pass",
+        "--max-iter", "1", "--workspace", str(ws), "--db", str(db_path), "--json",
+        cwd=ws,
+    )
+    assert goal_default.returncode == 1
+    assert json.loads(goal_default.stdout)["met"] is False
+
     goal = _run_rdk(
         "goal", "verify", "run-p11-live", "--check-cmd", f"{sys.executable} -c pass",
-        "--max-iter", "2", "--workspace", str(ws), "--db", str(db_path), "--json",
+        "--max-iter", "2", "--allow-simulated", "--workspace", str(ws), "--db", str(db_path),
+        "--json",
         cwd=ws,
     )
     assert goal.returncode == 0, goal.stderr

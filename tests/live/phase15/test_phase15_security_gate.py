@@ -307,11 +307,13 @@ async def test_p0_3_dryrun_leaves_zero_active_principals_and_rdk_principal_unloc
             HttpRequest("GET", "/auth/launch", {"host": "127.0.0.1:8770"}, query={"code": [code]})
         )
         cookie = launch.headers["Set-Cookie"].split(";", 1)[0]
+        sess = hub.auth.verify_request_session({"cookie": cookie})
+        assert sess is not None
         unlock = await hub.handle_http_request(
             HttpRequest(
                 "POST",
                 "/api/approver-session",
-                {"host": "127.0.0.1:8770", "cookie": cookie},
+                {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
                 body=json.dumps(
                     {"principal_id": "alice", "secret": "alice-strong-passphrase-210"}
                 ).encode("utf-8"),

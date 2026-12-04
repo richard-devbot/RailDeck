@@ -463,12 +463,14 @@ async def _hub_login_and_approver(hub: HubServer) -> tuple[str, str]:
     assert login.status_code == 302
     cookie = login.headers["Set-Cookie"].split(";", maxsplit=1)[0]
     assert cookie.startswith(f"{SESSION_COOKIE_NAME}=")
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
 
     appr = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
             body=json.dumps({"principal_id": "alice", "secret": "alice-pass"}).encode("utf-8"),
         )
     )
@@ -541,6 +543,8 @@ async def test_hub_pip_routes_auth_xss_escaping_and_reconcile(tmp_path: Path) ->
         assert no_tok.status_code == 403
 
         # POST /api/pip/reconcile with approver token -> 200 and unblocks journal!
+        sess = hub.auth.verify_request_session({"cookie": cookie})
+        assert sess is not None
         rec_resp = await hub.handle_http_request(
             HttpRequest(
                 "POST",
@@ -548,6 +552,7 @@ async def test_hub_pip_routes_auth_xss_escaping_and_reconcile(tmp_path: Path) ->
                 {
                     "host": "127.0.0.1:8770",
                     "cookie": cookie,
+                    "x-raildeck-csrf": sess.csrf_token,
                     APPROVE_TOKEN_HEADER: approve_token,
                 },
                 body=json.dumps(

@@ -300,7 +300,9 @@ async def _login_and_unlock(hub: HubServer) -> tuple[dict[str, str], dict[str, s
     )
     cookie = login.headers["Set-Cookie"].split(";", maxsplit=1)[0]
     assert cookie.startswith(f"{SESSION_COOKIE_NAME}=")
-    read_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie}
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    read_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token}
     creds = json.dumps({"principal_id": "alice", "secret": "alice-secret!"}).encode("utf-8")
     tok_resp = await hub.handle_http_request(
         HttpRequest("POST", "/api/approver-session", read_hdrs, body=creds)

@@ -95,7 +95,9 @@ async def _login_and_unlock(
     assert r_login.status_code == 302
     cookie = r_login.headers["Set-Cookie"].split(";", maxsplit=1)[0]
     assert cookie.startswith(f"{SESSION_COOKIE_NAME}=")
-    read_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie}
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    read_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token}
     tok_resp = await hub.handle_http_request(
         HttpRequest(
             "POST",

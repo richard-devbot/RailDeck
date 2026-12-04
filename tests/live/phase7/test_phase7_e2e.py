@@ -82,12 +82,18 @@ async def _login_cookie(hub: HubServer) -> str:
     return resp.headers["Set-Cookie"].split(";", maxsplit=1)[0]
 
 
+def _csrf(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock_approver(hub: HubServer, cookie: str, principal_id: str, secret: str) -> str:
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": _HOST_HDR, "cookie": cookie},
+            {"host": _HOST_HDR, "cookie": cookie, "x-raildeck-csrf": _csrf(hub, cookie)},
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -305,7 +311,12 @@ async def _verify_workspace_comment_and_ws(
     )
     assert unauth.status_code == 403
 
-    approver_hdrs = {"host": _HOST_HDR, "cookie": cookie, APPROVE_TOKEN_HEADER: token}
+    approver_hdrs = {
+        "host": _HOST_HDR,
+        "cookie": cookie,
+        "x-raildeck-csrf": _csrf(hub, cookie),
+        APPROVE_TOKEN_HEADER: token,
+    }
     comment_body = {
         "comment_id": "cmt-p7-live-1",
         "run_id": run_id,
@@ -543,7 +554,11 @@ async def test_phase7_pillar2_drift_and_decision_queue_e2e(tmp_path: Path) -> No
                 HttpRequest(
                     "POST",
                     "/api/decisions/answer",
-                    {**read_hdrs, APPROVE_TOKEN_HEADER: token},
+                    {
+                        **read_hdrs,
+                        "x-raildeck-csrf": _csrf(hub, cookie),
+                        APPROVE_TOKEN_HEADER: token,
+                    },
                     body=json.dumps(
                         {"question_id": "q-p7-blocking", "answer": "Yes, active-passive"}
                     ).encode("utf-8"),
@@ -736,7 +751,12 @@ async def test_phase7_pillar3_notifications_pump_coalescing_and_ssrf_e2e(
             HttpRequest(
                 "POST",
                 "/api/notifications/test",
-                {"host": _HOST_HDR, "cookie": cookie, APPROVE_TOKEN_HEADER: token},
+                {
+                    "host": _HOST_HDR,
+                    "cookie": cookie,
+                    "x-raildeck-csrf": _csrf(hub, cookie),
+                    APPROVE_TOKEN_HEADER: token,
+                },
                 body=json.dumps(
                     {"dry_run": True, "body": f"Preview check {_PLANTED_GH_TOKEN}"}
                 ).encode("utf-8"),

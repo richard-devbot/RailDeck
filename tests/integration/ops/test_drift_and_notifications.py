@@ -87,6 +87,12 @@ async def _login_cookie(hub: HubServer) -> str:
     return resp.headers["Set-Cookie"].split(";", maxsplit=1)[0]
 
 
+def _csrf(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock_approver(
     hub: HubServer, cookie: str, principal_id: str, secret: str
 ) -> str:
@@ -94,7 +100,7 @@ async def _unlock_approver(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": _csrf(hub, cookie)},
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -148,7 +154,12 @@ async def test_drift_scanner_detects_tamper_dor_approvals_and_clears_dor_via_hub
             HttpRequest(
                 "POST",
                 "/api/decisions/answer",
-                {"host": "127.0.0.1:8770", "cookie": cookie, APPROVE_TOKEN_HEADER: token},
+                {
+                    "host": "127.0.0.1:8770",
+                    "cookie": cookie,
+                    "x-raildeck-csrf": _csrf(hub, cookie),
+                    APPROVE_TOKEN_HEADER: token,
+                },
                 body=json.dumps(
                     {"question_id": "q-dor-1", "answer": "Invoice-only for MVP"}
                 ).encode("utf-8"),
@@ -529,6 +540,7 @@ async def test_hub_ops_routes_enforce_auth_tiers_and_safe_dry_run_preview(
         approver_hdrs = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": _csrf(hub, cookie),
             APPROVE_TOKEN_HEADER: token,
         }
         test_resp = await hub.handle_http_request(

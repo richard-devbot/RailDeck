@@ -82,11 +82,13 @@ async def _approver_headers(hub: HubServer, cookie: str) -> dict[str, str]:
     ApprovalStore(hub.db).register_principal(
         PrincipalCreate("alice", "Alice Approver", ("adjudicator", "reviewer"), "alice-secret")
     )
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
             body=json.dumps({"principal_id": "alice", "secret": "alice-secret"}).encode("utf-8"),
         )
     )
@@ -95,6 +97,7 @@ async def _approver_headers(hub: HubServer, cookie: str) -> dict[str, str]:
     return {
         "host": "127.0.0.1:8770",
         "cookie": cookie,
+        "x-raildeck-csrf": sess.csrf_token,
         APPROVE_TOKEN_HEADER: token,
     }
 

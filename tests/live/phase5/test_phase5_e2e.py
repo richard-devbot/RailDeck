@@ -138,6 +138,8 @@ async def _hub_login_and_approve(
     )
     assert launch.status_code == 302
     cookie = launch.headers["Set-Cookie"].split(";", maxsplit=1)[0]
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
 
     approvals = ApprovalStore(hub.db)
     if hub.db.query_one("SELECT 1 FROM principals WHERE principal_id = ?", (principal_id,)) is None:
@@ -150,7 +152,7 @@ async def _hub_login_and_approve(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -159,6 +161,7 @@ async def _hub_login_and_approve(
     return cookie, {
         "host": "127.0.0.1:8770",
         "cookie": cookie,
+        "x-raildeck-csrf": sess.csrf_token,
         APPROVE_TOKEN_HEADER: token,
     }
 

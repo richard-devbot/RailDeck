@@ -96,11 +96,13 @@ async def _login_and_approve(hub: HubServer) -> tuple[str, str]:
     )
     assert launch.status_code == 302
     cookie = launch.headers["Set-Cookie"].split(";", maxsplit=1)[0]
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
     unlock = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
             body=json.dumps({"principal_id": "alice", "secret": "alice-secret"}).encode("utf-8"),
         )
     )
@@ -437,9 +439,12 @@ async def test_hub_crystallizer_and_okf_routes_enforce_auth_and_provenance(tmp_p
         assert read_only_record.status_code == 403
 
         # 3. Approver-authenticated POST /api/crystallizer/compile -> 201 + rule + OKF + outbox!
+        sess = hub.auth.verify_request_session({"cookie": cookie})
+        assert sess is not None
         approver_headers = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": sess.csrf_token,
             APPROVE_TOKEN_HEADER: approve_token,
         }
         compiled = await hub.handle_http_request(

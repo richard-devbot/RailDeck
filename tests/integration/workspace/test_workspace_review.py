@@ -153,12 +153,18 @@ async def _login_cookie(hub: HubServer) -> str:
     return resp.headers["Set-Cookie"].split(";", maxsplit=1)[0]
 
 
+def _csrf(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock_approver(hub: HubServer, cookie: str) -> str:
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": _csrf(hub, cookie)},
             body=json.dumps({"principal_id": "alice", "secret": "alice-pass!"}).encode("utf-8"),
         )
     )
@@ -317,7 +323,11 @@ async def test_hub_workspace_approver_whisper_to_inbox_and_html_xss(tmp_path: Pa
         cookie = await _login_cookie(hub)
         token = await _unlock_approver(hub, cookie)
         read_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie}
-        approver_hdrs = {**read_hdrs, APPROVE_TOKEN_HEADER: token}
+        approver_hdrs = {
+            **read_hdrs,
+            "x-raildeck-csrf": _csrf(hub, cookie),
+            APPROVE_TOKEN_HEADER: token,
+        }
 
         whisper_payload = json.dumps(
             {
@@ -417,6 +427,7 @@ async def test_hub_workspace_comment_duplicate_id_and_missing_run_errors(tmp_pat
         approver_hdrs = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": _csrf(hub, cookie),
             APPROVE_TOKEN_HEADER: token,
         }
 

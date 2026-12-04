@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import Approval, Task, utc_now
+from raildeck.governance.broker import BROKER_ENFORCED_RULES
 from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.db import KernelDatabase, db_to_decimal
@@ -304,7 +305,7 @@ def _route_security(hub: Any, req: HttpRequest) -> HttpResponse:
             "redteam_shadow_audit": {"status": "active" if rt_n > 0 else "idle", "records_count": rt_n},  # noqa: E501
         },
         "broker_posture": {
-            "default_deny": True, "rules": ["R6_EGRESS_ALLOWLIST", "R8_DEFAULT_DENY_BROKER"],
+            "default_deny": True, "rules": list(BROKER_ENFORCED_RULES),
             "host_protected_paths": True, "blast_door_secret_scrubbing": True,
             "zero_url_secret_auth": True, "hook_dedup_records": hook_n,
             "commands_recorded": cmd_n,

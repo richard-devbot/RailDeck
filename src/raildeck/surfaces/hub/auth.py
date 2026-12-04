@@ -121,7 +121,7 @@ def validate_csrf_token(
     session: ReadSession,
     headers: Mapping[str, str],
     *,
-    require_header: bool = False,
+    require_header: bool = True,
 ) -> bool:
     """Validate `X-Raildeck-CSRF` header against `session.csrf_token` in constant time."""
     norm = {k.lower(): v for k, v in headers.items()}
@@ -141,7 +141,7 @@ def check_csrf_request(
     """Enforce `X-Raildeck-CSRF` on cookie-authenticated mutating requests."""
     if method.upper() not in _MUTATING_METHODS:
         return None
-    if not validate_csrf_token(session, headers):
+    if not validate_csrf_token(session, headers, require_header=True):
         return (403, "Forbidden: missing or invalid X-Raildeck-CSRF token")
     return None
 

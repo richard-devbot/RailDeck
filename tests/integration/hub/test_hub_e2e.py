@@ -151,12 +151,22 @@ async def _login_cookie(hub: HubServer) -> str:
     return pair
 
 
+def _csrf_token(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock_approver(hub: HubServer, cookie: str, principal_id: str, secret: str) -> str:
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {
+                "host": "127.0.0.1:8770",
+                "cookie": cookie,
+                "x-raildeck-csrf": _csrf_token(hub, cookie),
+            },
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -199,7 +209,12 @@ async def _assert_sod_gates(hub: HubServer, run_id: str, cookie: str) -> None:
     carol_tok = await _unlock_approver(hub, cookie, "carol", "carol-pw!")
 
     def _hdrs(tok: str) -> dict[str, str]:
-        return {"host": "127.0.0.1:8770", "cookie": cookie, APPROVE_TOKEN_HEADER: tok}
+        return {
+            "host": "127.0.0.1:8770",
+            "cookie": cookie,
+            "x-raildeck-csrf": _csrf_token(hub, cookie),
+            APPROVE_TOKEN_HEADER: tok,
+        }
 
     missing_field = await hub.handle_http_request(
         HttpRequest(

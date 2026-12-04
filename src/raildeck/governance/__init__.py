@@ -6,7 +6,12 @@ from raildeck.governance.breakers import (
     CircuitBreaker,
     normalize_failure_signature,
 )
-from raildeck.governance.broker import CallDeduplicator, PolicyBroker, decide
+from raildeck.governance.broker import (
+    BROKER_ENFORCED_RULES,
+    CallDeduplicator,
+    PolicyBroker,
+    decide,
+)
 from raildeck.governance.isolation import (
     VALID_LIFECYCLES,
     ExtensionIsolationError,
@@ -43,6 +48,7 @@ from raildeck.governance.secrets import (
 )
 
 __all__ = [
+    "BROKER_ENFORCED_RULES",
     "DEFAULT_ENV_ALLOWLIST",
     "HOST_CREDENTIAL_PATTERNS",
     "HOST_GOVERNANCE_PATTERNS",

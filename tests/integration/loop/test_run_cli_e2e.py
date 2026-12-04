@@ -119,12 +119,26 @@ async def test_pipeline_driver_dry_run_express_e2e_metering_and_goal_verify(
         ]
         assert stage_val_preds.count("raildeck.stage_validation.v1") == 7
 
-        # GoalVerifier outer-loop verification with command check.
+        # GoalVerifier outer-loop verification: default rejects simulated dry-run SoD.
+        unmet_default = await driver.verify_goal(
+            "run-e2e-express",
+            GoalVerifyOptions(
+                check_commands=((sys.executable, "-c", "print('ok')"),),
+                max_iterations=1,
+            ),
+        )
+        assert unmet_default.met is False
+        sod_res = next(r for r in unmet_default.predicate_results if r.predicate == "sod_clean")
+        assert sod_res.passed is False
+        assert sod_res.metrics["simulated"] is True
+
+        # With explicit allow_simulated=True, dry-run goal verification passes honestly.
         receipt = await driver.verify_goal(
             "run-e2e-express",
             GoalVerifyOptions(
                 check_commands=((sys.executable, "-c", "print('ok')"),),
                 max_iterations=2,
+                allow_simulated=True,
             ),
         )
         assert receipt.met is True
@@ -383,11 +397,23 @@ def test_cli_run_and_goal_end_to_end_and_cold_start(
     assert res_data["state"] == "succeeded"
     assert len(res_data["recovery_plan"]["completed_tasks"]) == 7
 
-    # 5. `rdk goal verify` pass (exit 0) and failing check command (exit 1).
+    # 5. `rdk goal verify` rejects dry-run by default; passes with --allow-simulated.
+    rc_goal_unmet = cli_main([
+        "goal", "verify", "run-cli-01",
+        "--check-cmd", f"{sys.executable} -c pass",
+        "--max-iter", "1",
+        "--db", str(db_path),
+        "--json",
+    ])
+    assert rc_goal_unmet == 1
+    goal_unmet = json.loads(capsys.readouterr().out)
+    assert goal_unmet["met"] is False
+
     rc_goal_ok = cli_main([
         "goal", "verify", "run-cli-01",
         "--check-cmd", f"{sys.executable} -c pass",
         "--max-iter", "2",
+        "--allow-simulated",
         "--db", str(db_path),
         "--json",
     ])
@@ -403,6 +429,7 @@ def test_cli_run_and_goal_end_to_end_and_cold_start(
         "goal", "verify", "run-cli-01",
         "--check-cmd", f"{sys.executable} -c 'raise SystemExit(1)'",
         "--max-iter", "1",
+        "--allow-simulated",
         "--db", str(db_path),
         "--json",
     ])

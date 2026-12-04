@@ -79,7 +79,9 @@ def _session_headers(hub: HubServer) -> dict[str, str]:
     resp = _http(hub, "GET", "/auth/launch", {}, query={"code": [code]})
     assert resp.status_code == 302
     cookie = resp.headers["Set-Cookie"].split(";", 1)[0]
-    return {"cookie": cookie}
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return {"cookie": cookie, "x-raildeck-csrf": sess.csrf_token}
 
 
 def _approver_headers(hub: HubServer, principal_id: str, secret: str) -> dict[str, str]:

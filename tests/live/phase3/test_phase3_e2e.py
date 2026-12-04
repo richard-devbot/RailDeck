@@ -112,13 +112,15 @@ async def _login_and_unlock(hub: HubServer) -> tuple[str, str, str]:
     )
     assert r_login.status_code == 302
     cookie = r_login.headers["Set-Cookie"].split(";", maxsplit=1)[0]
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
 
     async def _tok(principal_id: str, secret: str) -> str:
         resp = await hub.handle_http_request(
             HttpRequest(
                 "POST",
                 "/api/approver-session",
-                {"host": "127.0.0.1:8770", "cookie": cookie},
+                {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
                 body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
             )
         )
@@ -206,8 +208,20 @@ async def _exercise_live_ws_steering(
     tasks = TaskStore(db)
     inbox = InboxStore(db)
     cookie, alice_tok, bob_tok = await _login_and_unlock(hub)
-    alice_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie, APPROVE_TOKEN_HEADER: alice_tok}
-    bob_hdrs = {"host": "127.0.0.1:8770", "cookie": cookie, APPROVE_TOKEN_HEADER: bob_tok}
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    alice_hdrs = {
+        "host": "127.0.0.1:8770",
+        "cookie": cookie,
+        "x-raildeck-csrf": sess.csrf_token,
+        APPROVE_TOKEN_HEADER: alice_tok,
+    }
+    bob_hdrs = {
+        "host": "127.0.0.1:8770",
+        "cookie": cookie,
+        "x-raildeck-csrf": sess.csrf_token,
+        APPROVE_TOKEN_HEADER: bob_tok,
+    }
     ws_r, ws_w, ws_task = await _connect_ws_client(hub, run.run_id, cookie)
     try:
         ws_w.write(encode_frame(b"ping-p3", opcode=OP_PING, mask=True))

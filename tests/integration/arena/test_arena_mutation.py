@@ -98,11 +98,13 @@ async def _login_cookie(hub: HubServer) -> str:
 
 
 async def _unlock_approver(hub: HubServer, cookie: str, principal_id: str, secret: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
     resp = await hub.handle_http_request(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {"host": "127.0.0.1:8770", "cookie": cookie, "x-raildeck-csrf": sess.csrf_token},
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -316,7 +318,13 @@ async def test_arena_hub_routes_auth_promotion_and_xss_escaping(tmp_path: Path) 
         assert denied.status_code == 403
 
         token = await _unlock_approver(hub, cookie, "alice", "alice-pass")
-        approver_headers = {**read_headers, APPROVE_TOKEN_HEADER: token}
+        sess = hub.auth.verify_request_session({"cookie": cookie})
+        assert sess is not None
+        approver_headers = {
+            **read_headers,
+            "x-raildeck-csrf": sess.csrf_token,
+            APPROVE_TOKEN_HEADER: token,
+        }
 
         # Fail-dominant refusal when approver attempts to promote hollow-test contender.
         bad_promote = await hub.handle_http_request(

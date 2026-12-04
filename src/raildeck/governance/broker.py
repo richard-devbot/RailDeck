@@ -29,6 +29,18 @@ _PROTECTED_MUTATION_EFFECTS: frozenset[ToolEffect] = frozenset(
     {ToolEffect.WRITE, ToolEffect.EXEC, ToolEffect.GUI}
 )
 
+BROKER_ENFORCED_RULES: tuple[str, ...] = (
+    "R6_UNREGISTERED_TOOL",
+    "HOST_PROTECTED_PATH",
+    "HOST_NOT_ALLOWED",
+    "PATH_OUT_OF_SCOPE",
+    "HUMAN_ONLY_MUTATION",
+    "SHELL_OBFUSCATION_DENY",
+    "CRYSTALLIZED_DENY",
+    "AUTONOMY_SUPERVISED_ASK",
+    "APPROVED_DIGEST_ALLOW",
+)
+
 
 class CrystallizedRuleLike(Protocol):
     """Structural contract for DENY-only compiled Cedar guardrails (avoids L2 import cycle)."""

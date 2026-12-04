@@ -99,6 +99,12 @@ async def _login_cookie(hub: HubServer) -> str:
     return cookie_pair
 
 
+def _csrf_token(hub: HubServer, cookie: str) -> str:
+    sess = hub.auth.verify_request_session({"cookie": cookie})
+    assert sess is not None
+    return sess.csrf_token
+
+
 async def _unlock_approver(
     hub: HubServer, cookie: str, principal_id: str, secret: str
 ) -> str:
@@ -106,7 +112,11 @@ async def _unlock_approver(
         HttpRequest(
             "POST",
             "/api/approver-session",
-            {"host": "127.0.0.1:8770", "cookie": cookie},
+            {
+                "host": "127.0.0.1:8770",
+                "cookie": cookie,
+                "x-raildeck-csrf": _csrf_token(hub, cookie),
+            },
             body=json.dumps({"principal_id": principal_id, "secret": secret}).encode("utf-8"),
         )
     )
@@ -214,6 +224,7 @@ async def test_three_tier_auth_loopback_launch_replay_and_approver_binding(tmp_p
                 {
                     "host": "127.0.0.1:8770",
                     "cookie": cookie,
+                    "x-raildeck-csrf": _csrf_token(hub, cookie),
                     APPROVE_TOKEN_HEADER: alice_tok,
                 },
                 body=json.dumps(
@@ -328,14 +339,17 @@ async def test_live_steering_pause_whisper_autonomy_and_sod_approvals(tmp_path: 
         cookie = await _login_cookie(hub)
         alice_tok = await _unlock_approver(hub, cookie, "alice", "alice-secret")
         bob_tok = await _unlock_approver(hub, cookie, "bob", "bob-secret")
+        csrf = _csrf_token(hub, cookie)
         alice_hdrs = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": csrf,
             APPROVE_TOKEN_HEADER: alice_tok,
         }
         bob_hdrs = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": csrf,
             APPROVE_TOKEN_HEADER: bob_tok,
         }
 
@@ -578,6 +592,7 @@ async def test_live_socketpair_ws_wire_streaming_and_origin_guard(tmp_path: Path
         steer_hdrs = {
             "host": "127.0.0.1:8770",
             "cookie": cookie,
+            "x-raildeck-csrf": _csrf_token(hub, cookie),
             APPROVE_TOKEN_HEADER: alice_tok,
         }
         resp = await hub.handle_http_request(
@@ -779,7 +794,12 @@ async def test_missing_run_404_missing_field_400_verified_attestation_and_discon
             HttpRequest(
                 "POST",
                 "/api/steer/pause",
-                {"host": "127.0.0.1:8770", "cookie": cookie, APPROVE_TOKEN_HEADER: tok},
+                {
+                    "host": "127.0.0.1:8770",
+                    "cookie": cookie,
+                    "x-raildeck-csrf": _csrf_token(hub, cookie),
+                    APPROVE_TOKEN_HEADER: tok,
+                },
                 body=json.dumps({"run_id": run_id}).encode("utf-8"),
             )
         )

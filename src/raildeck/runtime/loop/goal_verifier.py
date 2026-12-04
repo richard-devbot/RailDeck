@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import (
+    Approval,
     EvidenceAuthority,
     EvidenceRecord,
     TaskState,
@@ -99,6 +100,7 @@ class GoalSpec:
     description: str = ""
     workspace_dir: Path | str | None = None
     max_iterations: int = 3
+    allow_simulated: bool = False
 
     def __post_init__(self) -> None:
         if not self.goal_id.strip() or not self.run_id.strip():
@@ -206,12 +208,13 @@ class GoalVerifier:
         return self._seal_and_emit(spec, met, iterations_used, latest_results)
 
     async def _eval_one(self, spec: GoalSpec, pred: GoalPredicate) -> PredicateResult:
+        if pred.kind is _K.SOD_CLEAN:
+            return self._eval_sod(spec.run_id, pred, allow_simulated=spec.allow_simulated)
         sync_evals: dict[GoalPredicateKind, Callable[[str, GoalPredicate], PredicateResult]] = {
             _K.ALL_STAGES_SUCCEEDED: self._eval_all_stages,
             _K.ZERO_DRIFT: self._eval_zero_drift,
             _K.ZERO_OPEN_BLOCKING_DECISIONS: self._eval_decisions,
             _K.EVIDENCE_PRESENT: self._eval_evidence,
-            _K.SOD_CLEAN: self._eval_sod,
         }
         fn = sync_evals.get(pred.kind)
         return fn(spec.run_id, pred) if fn is not None else await self._eval_command(spec, pred)
@@ -287,7 +290,26 @@ class GoalVerifier:
                     owners.add(val.strip())
         return owners
 
-    def _eval_sod(self, run_id: str, pred: GoalPredicate) -> PredicateResult:
+    def _is_simulated_run(
+        self, run_id: str, approvals: Sequence[Approval], owners: set[str]
+    ) -> bool:
+        if any(a.principal_id.strip().lower().startswith("dryrun-") for a in approvals):
+            return True
+        if any(o.strip().lower().startswith("dryrun-") for o in owners):
+            return True
+        mode_rows = self._db.query_all(
+            "SELECT payload_json FROM outbox WHERE run_id = ? AND event_type = 'run.mode_selected'",
+            (run_id,),
+        )
+        for row in mode_rows:
+            mode_val = json_loads_dict(str(row["payload_json"])).get("mode")
+            if isinstance(mode_val, str) and mode_val.strip().lower() == "dry-run":
+                return True
+        return False
+
+    def _eval_sod(
+        self, run_id: str, pred: GoalPredicate, *, allow_simulated: bool = False
+    ) -> PredicateResult:
         approvals = self._approvals.list_approvals(run_id)
         by_p: dict[str, set[str]] = {}
         for item in approvals:
@@ -299,8 +321,21 @@ class GoalVerifier:
         ]
         owners = self._collect_builder_actors(run_id)
         bad.extend(f"builder_self_approval:{p}" for p in sorted(by_p) if p in owners)
-        msg = "Separation of Duties clean" if not bad else f"SoD: {bad}"
-        return _res(pred, not bad, msg, {"approvals": len(approvals), "violations": len(bad)})
+        simulated = self._is_simulated_run(run_id, approvals, owners)
+        metrics: dict[str, Any] = {
+            "approvals": len(approvals), "violations": len(bad), "simulated": simulated,
+        }
+        if bad:
+            return _res(pred, False, f"SoD: {bad}", metrics)
+        if simulated and not allow_simulated:
+            msg = (
+                "Simulated dry-run approvals (dryrun-*) are not human-verified SoD; "
+                "pass --allow-simulated for dry-run checks."
+            )
+            return _res(pred, False, msg, metrics)
+        if simulated:
+            return _res(pred, True, "Simulated dry-run SoD (not human-approved)", metrics)
+        return _res(pred, True, "Separation of Duties clean", metrics)
 
     async def _eval_command(self, spec: GoalSpec, pred: GoalPredicate) -> PredicateResult:
         if not pred.command:
@@ -331,7 +366,11 @@ class GoalVerifier:
             "verified_at": dt_to_iso(verified_at),
         }
         sha = canonical_sha256(payload)
-        params = {"goal_id": spec.goal_id, "predicates": [p.kind.value for p in spec.predicates]}
+        params = {
+            "goal_id": spec.goal_id,
+            "allow_simulated": spec.allow_simulated,
+            "predicates": [p.kind.value for p in spec.predicates],
+        }
         subj = {"run_id": spec.run_id, "goal_id": spec.goal_id, "kind": "goal_verification_receipt"}
         rec = EvidenceRecord(
             subject=subj, provider="raildeck.runtime.loop.goal_verifier",
