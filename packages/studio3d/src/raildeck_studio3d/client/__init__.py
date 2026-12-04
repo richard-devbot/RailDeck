@@ -9,6 +9,12 @@ CLIENT_DIR: Final[Path] = Path(__file__).resolve().parent
 
 ALLOWED_CLIENT_FILES: Final[dict[str, str]] = {
     "studio3d.css": "text/css; charset=utf-8",
+    "cast-assets.js": "application/javascript; charset=utf-8",
+    "locomotion.js": "application/javascript; charset=utf-8",
+    "robot-poses.js": "application/javascript; charset=utf-8",
+    "robot.js": "application/javascript; charset=utf-8",
+    "office-architecture.js": "application/javascript; charset=utf-8",
+    "animator.js": "application/javascript; charset=utf-8",
     "glb-loader.js": "application/javascript; charset=utf-8",
     "office-scene.js": "application/javascript; charset=utf-8",
     "hud-inspector.js": "application/javascript; charset=utf-8",

@@ -293,7 +293,7 @@ def test_run_scoped_ws_path_and_string_pending_guard() -> None:
     assert json.loads(evil_match.group(1)) == "/ws/events"
 
 
-def test_standalone_wheel_builds_under_100_kib(tmp_path: Path) -> None:
+def test_standalone_wheel_builds_under_512_kib_with_vendored_three(tmp_path: Path) -> None:
     proc = subprocess.run(
         [
             sys.executable,
@@ -313,7 +313,7 @@ def test_standalone_wheel_builds_under_100_kib(tmp_path: Path) -> None:
     wheels = list(tmp_path.glob("raildeck_studio3d-*.whl"))
     assert len(wheels) == 1
     wheel_path = wheels[0]
-    assert wheel_path.stat().st_size < 100 * 1024
+    assert wheel_path.stat().st_size < 512 * 1024
 
     with zipfile.ZipFile(wheel_path) as archive:
         names = set(archive.namelist())
@@ -323,6 +323,16 @@ def test_standalone_wheel_builds_under_100_kib(tmp_path: Path) -> None:
     assert "raildeck_studio3d/client_events.py" in names
     assert "raildeck_studio3d/scene.py" in names
     assert "raildeck_studio3d/renderer.py" in names
+    for vendor_file in (
+        "three.module.min.js",
+        "three.core.min.js",
+        "GLTFLoader.js",
+        "SkeletonUtils.js",
+        "OrbitControls.js",
+        "BufferGeometryUtils.js",
+        "LICENSE",
+    ):
+        assert f"raildeck_studio3d/vendor/three/{vendor_file}" in names
     assert not any(name.startswith("raildeck/") for name in names)
 
 
@@ -384,3 +394,82 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     assert "approval.recorded" in rendered
     assert 'addEventListener("wheel"' in rendered
     assert 'addEventListener("pointerdown"' in rendered
+
+
+def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path) -> None:
+    proj = _sample_projection(connected=True)
+    proj["csrf_hint"] = "csrf-test-token"
+    proj["revision"] = 7
+    rendered = render_studio3d_html(projection=proj)
+
+    # Importmap maps vendored Three.js ESM cleanly with zero external URLs.
+    im_match = re.search(
+        r'<script type="importmap">(.*?)</script>', rendered, flags=re.DOTALL
+    )
+    assert im_match is not None
+    importmap = json.loads(im_match.group(1))
+    assert importmap["imports"]["three"] == "/api/studio3d/vendor/three.module.min.js"
+    assert importmap["imports"]["three/addons/"] == "/api/studio3d/vendor/"
+
+    # CSRF alignment + shared OS chrome hooks.
+    assert '<meta name="rdk-csrf-hint" content="csrf-test-token">' in rendered
+    assert 'data-csrf-hint="csrf-test-token"' in rendered
+    assert 'data-run-id="run-phase7-001"' in rendered
+    assert 'data-revision="7"' in rendered
+    assert 'id="rdk-os-drawer"' in rendered
+    assert 'id="approver-modal"' in rendered
+    assert 'data-open-os-drawer="guardrails"' in rendered
+    assert 'data-open-os-drawer="decisions"' in rendered
+
+    # Cast clip contract: NEVER pick TURN_ANIM, initialize Frame-0 pose before render.
+    client_dir = PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client"
+    cast_src = (client_dir / "cast-assets.js").read_text(encoding="utf-8")
+    assert "IDLE_SASSY" in cast_src
+    assert "forbiddenClips: Object.freeze(['TURN_ANIM'])" in cast_src
+    assert "zeroTPoseInitialized: true" in cast_src
+    assert "mixer.update(0)" in cast_src
+
+    # Syntax-check every Studio3D client ESM module with node --check when node is available.
+    js_files = sorted(client_dir.glob("*.js"))
+    assert len(js_files) == 10
+    node_probe = subprocess.run(["node", "--version"], check=False, capture_output=True, text=True)
+    if node_probe.returncode == 0:
+        for js_file in js_files:
+            chk = subprocess.run(
+                ["node", "--check", str(js_file)], check=False, capture_output=True
+            )
+            assert chk.returncode == 0, f"node --check failed for {js_file}: {chk.stderr.decode()}"
+
+    # Hub /api/studio3d/vendor/{name} strict allowlist + path-traversal 404 jail.
+    repo_root = PACKAGE_ROOT.parents[1]
+    if str(repo_root / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root / "src"))
+    from raildeck.surfaces.hub.routes import HttpRequest
+    from raildeck.surfaces.hub.routes.studio3d import _route_vendor_asset
+
+    for allowed in (
+        "three.module.min.js",
+        "three.core.min.js",
+        "GLTFLoader.js",
+        "SkeletonUtils.js",
+        "OrbitControls.js",
+        "BufferGeometryUtils.js",
+    ):
+        req = HttpRequest(
+            method="GET", path=f"/api/studio3d/vendor/{allowed}",
+            query={}, headers={}, body=b"", path_params={"name": allowed},
+        )
+        resp = _route_vendor_asset(None, req)
+        assert resp.status_code == 200
+        assert resp.content_type == "application/javascript; charset=utf-8"
+        assert "immutable" in resp.headers.get("Cache-Control", "")
+        assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert len(resp.body) > 100
+
+    for blocked in ("LICENSE", "..%2fLICENSE", "../boot.js", "unknown.js", ""):
+        req = HttpRequest(
+            method="GET", path=f"/api/studio3d/vendor/{blocked}",
+            query={}, headers={}, body=b"", path_params={"name": blocked},
+        )
+        resp = _route_vendor_asset(None, req)
+        assert resp.status_code == 404, f"Expected 404 for vendor/{blocked}"

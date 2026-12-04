@@ -161,15 +161,17 @@ button[aria-pressed="true"] { border-color: var(--ac); color: var(--ac); backgro
   pointer-events: none;
 }
 
-/* Right Contextual Frosted Inspector Drawer */
-#desk-inspector, .drawer {
+/* Right Contextual Frosted Inspector & OS Control Center Drawers */
+#desk-inspector, .drawer, #rdk-os-drawer, .os-drawer {
   position: fixed; top: 68px; right: 12px; bottom: 54px;
-  width: min(370px, calc(100vw - 24px)); z-index: 22;
+  width: min(410px, calc(100vw - 24px)); z-index: 22;
   display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px;
   background: var(--panel); border: 1px solid var(--lh);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   box-shadow: var(--shadow); overflow-y: auto;
 }
+#rdk-os-drawer, .os-drawer { z-index: 26; width: min(420px, calc(100vw - 24px)); }
+.steer-status { font-size: 11.5px; color: var(--fg2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .drawer-head { justify-content: space-between; border-bottom: 1px solid var(--ln); padding-bottom: 8px; }
 .drawer-head h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .drawer dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 0; font-size: 12px; }

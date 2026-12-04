@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from raildeck.surfaces.hub.ui.os_drawer import render_os_drawer, render_os_topbar_pills
 from raildeck.surfaces.hub.ui.tokens import build_deck_css, build_deck_js
 from raildeck.surfaces.hub.ui.vdom import Child, Node, RawSvg, el, render, safe_json_for_script
 
@@ -70,6 +71,10 @@ class ChromeConfig:
     include_deck_js: bool = False
     include_approver_modal: bool = True
     wide_main: bool = False
+    os_summary: Mapping[str, Any] | None = None
+    approvals: tuple[Mapping[str, Any], ...] = ()
+    attestations: tuple[Mapping[str, Any], ...] = ()
+    include_os_drawer: bool = True
 
 
 def _with_run_query(href: str, run_id: str) -> str:
@@ -113,6 +118,11 @@ def chrome_config_from_projection(
     )
     boot = opts.get("inline_boot_json")
     open_dor = projection.get("open_decisions_count", projection.get("open_decisions", 0))
+    raw_os = opts.get("os_summary") or projection.get("os_summary")
+    os_sum = raw_os if isinstance(raw_os, Mapping) else None
+    raw_apps, raw_atts = opts.get("approvals"), opts.get("attestations")
+    apps_t = tuple(a for a in raw_apps if isinstance(a, Mapping)) if isinstance(raw_apps, Sequence) and not isinstance(raw_apps, (str, bytes)) else ()  # noqa: E501
+    atts_t = tuple(a for a in raw_atts if isinstance(a, Mapping)) if isinstance(raw_atts, Sequence) and not isinstance(raw_atts, (str, bytes)) else ()  # noqa: E501
     return ChromeConfig(
         active_path=active_path, title=title, run_id=str(projection.get("run_id") or ""),
         runs=runs_t, connected=bool(projection.get("connected", True)),
@@ -125,7 +135,9 @@ def chrome_config_from_projection(
         inline_boot_json=boot if isinstance(boot, Mapping) else None,
         include_deck_js=bool(opts.get("include_deck_js", False)),
         include_approver_modal=bool(opts.get("include_approver_modal", True)),
-        wide_main=bool(opts.get("wide_main", False)),
+        wide_main=bool(opts.get("wide_main", False)), os_summary=os_sum,
+        approvals=apps_t, attestations=atts_t,
+        include_os_drawer=bool(opts.get("include_os_drawer", True)),
     )
 
 
@@ -211,6 +223,17 @@ def _view_mode_switch(config: ChromeConfig) -> Node:
     return el("div", seg_a, btn_3d, btn_2d)
 
 
+def _default_os_summary(config: ChromeConfig) -> dict[str, Any]:
+    return {
+        "run_id": config.run_id or None,
+        "needs_decision": {"total_count": config.pending_gates + config.open_decisions},
+        "guardrails": {
+            "armed_count": 8, "drift_findings_count": config.drift_count,
+            "breaker_tripped": False, "sod_clean": True,
+        },
+    }
+
+
 def render_topbar(config: ChromeConfig) -> Node:
     """Render the unified 58px frosted `--veil` topbar across all Raildeck Hub pages."""
     status_cls = "pill pill-ok" if config.connected else "pill pill-critical"
@@ -219,6 +242,7 @@ def render_topbar(config: ChromeConfig) -> Node:
         "div", {"class_": "rdk-topbar-l"},
         el("h1", {"class_": "t-md"}, config.title), _view_mode_switch(config),
     )
+    os_sum = config.os_summary if config.os_summary is not None else _default_os_summary(config)
     cmdk_a = {"type": "button", "id": "cmdk-trigger", "class_": "btn btn-ghost"}
     cmdk_btn = el("button", cmdk_a, "Search ", el("kbd", None, "⌘K"))
     t_attrs = {
@@ -231,6 +255,7 @@ def render_topbar(config: ChromeConfig) -> Node:
         _run_selector(config.runs, config.run_id),
         el("span", {"id": "connection-status", "class_": status_cls}, status_txt),
         el("span", {"id": "header-autonomy", "class_": "pill pill-tier"}, config.autonomy_level),
+        RawSvg(render_os_topbar_pills(os_sum)),
         cmdk_btn, el("button", t_attrs, "Light"), el("button", u_attrs, "Unlock Approver"),
     )
     return el("header", {"class_": "rdk-topbar deck-header"}, left, right)
@@ -322,6 +347,15 @@ def render_chrome_page(config: ChromeConfig, *main_children: Child) -> str:
         el("main", {"class_": main_cls}, freeze, *main_children),
     )
     tail: list[Child] = [el("div", {"class_": "rdk-shell"}, render_nav_rail(config), main_col)]
+    if config.include_os_drawer:
+        os_sum = config.os_summary if config.os_summary is not None else _default_os_summary(config)
+        drawer_html = render_os_drawer(
+            os_sum,
+            approvals=[dict(a) for a in config.approvals],
+            attestations=[dict(a) for a in config.attestations],
+            csrf_hint=config.csrf_hint,
+        )
+        tail.append(RawSvg(drawer_html))
     if config.include_approver_modal:
         tail.append(render_approver_modal())
     tail.append(render_command_palette(config))
@@ -332,6 +366,7 @@ def render_chrome_page(config: ChromeConfig, *main_children: Child) -> str:
     if config.include_deck_js:
         tail.append(el("script", None, RawSvg(build_deck_js())))
     tail.append(el("script", {"type": "module", "src": "/static/ui-behaviors.js"}))
+    tail.append(el("script", {"type": "module", "src": "/static/os-drawer.js"}))
     tail.extend(el("script", {"type": "module", "src": src}) for src in config.extra_scripts)
     body_a = {
         "id": "raildeck-app", "data-run-id": config.run_id, "data-revision": str(config.revision),

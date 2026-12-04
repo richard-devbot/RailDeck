@@ -1,23 +1,22 @@
-"""Deck HTML shell on unified _chrome.py, KPI strip, 15-stop proof subway & SEP-1865 MCP cards."""
+"""Calm OS Manager Dashboard shell on _chrome.py, 4 pure-SVG plots & SEP-1865 MCP cards."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Required, TypedDict, Unpack
 
 from raildeck.surfaces.hub.ui._chrome import chrome_config_from_projection, render_chrome_page
-from raildeck.surfaces.hub.ui.radar import format_honest_cost, render_blast_radius_radar
-from raildeck.surfaces.hub.ui.receipts import render_receipts_inspector
-from raildeck.surfaces.hub.ui.semantic_mirror import (
-    render_ops_drawer,
-    render_semantic_mirror,
-    render_steering_controls,
+from raildeck.surfaces.hub.ui.charts import render_all_dashboard_plots
+from raildeck.surfaces.hub.ui.radar import (
+    format_honest_cost,
+    peak_blast_radius,
+    render_blast_radius_radar,
 )
-from raildeck.surfaces.hub.ui.stage_meta import STAGE_META_15
+from raildeck.surfaces.hub.ui.semantic_mirror import render_semantic_mirror
+from raildeck.surfaces.hub.ui.stage_meta import CANONICAL_GATE_SPECS, MISSION_META_8, STAGE_META_15
 from raildeck.surfaces.hub.ui.studio2d import (
-    beacon_for_desk,
     normalize_stage_id,
-    render_event_density_strip,
+    render_gate_lock_glyph,
     render_studio2d,
 )
 from raildeck.surfaces.hub.ui.tokens import (
@@ -46,19 +45,9 @@ _DECK_V11_CSS = "".join(
         "padding:6px 10px;opacity:.88}.sf[open]{opacity:1;border-style:solid;background:var(--c)}",
         ".sf summary{cursor:pointer;font:500 11.5px var(--font-mono);color:var(--m);",
         "list-style:none;display:flex;justify-content:space-between;align-items:center}",
-        ".sf[open] summary{margin-bottom:8px;color:var(--f)}.kbd-bar{order:100}",
-        ".sw-t{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px}",
-        ".sw-s{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border:1px solid ",
-        "var(--b);border-left:3px solid var(--m);border-radius:6px;background:var(--c2);",
-        "color:var(--f);font:600 11px var(--font-mono);cursor:pointer;min-height:24px}",
-        ".sw-s:hover{background:var(--hover)}.hd{display:grid;gap:8px;",
-        "grid-template-columns:1fr 1fr}.dc{display:flex;align-items:center;gap:10px;",
-        "background:var(--c);border:1px solid var(--b);",
-        "border-radius:8px;padding:8px 10px}.dr{width:40px;height:40px;border-radius:50%;",
-        "display:grid;place-items:center;font:700 11px var(--font-mono);border:2px solid ",
-        "var(--accent-bd);background:var(--c2);flex-shrink:0}.dt-d{margin-top:8px;padding:10px;",
-        "border:1px solid var(--accent-bd);border-radius:8px;background:var(--c2);display:grid;",
-        "gap:8px}.dt-b{display:grid;gap:6px}",
+        ".sf[open] summary{margin-bottom:8px;color:var(--f)}",
+        ".dt-d{margin-top:8px;padding:10px;border:1px solid var(--accent-bd);border-radius:8px;",
+        "background:var(--c2);display:grid;gap:8px}.dt-b{display:grid;gap:6px}",
     )
 )
 
@@ -79,37 +68,6 @@ type _DeckArgs = tuple[
 ]
 _DECK_REQUIRED = ("projection", "runs", "approvals", "attestations")
 _DECK_ALLOWED = frozenset((*_DECK_REQUIRED, "has_studio3d", "csrf_hint"))
-
-
-def _runs_panel(runs: list[dict[str, Any]], active_run_id: str) -> Node:
-    items = [
-        el(
-            "li",
-            {
-                "class_": "run-item", "data-run-id": str(r.get("run_id", "")),
-                "data-active": "true" if str(r.get("run_id", "")) == active_run_id else "false",
-            },
-            el("strong", {"class_": "mono"}, str(r.get("run_id", "unknown"))),
-            el("span", {"class_": "pill"}, str(r.get("state") or r.get("run_state") or "queued")),
-            el("span", {"class_": "muted"}, str(r.get("stage", "plan"))),
-            el("span", {"class_": "pill pill-tier"}, str(r.get("autonomy_level", "supervised"))),
-        )
-        for r in runs
-    ]
-    body = el("ul", {"class_": "run-list"}, *items) if items else el("p", {"class_": "muted"}, "No")
-    head = el("div", {"class_": "panel-head"}, el("h2", None, "Runs"),
-              el("span", {"class_": "pill"}, str(len(runs))))
-    return el("section", {"id": "runs-panel", "class_": "panel"}, head, body)
-
-
-def _outbox_panel(projection: Mapping[str, Any]) -> Node:
-    raw = projection.get("recent_events")
-    evs = [e for e in raw if isinstance(e, Mapping)] if isinstance(raw, (list, tuple)) else []
-    head = el("div", {"class_": "panel-head"}, el("h2", None, "Persisted Outbox Feed"),
-              el("span", {"id": "live-feed-count", "class_": "muted mono"}, f"{len(evs)} events"))
-    feed = el("ul", {"id": "live-outbox-feed", "class_": "event-feed"})
-    return el("section", {"class_": "panel", "aria-label": "Live Outbox Stream"},
-              head, render_event_density_strip(evs), feed)
 
 
 def _kpi_tile(label: str, val_id: str, val: str, sub: Node) -> Node:
@@ -148,80 +106,121 @@ def _exec_kpi_strip(projection: Mapping[str, Any], attestations: list[dict[str, 
     )
 
 
-def _proof_subway_and_dials(
-    projection: Mapping[str, Any], attestations: list[dict[str, Any]]
-) -> tuple[Node, Node]:
+def _fallback_os_summary(
+    projection: Mapping[str, Any], approvals: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    raw_existing = projection.get("os_summary")
+    if isinstance(raw_existing, Mapping):
+        return dict(raw_existing)
     raw_d = projection.get("desks")
+    desks = [d for d in raw_d if isinstance(d, Mapping)] if isinstance(raw_d, Sequence) else []
     by_stage: dict[str, Mapping[str, Any]] = {}
-    if isinstance(raw_d, (list, tuple)):
-        for d in raw_d:
-            if isinstance(d, Mapping):
-                by_stage.setdefault(normalize_stage_id(d.get("stage"), d.get("role")), d)
-    stops: list[Node] = []
-    for s in STAGE_META_15:
-        desk = by_stage.get(s.stage_id)
-        _, color = beacon_for_desk(desk) if desk else ("Idle", "var(--m)")
-        btn_a: dict[str, Any] = {
-            "type": "button", "class_": "sw-s", "data-subway-stage": s.stage_id,
-            "style": f"border-left-color:{color}",
-        }
-        lbl = f"{s.short_label}·{s.gate}" if s.gate else s.short_label
-        stops.append(el("button", btn_a, lbl))
-    subway = el(
-        "section", {"id": "proof-subway", "class_": "panel", "aria-label": "15-Stop Proof Subway"},
-        el("div", {"class_": "panel-head"}, el("h2", None, "15-Stop Proof Subway"),
-           el("a", {"href": "/agents", "class_": "t-xs"}, "All agents →")),
-        el("div", {"class_": "sw-t"}, *stops),
-    )
-    desks = list(by_stage.values())
-    done_n = sum(1 for d in desks if str(d.get("state", "")).lower() == "succeeded")
-    pct = round((done_n / max(1, len(desks))) * 100) if desks else 0
+    for desk in desks:
+        by_stage.setdefault(normalize_stage_id(desk.get("stage"), desk.get("role")), desk)
+    pend_raw = projection.get("pending_approvals")
+    pend_items = list(pend_raw) if isinstance(pend_raw, Sequence) else []
+    pend_ids = [str(p.get("gate_id") if isinstance(p, Mapping) else p) for p in pend_items]
+    dec_map = {str(a.get("gate_id") or ""): a for a in approvals if a.get("gate_id")}
+    gates: list[dict[str, Any]] = []
+    for sp in CANONICAL_GATE_SPECS:
+        is_p = any(p == sp.gate_id or p.startswith(f"{sp.gate_id}_") for p in pend_ids)
+        app = dec_map.get(sp.gate_id) or next(
+            (v for k, v in dec_map.items() if k.startswith(f"{sp.gate_id}_")), None
+        )
+        if is_p:
+            status, who = "pending", None
+        elif app is not None and str(app.get("decision", "")).lower() in {"approved", "rejected"}:
+            status, who = str(app["decision"]).lower(), str(app.get("principal_id") or "") or None
+        else:
+            status, who = "locked", None
+        gates.append({"gate_id": sp.gate_id, "title": sp.title, "stage_id": sp.stage_id,
+                      "status": status, "decided_by": who})
+    stages = [
+        {"stage_id": s.stage_id, "short_label": s.short_label, "title": s.title, "gate": s.gate,
+         "state": str(by_stage[s.stage_id].get("state", "idle")) if s.stage_id in by_stage else "idle",  # noqa: E501
+         "task_id": str(by_stage[s.stage_id].get("task_id", "")) or None if s.stage_id in by_stage else None}  # noqa: E501
+        for s in STAGE_META_15
+    ]
+    open_dor = int(projection.get("open_decisions_count", projection.get("open_decisions", 0)) or 0)
     drift_n = int(projection.get("drift_count", 0) or 0)
-    auto = projection.get("autonomy_level", "supervised_writes")
-    rstate = projection.get("run_state", "queued")
-    d1_sub = el("div", {"id": "dial-delivery-sub", "class_": "muted t-xs"}, f"{auto} · {rstate}")
-    d2_val = "OK" if drift_n == 0 else f"!{drift_n}"
-    d2_sub = el("div", {"id": "dial-trust-sub", "class_": "muted t-xs"},
-                f"{len(attestations)} receipts · {drift_n} drift")
-    dials = el(
-        "section", {"id": "health-dials", "class_": "hd", "aria-label": "Dual Health Dials"},
-        el("div", {"class_": "dc"}, el("div", {"id": "dial-delivery", "class_": "dr"}, f"{pct}%"),
-           el("div", None, el("strong", {"class_": "t-sm"}, "Delivery & Autonomy"), d1_sub)),
-        el("div", {"class_": "dc"}, el("div", {"id": "dial-trust", "class_": "dr"}, d2_val),
-           el("div", None, el("strong", {"class_": "t-sm"}, "Trust & Traceability"), d2_sub)),
+    breaker = any(
+        bool(d.get("breaker_tripped")) or str(d.get("state", "")).lower() == "failed" for d in desks
     )
-    return subway, dials
-
-
-def _tab_btn(tid: str, label: str, active: bool) -> Node:
-    attrs = {
-        "type": "button", "id": f"tab-{tid}", "role": "tab", "data-tab": tid,
-        "aria-selected": "true" if active else "false", "aria-controls": f"pane-{tid}",
+    pend_gates = [
+        dict(p) if isinstance(p, Mapping) else {"gate_id": str(p), "reason": "Pending human review"}
+        for p in pend_items
+    ]
+    return {
+        "run_id": str(projection.get("run_id") or "") or None,
+        "needs_decision": {
+            "pending_gates": pend_gates, "blocking_dor": [], "escalations": [],
+            "proposed_skills": [], "total_count": len(pend_gates) + open_dor,
+        },
+        "guardrails": {
+            "cedar_rules_count": 0, "breaker_tripped": breaker, "sod_clean": True,
+            "drift_findings_count": drift_n, "blast_radius": peak_blast_radius(projection),
+            "governance_packs": [], "armed_count": 8,
+        },
+        "alerts": [],
+        "charts": {"gate_rail": {"stages": stages, "gates": gates}},
     }
-    return el("button", attrs, label)
 
 
-def _tab_pane(tid: str, active: bool, child: Node) -> Node:
-    attrs: dict[str, Any] = {"id": f"pane-{tid}", "role": "tabpanel", "data-pane": tid}
-    if not active:
-        attrs["hidden"] = True
-    return el("div", attrs, child)
-
-
-def _inspector_panel(projection: Mapping[str, Any], attestations: list[dict[str, Any]]) -> Node:
-    rcpt_lbl = f"Receipts ({len(attestations)})"
-    tabs = el(
-        "div", {"role": "tablist"},
-        _tab_btn("steering", "Steering", True), _tab_btn("ops", "DoR & Drift", False),
-        _tab_btn("radar", "Radar", False), _tab_btn("receipts", rcpt_lbl, False),
+def _quick_studio_section(
+    projection: Mapping[str, Any], approvals: Sequence[Mapping[str, Any]], has_studio3d: bool
+) -> Node:
+    pend_raw = projection.get("pending_approvals")
+    pend_n = len(pend_raw) if isinstance(pend_raw, Sequence) else 0
+    has_rej = any(str(a.get("decision", "")).lower() == "rejected" for a in approvals)
+    master_state = "locked" if pend_n > 0 else ("rejected" if has_rej else "unlocked")
+    launch: Node = (
+        el("a", {"href": "/studio3d", "class_": "btn btn-ok"}, "Launch Living 3D Company Studio →")
+        if has_studio3d
+        else el("span", {"class_": "muted t-xs"}, "Install raildeck[studio3d] for Living 3D Floor")
     )
-    return el(
-        "aside", {"id": "command-inspector", "class_": "panel inspector-panel"}, tabs,
-        _tab_pane("steering", True, render_steering_controls(projection)),
-        _tab_pane("ops", False, render_ops_drawer(projection)),
-        _tab_pane("radar", False, render_blast_radius_radar(projection)),
-        _tab_pane("receipts", False, render_receipts_inspector(attestations)),
+    actions = el(
+        "div", {"class_": "action-row"},
+        el("button", {"type": "button", "class_": "btn btn-sm",
+                      "data-open-os-drawer": "decisions"}, "Action Center"),
+        el("button", {"type": "button", "class_": "btn btn-sm",
+                      "data-open-os-drawer": "guardrails"}, "Guardrails"),
+        launch,
     )
+    left = el(
+        "div", {"class_": "pill-row"},
+        render_gate_lock_glyph(master_state, "master", pend_n),
+        el("strong", {"class_": "t-sm"}, "Spatial Studio & Run Control"),
+        el("span", {"class_": "muted mono t-xs"},
+           f"Outbox seq #{int(projection.get('last_outbox_seq', 0) or 0)}"),
+    )
+    bar = el("section", {"id": "quick-studio-card", "class_": "panel rdk-quick-studio"},
+             left, actions)
+    if has_studio3d:
+        return bar
+    m_chips = [
+        el("span", {"class_": "pill pill-tier t-xs", "data-mission": m.mission_id}, m.title)
+        for m in MISSION_META_8
+    ]
+    preview = el(
+        "details", {"id": "studio-2d-toggle", "class_": "sf"},
+        el("summary", None, "8 Delivery Missions · Spatial Overview",
+           el("span", {"class_": "muted mono t-xs"}, "15 stages")),
+        el("div", {"class_": "pill-row"}, *m_chips),
+    )
+    return el("div", {"class_": "ops-stack"}, bar, preview)
+
+
+def _compact_trace_drawer() -> Node:
+    head = el(
+        "div", {"class_": "panel-head"},
+        el("strong", {"id": "desk-trace-title"}, "Stage Trace"),
+        el("span", {"id": "desk-trace-badge", "class_": "pill mono"}, "Select stage"),
+        el("a", {"href": "/agents", "class_": "btn btn-ghost"}, "Fleet →"),
+        el("button", {"type": "button", "id": "desk-trace-close", "class_": "btn btn-ghost"}, "×"),
+    )
+    body = el("div", {"id": "desk-trace-body", "class_": "dt-b"},
+              el("p", {"class_": "muted"}, "Click any stage on the rail to inspect attempts."))
+    return el("aside", {"id": "desk-trace-drawer", "class_": "dt-d", "hidden": True}, head, body)
 
 
 def _unpack_deck_params(kwargs: Mapping[str, Any]) -> _DeckArgs:
@@ -238,37 +237,30 @@ def _unpack_deck_params(kwargs: Mapping[str, Any]) -> _DeckArgs:
 
 
 def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
-    """Render the full Zero-Node Raildeck AI Manager Command Deck HTML document."""
+    """Render the calm Zero-Node Raildeck OS Manager Command Deck HTML document."""
     projection, runs, approvals, attestations, has_studio3d, csrf_hint = _unpack_deck_params(kwargs)
     connected = bool(projection.get("connected", True))
     run_id = str(projection.get("run_id", ""))
-    sub = el("div", {"class_": "sub-grid"}, _runs_panel(runs, run_id), _outbox_panel(projection))
-    studio = render_studio2d(projection, approvals=approvals)
-    main_col = el("div", {"class_": "workspace-main"}, studio, sub)
-    insp = _inspector_panel(projection, attestations)
-    workspace = el("div", {"class_": "workspace-grid"}, main_col, insp)
-    kbd_bar = el(
-        "div", {"class_": "kbd-bar", "aria-label": "Keyboard Shortcuts"},
-        el("span", None, el("kbd", None, "⌘K"), " palette"),
-        el("span", None, el("kbd", None, "/"), " whisper"),
-        el("span", None, el("kbd", None, "p"), " pause"),
-        el("span", None, el("kbd", None, "t"), " theme"),
-        el("span", None, el("kbd", None, "1–6"), " views"),
-    )
-    # Semantic DOM Mirror stays before <svg> in DOM for accessibility, visually folded to footer.
+    os_summary = _fallback_os_summary(projection, approvals)
+
+    # Semantic DOM Mirror stays BEFORE the first <svg> in DOM for accessibility, folded visually.
     sum_node = el("summary", None, "Accessible Office Table (Semantic Mirror)",
                   el("span", {"class_": "muted mono t-xs"}, run_id or "none"))
     semantic_fold = el(
         "details", {"id": "semantic-mirror-fold", "class_": "sf"},
         sum_node, render_semantic_mirror(projection, approvals, include_controls=False),
     )
-    subway, dials = _proof_subway_and_dials(projection, attestations)
     kpis = _exec_kpi_strip(projection, attestations)
+    plots = RawSvg(render_all_dashboard_plots(os_summary, projection))
+    quick_studio = _quick_studio_section(projection, approvals, has_studio3d)
+    trace_drawer = _compact_trace_drawer()
     cfg = chrome_config_from_projection(
         "/", f"Overview — {run_id}" if run_id else "Overview", projection,
         extra={
             "runs": runs, "has_studio3d": has_studio3d, "csrf_hint": csrf_hint,
-            "extra_scripts": ("/static/live-studio.js",), "extra_css": _DECK_V11_CSS,
+            "os_summary": os_summary, "approvals": approvals, "attestations": attestations,
+            "extra_scripts": ("/static/live-studio.js", "/static/charts-live.js"),
+            "extra_css": _DECK_V11_CSS,
             "include_deck_js": True,
             "inline_boot_json": {
                 "run_id": run_id,
@@ -277,7 +269,7 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
             },
         },
     )
-    return render_chrome_page(cfg, semantic_fold, kpis, subway, dials, workspace, kbd_bar)
+    return render_chrome_page(cfg, semantic_fold, kpis, plots, quick_studio, trace_drawer)
 
 
 def _sandbox_preview_frame(title: str, preview_text: str) -> Node:

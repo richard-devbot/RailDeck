@@ -40,6 +40,16 @@ _CSP_HEADER: Final[str] = (
     "connect-src 'self' ws: wss: blob:;"
 )
 
+_IMPORT_MAP_JSON: Final[str] = json.dumps(
+    {
+        "imports": {
+            "three": "/api/studio3d/vendor/three.module.min.js",
+            "three/addons/": "/api/studio3d/vendor/",
+        }
+    },
+    separators=(",", ":"),
+)
+
 
 def _sanitize_ws_path(hub_ws_path: str) -> str:
     candidate = hub_ws_path.strip()
@@ -192,15 +202,45 @@ def _render_nav(scene: dict[str, Any]) -> str:
         f'{" aria-current=\"page\"" if href == "/studio3d" else ""}>{label}</a>'
         for href, label in _NAV_LINKS
     )
+    raw_metrics = scene.get("metrics")
+    m: Mapping[str, Any] = raw_metrics if isinstance(raw_metrics, Mapping) else {}
+    open_gates = int(m.get("open_gates", len(scene.get("shackles", ()))))
+    drift_count = int(m.get("drift_findings", scene["evidence_vault"].get("drift_findings", 0)))
+    guard_cls = "pill-warn" if drift_count > 0 else "pill-ok"
+    action_cls = " pill-warn" if open_gates > 0 else ""
     return (
         '<header class="top-nav s3d-topbar"><div class="brand"><h1>Raildeck Studio 3D</h1>'
         f'<nav class="ws-nav" aria-label="Workspace Navigation">{links}</nav></div>'
         f'{_render_kpi_bar(scene)}'
         '<div class="controls">'
+        f'<button type="button" id="os-guardrails-pill" class="pill pill-btn {guard_cls}" '
+        'data-open-os-drawer="guardrails" aria-controls="rdk-os-drawer">Guardrails</button>'
+        f'<button type="button" id="os-action-pill" class="pill pill-btn{action_cls}" '
+        f'data-open-os-drawer="decisions" aria-controls="rdk-os-drawer">'
+        f'Action Center ({open_gates})</button>'
+        '<button type="button" id="unlock-approver-btn" title="Unlock Tier-2 Approver">'
+        'Unlock</button>'
         '<button type="button" id="semantic-toggle-btn" aria-expanded="false" '
         'aria-controls="semantic-studio">Mirror</button>'
         '<button type="button" id="studio3d-theme-toggle" data-theme-toggle="true" '
         'aria-pressed="false" aria-label="Toggle Light/Dark Theme">Light</button></div></header>'
+    )
+
+
+def _render_os_chrome() -> str:
+    return (
+        '<aside id="rdk-os-drawer" class="os-drawer" role="complementary" '
+        'aria-label="Raildeck OS Control and Action Center" hidden></aside>\n'
+        '<dialog id="approver-modal" class="glb-modal" aria-label="Unlock Approver Session">'
+        '<div class="drawer-head"><h3>Unlock Tier-2 Approver Session</h3>'
+        '<button type="button" id="close-approver-btn" aria-label="Close">Close</button></div>'
+        '<form id="approver-unlock-form" class="whisper-form">'
+        '<label>Principal ID<input name="principal_id" required autocomplete="username"></label>'
+        '<label>Passphrase<input name="secret" type="password" required '
+        'autocomplete="current-password"></label>'
+        '<button type="submit">Unlock (30m)</button>'
+        '<div id="approver-status" class="mono" role="status"></div>'
+        "</form></dialog>"
     )
 
 
@@ -216,7 +256,17 @@ def render_studio3d_html(
     frozen_attr = "true" if scene["frozen"] else "false"
     title_run = _esc(scene["run_id"])
     csrf_hint = str(scene.get("csrf_hint", ""))
-    csrf_meta = f'<meta name="csrf-token" content="{_esc(csrf_hint)}">\n' if csrf_hint else ""
+    csrf_meta = (
+        f'<meta name="rdk-csrf-hint" content="{_esc(csrf_hint)}">\n'
+        f'<meta name="csrf-token" content="{_esc(csrf_hint)}">\n'
+        if csrf_hint
+        else ""
+    )
+    body_attrs = (
+        f'class="s3d-shell" data-run-id="{title_run}" '
+        f'data-revision="{int(scene.get("revision", 0) or 0)}"'
+        + (f' data-csrf-hint="{_esc(csrf_hint)}"' if csrf_hint else "")
+    )
     scene_json, ws_json = _safe_json_for_script(scene), _safe_json_for_script(safe_ws)
     fallback_js = (
         "window.__rdkStudio3dBootFallback = function () {\n"
@@ -232,10 +282,11 @@ def render_studio3d_html(
         f'<meta http-equiv="Content-Security-Policy" content="{_CSP_HEADER}">\n'
         f"{csrf_meta}"
         f"<title>Raildeck Studio 3D — {title_run}</title>\n"
+        f'<script type="importmap">{_IMPORT_MAP_JSON}</script>\n'
         f"<style>{STYLES}</style>\n"
         f"{_LEGACY_ALT_HEAD}\n"
         '<link rel="stylesheet" href="/api/studio3d/client/studio3d.css">\n</head>\n'
-        f'<body class="s3d-shell">{_render_nav(scene)}<main class="s3d-main">\n'
+        f"<body {body_attrs}>{_render_nav(scene)}<main class=\"s3d-main\">\n"
         f"{_render_semantic_mirror(scene)}\n"
         f'<div id="studio3d-stage" class="stage s3d-stage" data-frozen="{frozen_attr}">\n'
         '  <canvas id="studio3d-canvas" width="960" height="600" '
@@ -248,7 +299,7 @@ def render_studio3d_html(
         '<button type="button" id="inspector-close" aria-label="Close Inspector">Close</button>'
         '</div><div id="inspector-body"></div>'
         '<div id="inspector-links" class="drawer-actions"></div></aside>\n'
-        "</div></main>\n"
+        f"</div></main>\n{_render_os_chrome()}\n"
         f'<script id="studio3d-scene" type="application/json">{scene_json}</script>\n'
         f'<script id="studio3d-ws-path" type="application/json">{ws_json}</script>\n'
         f"<script>{fallback_js}</script>\n"

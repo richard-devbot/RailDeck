@@ -837,11 +837,14 @@ async def test_phase7_pillar4_studio2d_islands_wcag_and_studio3d_v3_e2e(
         assert "script-src 'self' 'unsafe-inline'" in deck_resp.headers["Content-Security-Policy"]
         html_doc = deck_resp.body.decode("utf-8")
         assert '<script>alert("xss")</script>' not in html_doc
-        assert html_doc.index('id="semantic-studio"') < html_doc.index('id="studio-2d-svg"')
+        assert html_doc.index('id="semantic-studio"') < html_doc.index('id="plot-gate-rail"')
         for token in (
             'src="/static/live-studio.js"',
+            'src="/static/os-drawer.js"',
+            'src="/static/charts-live.js"',
             'href="/workspace"',
-            'id="live-feed-density"',
+            'id="rdk-dashboard-plots"',
+            'id="rdk-os-drawer"',
             'id="humans-at-gates"',
             'class="gate-lock-glyph',
             'id="dor-drawer"',
@@ -851,7 +854,6 @@ async def test_phase7_pillar4_studio2d_islands_wcag_and_studio3d_v3_e2e(
 
         dag = load_sdlc15_dag()
         assert all(f'data-stage="{s["stage_id"]}"' in html_doc for s in dag["stages"])
-        assert all(f'data-mission="{m["mission_id"]}"' in html_doc for m in dag["missions"])
 
         _verify_wcag_22_pairs_and_mcp_card(run_id, sandbox_js)
 

@@ -32,10 +32,24 @@ _CANONICAL_GLB_SLOTS: Final[frozenset[str]] = frozenset(
 )
 _CLIENT_ASSET_MIME: Final[dict[str, str]] = {
     "studio3d.css": "text/css; charset=utf-8",
+    "cast-assets.js": "application/javascript; charset=utf-8",
+    "locomotion.js": "application/javascript; charset=utf-8",
+    "robot-poses.js": "application/javascript; charset=utf-8",
+    "robot.js": "application/javascript; charset=utf-8",
+    "office-architecture.js": "application/javascript; charset=utf-8",
+    "animator.js": "application/javascript; charset=utf-8",
     "glb-loader.js": "application/javascript; charset=utf-8",
     "office-scene.js": "application/javascript; charset=utf-8",
     "hud-inspector.js": "application/javascript; charset=utf-8",
     "boot.js": "application/javascript; charset=utf-8",
+}
+_VENDOR_ASSET_MIME: Final[dict[str, str]] = {
+    "three.module.min.js": "application/javascript; charset=utf-8",
+    "three.core.min.js": "application/javascript; charset=utf-8",
+    "GLTFLoader.js": "application/javascript; charset=utf-8",
+    "SkeletonUtils.js": "application/javascript; charset=utf-8",
+    "OrbitControls.js": "application/javascript; charset=utf-8",
+    "BufferGeometryUtils.js": "application/javascript; charset=utf-8",
 }
 _STUDIO3D_HTML_HEADERS: Final[dict[str, str]] = {
     "Content-Security-Policy": (
@@ -55,6 +69,10 @@ _ASSET_HEADERS: Final[dict[str, str]] = {
 }
 _CLIENT_HEADERS: Final[dict[str, str]] = {
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+_VENDOR_HEADERS: Final[dict[str, str]] = {
+    "Cache-Control": "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
 }
 _MISSING_MSG: Final[str] = (
@@ -295,36 +313,52 @@ def _route_attributions(_hub: Any, _req: HttpRequest) -> HttpResponse:
     return text_response(text, headers=_ASSET_HEADERS)
 
 
-def _route_client_asset(_hub: Any, req: HttpRequest) -> HttpResponse:
-    raw_name = req.path_params.get("name", "")
-    if not _is_safe_token(raw_name) or raw_name not in _CLIENT_ASSET_MIME:
-        return json_response({"error": f"Studio 3D client asset not found: {raw_name}"}, status=404)
+def _serve_packaged_file(
+    raw_name: str,
+    subdir: tuple[str, ...],
+    allowlist: dict[str, str],
+    headers: dict[str, str],
+) -> HttpResponse:
+    if not _is_safe_token(raw_name) or raw_name not in allowlist:
+        return json_response({"error": f"Studio 3D asset not found: {raw_name}"}, status=404)
     mod = _load_optional_module("raildeck_studio3d")
     mod_file = getattr(mod, "__file__", None) if mod is not None else None
     if not isinstance(mod_file, str) or not mod_file:
-        return json_response({"error": "raildeck-studio3d client assets unavailable"}, status=404)
-    client_dir = (Path(mod_file).resolve().parent / "client").resolve()
-    candidate = client_dir / raw_name
+        return json_response({"error": "raildeck-studio3d assets unavailable"}, status=404)
+    base_dir = Path(mod_file).resolve().parent.joinpath(*subdir).resolve()
+    candidate = base_dir / raw_name
     if candidate.is_symlink() or not candidate.is_file():
-        return json_response({"error": f"Studio 3D client asset missing: {raw_name}"}, status=404)
+        return json_response({"error": f"Studio 3D asset missing: {raw_name}"}, status=404)
     resolved = candidate.resolve()
-    if not resolved.is_relative_to(client_dir) or resolved.parent != client_dir:
-        return json_response({"error": f"Studio 3D client asset rejected: {raw_name}"}, status=404)
+    if not resolved.is_relative_to(base_dir) or resolved.parent != base_dir:
+        return json_response({"error": f"Studio 3D asset rejected: {raw_name}"}, status=404)
     try:
         body = resolved.read_bytes()
     except OSError:
-        return json_response({"error": f"Client asset unreadable: {raw_name}"}, status=404)
-    mime = _CLIENT_ASSET_MIME[raw_name]
-    return HttpResponse(200, "OK", mime, body, dict(_CLIENT_HEADERS))
+        return json_response({"error": f"Studio 3D asset unreadable: {raw_name}"}, status=404)
+    return HttpResponse(200, "OK", allowlist[raw_name], body, dict(headers))
+
+
+def _route_client_asset(_hub: Any, req: HttpRequest) -> HttpResponse:
+    return _serve_packaged_file(
+        req.path_params.get("name", ""), ("client",), _CLIENT_ASSET_MIME, _CLIENT_HEADERS
+    )
+
+
+def _route_vendor_asset(_hub: Any, req: HttpRequest) -> HttpResponse:
+    return _serve_packaged_file(
+        req.path_params.get("name", ""), ("vendor", "three"), _VENDOR_ASSET_MIME, _VENDOR_HEADERS
+    )
 
 
 def register_routes(router: RouteTable) -> None:
-    """Register Studio 3D HTML shell, GLB manifest/stream, attributions, and client ESM routes."""
+    """Register Studio 3D HTML shell, GLB manifest/stream, vendor, and client ESM routes."""
     router.add("GET", "/studio3d", _route_studio3d, auth_tier="read")
     router.add("GET", "/api/studio3d/manifest", _route_manifest, auth_tier="read")
     router.add("GET", "/api/studio3d/assets/{slot}.glb", _route_glb_asset, auth_tier="read")
     router.add("GET", "/api/studio3d/attributions", _route_attributions, auth_tier="read")
     router.add("GET", "/api/studio3d/client/{name}", _route_client_asset, auth_tier="read")
+    router.add("GET", "/api/studio3d/vendor/{name}", _route_vendor_asset, auth_tier="read")
 
 
 __all__ = ["register_routes"]

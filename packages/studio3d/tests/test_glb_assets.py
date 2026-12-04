@@ -153,12 +153,14 @@ def test_env_override_and_studio3d_wheel_zero_glb(
     assert proc.returncode == 0, proc.stderr
     wheels = list(tmp_path.glob("raildeck_studio3d-*.whl"))
     assert len(wheels) == 1
-    assert wheels[0].stat().st_size < 150 * 1024
+    assert wheels[0].stat().st_size < 512 * 1024
     with zipfile.ZipFile(wheels[0]) as zf:
         names = zf.namelist()
         assert "raildeck_studio3d/glb_assets.py" in names
         assert "raildeck_studio3d/client/boot.js" in names
+        assert "raildeck_studio3d/client/cast-assets.js" in names
         assert "raildeck_studio3d/client/glb-loader.js" in names
+        assert "raildeck_studio3d/vendor/three/three.module.min.js" in names
         assert not any(n.lower().endswith(".glb") for n in names)
 
 

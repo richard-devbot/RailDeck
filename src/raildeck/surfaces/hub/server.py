@@ -399,12 +399,11 @@ def _route_deck(hub: HubServer, req: HttpRequest) -> HttpResponse:
         return text_response(str(exc), status=404)
     active_run_id = str(proj.get("run_id") or "")
     if active_run_id and active_run_id != "none":
-        proj["pending_approvals"] = [
-            g["gate_id"] for g in live_metrics.collect_pending_gates(hub.db, active_run_id)
-        ]
+        proj["pending_approvals"] = [g["gate_id"] for g in live_metrics.collect_pending_gates(hub.db, active_run_id)]  # noqa: E501
         if isinstance(proj.get("budget"), dict):
-            bud = live_metrics.summarize_budget_entries(hub.db, active_run_id)
-            proj["budget"]["unpriced_entries"] = bud["unpriced_entries"]
+            proj["budget"]["unpriced_entries"] = live_metrics.summarize_budget_entries(hub.db, active_run_id)["unpriced_entries"]  # noqa: E501
+    os_mod = importlib.import_module("raildeck.surfaces.hub.routes.os_center")
+    proj["os_summary"] = os_mod.build_os_summary(hub, None if active_run_id in {"", "none"} else active_run_id, headers=req.headers)  # noqa: E501
     ui_mod = importlib.import_module("raildeck.surfaces.hub.ui")
     html = str(ui_mod.render_deck_html(
         projection=proj, runs=hub_proj.list_runs_summary(hub.db),

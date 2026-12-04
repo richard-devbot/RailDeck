@@ -184,7 +184,7 @@ def test_semantic_mirror_before_2d_svg_and_all_canonical_elements() -> None:
         attestations=[],
     )
     semantic_idx = html_out.index('id="semantic-studio"')
-    svg_idx = html_out.index('id="studio-2d-svg"')
+    svg_idx = html_out.index('id="plot-gate-rail"')
     assert semantic_idx < svg_idx
     assert 'role="region"' in html_out
     assert 'aria-label="Raildeck Semantic Office Mirror"' in html_out
@@ -342,7 +342,7 @@ def test_deck_html_parses_cleanly_and_validates_kwargs() -> None:
     )
     tracker = _TagTracker()
     tracker.feed(html_out)
-    assert tracker.ids.index("semantic-studio") < tracker.ids.index("studio-2d-svg")
+    assert tracker.ids.index("semantic-studio") < tracker.ids.index("plot-gate-rail")
     assert "blast-radius-radar" in tracker.ids
     assert "flight-recorder-inspector" in tracker.ids
 
@@ -435,10 +435,17 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
     assert "localStorage" not in html_out
     assert "@keyframes" not in html_out
 
-    # Tabbed right inspector (Steering, Blast Radar, Receipts) + 2D room hover tooltips.
-    for elem_id in ("tab-steering", "tab-radar", "tab-receipts", "pane-steering", "pane-radar"):
-        assert f'id="{elem_id}"' in html_out
-    assert "<title>Plan Desk — t-plan" in html_out
+    # Calm OS Control Center drawer + topbar pills + 4 pure-SVG plots replace legacy right tabs.
+    assert 'id="rdk-os-drawer"' in html_out
+    assert 'data-open-os-drawer="guardrails"' in html_out
+    assert 'data-open-os-drawer="decisions"' in html_out
+    assert 'id="rdk-dashboard-plots"' in html_out
+    assert 'id="plot-gate-rail"' in html_out
+    assert 'id="quick-studio-card"' in html_out
+    assert 'src="/static/os-drawer.js"' in html_out
+    assert 'src="/static/charts-live.js"' in html_out
+    for legacy_id in ("proof-subway", "health-dials", "command-inspector", "runs-panel"):
+        assert f'id="{legacy_id}"' not in html_out
 
     # Keyboard shortcuts guarded against typing in form controls.
     assert "['INPUT','TEXTAREA','SELECT']" in html_out
@@ -551,14 +558,22 @@ def test_15_desks_8_missions_4_state_locks_density_strip_and_ops_drawer() -> Non
         attestations=[],
     )
 
-    assert html_out.index('id="semantic-studio"') < html_out.index('id="studio-2d-svg"')
+    assert html_out.index('id="semantic-studio"') < html_out.index('id="plot-gate-rail"')
     assert len(html_out.encode("utf-8")) < 60_000
 
-    for sid, _lbl, persona, *_rest in CANONICAL_STAGES_15:
+    for sid, _lbl, _persona, *_rest in CANONICAL_STAGES_15:
         assert f'data-stage="{sid}"' in html_out
-        assert persona[:20] in html_out
     for mid, *_rest in CANONICAL_MISSIONS_8:
         assert f'data-mission="{mid}"' in html_out
+
+    # Standalone 2D Studio component still renders full 15-desk personas & 8 mission zones.
+    from raildeck.surfaces.hub.ui.studio2d import render_studio2d
+
+    studio2d_html = render(render_studio2d(proj, approvals=approvals))
+    assert 'id="studio-2d-svg"' in studio2d_html
+    for sid, _lbl, persona, *_rest in CANONICAL_STAGES_15:
+        assert f'data-stage="{sid}"' in studio2d_html
+        assert persona[:20] in studio2d_html
 
     assert 'id="humans-at-gates"' in html_out
     for gate in CANONICAL_GATES:
@@ -569,11 +584,17 @@ def test_15_desks_8_missions_4_state_locks_density_strip_and_ops_drawer() -> Non
         assert f'data-gate-lock="{state}"' in glyph_html
         assert "gate-shackle" in glyph_html and "gate-check" in glyph_html
 
-    # #546 Live Feed event-density strip + >=24px WCAG touch targets.
-    assert 'id="live-feed-density"' in html_out
-    assert 'class="density-bucket"' in html_out
-    assert 'class="density-gap"' in html_out
+    # #546 Live Feed event-density strip (demoted off calm /; helper + WCAG >=24px CSS preserved).
+    from raildeck.surfaces.hub.ui.studio2d import render_event_density_strip
+
+    density_html = render(render_event_density_strip(proj["recent_events"]))
+    assert 'id="live-feed-density"' in density_html
+    assert 'class="density-bucket"' in density_html
+    assert 'class="density-gap"' in density_html
     assert "min-width:24px;min-height:24px" in DECK_CSS
+    assert 'id="live-feed-density"' not in html_out
+    assert 'id="rdk-dashboard-plots"' in html_out
+    assert 'id="rdk-os-drawer"' in html_out
 
     # Workspace nav + Ops DoR/Drift drawer + live-studio.js ESM island.
     assert 'href="/workspace"' in html_out

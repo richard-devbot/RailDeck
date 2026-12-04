@@ -17,5 +17,11 @@
       "purpose": "Cross-platform file locking for SQLite kernel and cache coordination"
     }
   },
-  "assets": {}
+  "assets": {
+    "three": {
+      "version": "0.185.1",
+      "license": "MIT",
+      "purpose": "Vendored offline ESM 3D engine (Three.js core + GLTFLoader/SkeletonUtils/OrbitControls/BufferGeometryUtils) in optional raildeck-studio3d wheel"
+    }
+  }
 }

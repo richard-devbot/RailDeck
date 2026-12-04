@@ -10,7 +10,14 @@ from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, 
 from raildeck.surfaces.hub.static import ALLOWED_STATIC_ASSETS, load_static_asset
 
 _V11_STATIC_ASSETS: frozenset[str] = frozenset(
-    {"ui-behaviors.js", "agents-panel.js", "governance-panel.js", "trust-ops-panel.js"}
+    {
+        "ui-behaviors.js",
+        "agents-panel.js",
+        "governance-panel.js",
+        "trust-ops-panel.js",
+        "os-drawer.js",
+        "charts-live.js",
+    }
 )
 ROUTE_STATIC_ASSETS: frozenset[str] = ALLOWED_STATIC_ASSETS | _V11_STATIC_ASSETS
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"

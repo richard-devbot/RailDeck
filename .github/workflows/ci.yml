@@ -56,22 +56,30 @@ jobs:
       - name: Verify POSIX installer syntax
         run: /bin/sh -n install.sh
 
-      - name: Syntax-check all 11 Hub & Studio3D JavaScript files
+      - name: Syntax-check all 19 Hub & Studio3D JavaScript files
         run: |
           JS_FILES=(
             src/raildeck/surfaces/hub/static/agents-panel.js
+            src/raildeck/surfaces/hub/static/charts-live.js
             src/raildeck/surfaces/hub/static/governance-panel.js
             src/raildeck/surfaces/hub/static/live-studio.js
+            src/raildeck/surfaces/hub/static/os-drawer.js
             src/raildeck/surfaces/hub/static/sandbox.js
             src/raildeck/surfaces/hub/static/trust-ops-panel.js
             src/raildeck/surfaces/hub/static/ui-behaviors.js
             src/raildeck/surfaces/hub/static/workspace-panel.js
+            packages/studio3d/src/raildeck_studio3d/client/animator.js
             packages/studio3d/src/raildeck_studio3d/client/boot.js
+            packages/studio3d/src/raildeck_studio3d/client/cast-assets.js
             packages/studio3d/src/raildeck_studio3d/client/glb-loader.js
             packages/studio3d/src/raildeck_studio3d/client/hud-inspector.js
+            packages/studio3d/src/raildeck_studio3d/client/locomotion.js
+            packages/studio3d/src/raildeck_studio3d/client/office-architecture.js
             packages/studio3d/src/raildeck_studio3d/client/office-scene.js
+            packages/studio3d/src/raildeck_studio3d/client/robot-poses.js
+            packages/studio3d/src/raildeck_studio3d/client/robot.js
           )
-          test "${#JS_FILES[@]}" -eq 11
+          test "${#JS_FILES[@]}" -eq 19
           for js in "${JS_FILES[@]}"; do
             node --check "$js"
           done
@@ -208,7 +216,7 @@ jobs:
       - name: Verify <3 MiB, 0 GLBs, and SPDX allowlist across all 3 wheels
         run: uv run python scripts/verify/verify_licenses.py --wheel dist
 
-      - name: Verify README.md embedded in core wheel METADATA and <850 KiB budget
+      - name: Verify README.md embedded in core wheel METADATA and <950 KiB budget
         run: |
           uv run python - <<'PY'
           import zipfile
@@ -218,7 +226,7 @@ jobs:
           assert len(wheels) == 1, f"Expected 1 core wheel, got {wheels}"
           core = wheels[0]
           size_bytes = core.stat().st_size
-          assert size_bytes < 850 * 1024, f"Core wheel {size_bytes} B exceeds 850 KiB budget"
+          assert size_bytes < 950 * 1024, f"Core wheel {size_bytes} B exceeds 950 KiB budget"
           with zipfile.ZipFile(core) as zf:
               meta_names = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
               assert len(meta_names) == 1, meta_names
