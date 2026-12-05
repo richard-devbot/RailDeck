@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -82,14 +84,40 @@ class DockerValidatorConfig:
             raise ValueError(f"Refusing root/empty container user: {self.user!r}")
 
 
+def _resolve_windows_short_path(path_str: str) -> str | None:
+    if os.name != "nt":
+        return None
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return None
+    try:
+        get_short = windll.kernel32.GetShortPathNameW
+        buf_len = int(get_short(path_str, None, 0))
+        if buf_len <= 0:
+            return None
+        buf = ctypes.create_unicode_buffer(buf_len)
+        written = int(get_short(path_str, buf, buf_len))
+        if written <= 0 or written >= buf_len:
+            return None
+        resolved = buf.value.strip()
+        return resolved or None
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
 def _build_workspace_mount_args(workspace: str, container_workdir: str) -> tuple[str, str]:
     if any(ch in workspace for ch in ("\x00", "\r", "\n")):
         raise ValueError("Workspace path contains forbidden control characters")
     if "," not in workspace:
         return ("--mount", f"type=bind,src={workspace},dst={container_workdir},readonly")
     if ":" in workspace:
+        short = _resolve_windows_short_path(workspace)
+        if short and "," not in short and not any(ch in short for ch in ("\x00", "\r", "\n")):
+            return ("--mount", f"type=bind,src={short},dst={container_workdir},readonly")
         raise ValueError(
-            "Workspace path containing both ',' and ':' cannot be safely bind-mounted into Docker"
+            "Workspace path containing both ',' and ':' cannot be safely bind-mounted into "
+            "Docker: mount via a comma-free junction/symlink or pass a workspace path without "
+            "both ',' and ':'."
         )
     return ("--volume", f"{workspace}:{container_workdir}:ro")
 

@@ -207,7 +207,12 @@ def _run_archaeology(workspace: Path, mode: str) -> dict[str, Any] | None:
     }
 
 
-def _next_commands(mode: str, harnesses: list[str], skip_setup: bool) -> list[str]:
+def _next_commands(
+    mode: str,
+    harnesses: list[str],
+    skip_setup: bool,
+    setup_reason: str = "",
+) -> list[str]:
     if mode == "greenfield":
         third = "rdk run start --objective 'Build initial feature' --express --mode dry-run"
     elif mode == "legacy":
@@ -216,6 +221,13 @@ def _next_commands(mode: str, harnesses: list[str], skip_setup: bool) -> list[st
         third = f"rdk setup --client {harnesses[0]} --dry-run"
     else:
         third = "rdk run start --objective 'Implement scoped feature PR' --express --mode dry-run"
+    if setup_reason == "no_harnesses_detected":
+        return [
+            "rdk setup --client <harness> --with-hooks",
+            "rdk doctor --deep",
+            "rdk deck",
+            third,
+        ]
     return ["rdk doctor --deep", "rdk deck", third]
 
 
@@ -277,7 +289,9 @@ def _handle_init(args: argparse.Namespace) -> int:
     payload: dict[str, Any] = {
         "ok": ok, "dry_run": bool(args.dry_run), **config, "detection": signals,
         **fs_result, "archaeology": archaeology, "setup": setup_result,
-        "next_commands": _next_commands(mode, detected_harnesses, bool(args.skip_setup)),
+        "next_commands": _next_commands(
+            mode, detected_harnesses, bool(args.skip_setup), str(setup_result.get("reason", ""))
+        ),
     }
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))

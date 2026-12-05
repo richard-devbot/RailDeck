@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from raildeck.surfaces.hooks.bridge import evaluate_hook_payload, fail_closed_response
+from raildeck.surfaces.hooks.fast_path import fast_fail_closed, try_fast_evaluate
 
 _READ_CHUNK_SIZE = 65_536
 
@@ -55,28 +55,35 @@ def main(argv: list[str] | None = None) -> int:
     try:
         raw_text = _read_stdin_utf8()
         if not raw_text.strip():
-            response = fail_closed_response(
+            code, body = fast_fail_closed(
                 args.harness,
                 "Fail-closed: empty stdin payload received by rdk-hook.",
             )
-            _emit_json(response.stdout_payload)
-            return response.exit_code
+            _emit_json(body)
+            return code
         parsed = json.loads(raw_text)
     except Exception as exc:  # noqa: BLE001
-        response = fail_closed_response(
+        code, body = fast_fail_closed(
             args.harness,
             f"Fail-closed: malformed hook stdin JSON ({type(exc).__name__}): {exc}",
         )
-        _emit_json(response.stdout_payload)
-        return response.exit_code
+        _emit_json(body)
+        return code
 
     if not isinstance(parsed, dict):
-        response = fail_closed_response(
+        code, body = fast_fail_closed(
             args.harness,
             "Fail-closed: hook stdin JSON must decode to an object.",
         )
-        _emit_json(response.stdout_payload)
-        return response.exit_code
+        _emit_json(body)
+        return code
+
+    fast_result = try_fast_evaluate(args.harness, parsed, workspace_root=args.workspace)
+    if fast_result is not None:
+        _emit_json(fast_result[1])
+        return fast_result[0]
+
+    from raildeck.surfaces.hooks.bridge import evaluate_hook_payload
 
     response = evaluate_hook_payload(
         args.harness,

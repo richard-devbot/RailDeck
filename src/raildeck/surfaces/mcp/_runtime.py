@@ -9,6 +9,7 @@ from typing import Any
 
 import raildeck.surfaces.mcp.catalog as mcp_catalog
 from raildeck.surfaces.mcp._skills_tool import execute_propose_skill
+from raildeck.surfaces.mcp.apps_ui import build_gate_review_resource
 from raildeck.surfaces.mcp.evidence_guard import (
     assert_evidence_accessible,
     filter_outbox_events_for_role,
@@ -319,10 +320,7 @@ class LazyMcpRuntime:
                 target_hosts=tuple(str(h) for h in (args.get("target_hosts") or ())),
                 is_third_party=bool(args.get("is_third_party", False)),
             )
-            allowed = frozenset({
-                rc.ToolEffect.READ, rc.ToolEffect.WRITE, rc.ToolEffect.EXEC,
-                rc.ToolEffect.NETWORK, rc.ToolEffect.META,
-            })
+            allowed = frozenset(rc.ToolEffect) - {rc.ToolEffect.GUI}
             ctx = rc.PolicyContext(
                 run_id=str(args.get("run_id") or "mcp-policy-check"),
                 stage=str(scope.get("stage", "build")),
@@ -467,17 +465,12 @@ class LazyMcpRuntime:
         from raildeck.profiles import DEFAULT_PROFILES_SHA256, load_default_profiles
 
         if name == "validate_profile":
-            profs = load_default_profiles()
-            stage = args.get("stage")
-            view = (
-                {str(stage): profs.get(str(stage))} if isinstance(stage, str) and stage else profs
-            )
+            profs, stage = load_default_profiles(), args.get("stage")
+            view = {stage: profs.get(stage)} if isinstance(stage, str) and stage else profs
             return {"digest_verified": True, "sha256": DEFAULT_PROFILES_SHA256, "profiles": view}
         if name == "list_gates":
-            return {
-                "gates": load_default_profiles().get("gates", []),
-                "human_only_mutations_banned": True,
-            }
+            gates = load_default_profiles().get("gates", [])
+            return {"gates": gates, "human_only_mutations_banned": True}
         run_id = str(args["run_id"])
         gate = str(args["gate_id"]) if args.get("gate_id") else None
         aprs = self._approvals.list_approvals(run_id, gate_id=gate)
@@ -541,15 +534,7 @@ class LazyMcpRuntime:
 
     def read_resource(self, uri: str) -> dict[str, Any]:
         if uri == GATE_REVIEW_UI_URI:
-            html = (
-                "<!doctype html><html><body><section data-raildeck-sep='SEP-1865'>"
-                "<h1>Raildeck Gate Review</h1><p>Human-only approval card (Phase 3).</p>"
-                "</section></body></html>"
-            )
-            meta = {"sep": "SEP-1865", "phase": "phase3-placeholder", "humanOnly": True}
-            return {
-                "contents": [{"uri": uri, "mimeType": "text/html+mcp", "text": html, "_meta": meta}]
-            }
+            return build_gate_review_resource(self, uri=uri)
         if uri.startswith(("raildeck://playbook/", "raildeck://skill/")):
             return read_playbook_resource(
                 uri,
@@ -562,12 +547,12 @@ class LazyMcpRuntime:
             ev_id = uri.removeprefix("raildeck://evidence/")
             raw = self._evidence.get_bytes(ev_id)
             assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
-            text = raw.decode("utf-8", "replace")
-            return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
+            body = raw.decode("utf-8", "replace")
+            return {"contents": [{"uri": uri, "mimeType": "application/json", "text": body}]}
         if uri.startswith("raildeck://run/") and uri.endswith("/status"):
             run_id = uri.removeprefix("raildeck://run/").removesuffix("/status")
-            status = self._workflow_tool("run_status", {"run_id": run_id})
-            text = json.dumps(status, separators=(",", ":"))
+            st = self._workflow_tool("run_status", {"run_id": run_id})
+            text = json.dumps(st, separators=(",", ":"))
             return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
         raise KeyError(f"Unknown MCP resource URI: {uri}")
 
@@ -578,14 +563,10 @@ class LazyMcpRuntime:
         if method == "tasks/get":
             return dict(self._mcp_tasks.get_task(str(params["taskId"])))
         if method == "tasks/list":
-            run_id = params.get("runId") or params.get("run_id")
-            state = params.get("state")
-            return dict(
-                self._mcp_tasks.list_tasks(
-                    str(run_id) if isinstance(run_id, str) and run_id else None,
-                    state=str(state) if isinstance(state, str) and state else None,
-                )
-            )
+            raw_run, raw_st = params.get("runId") or params.get("run_id"), params.get("state")
+            run_id = str(raw_run) if isinstance(raw_run, str) and raw_run else None
+            state = str(raw_st) if isinstance(raw_st, str) and raw_st else None
+            return dict(self._mcp_tasks.list_tasks(run_id, state=state))
         if method == "tasks/cancel":
             reason = str(params.get("reason") or "cancelled via MCP")
             return dict(self._mcp_tasks.cancel_task(str(params["taskId"]), reason=reason))

@@ -40,6 +40,7 @@ class ClientSpec:
     legacy_server_names: tuple[str, ...] = ()
     hooks_path_template: str | None = None
     hook_harness: str | None = None
+    plugin_config_path_template: str | None = None
 
 
 _CLIENT_SPECS: tuple[ClientSpec, ...] = (
@@ -58,6 +59,7 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         legacy_server_names=("raildeck",),
         hooks_path_template="~/.gemini/config/plugins/raildeck/hooks.json",
         hook_harness="antigravity",
+        plugin_config_path_template="~/.gemini/config/plugins/raildeck/mcp_config.json",
     ),
     ClientSpec(
         name="claude-code",
@@ -111,7 +113,7 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         default_families=DEFAULT_STATIC_FAMILIES,
         enforcement_tier="tier_2_host_hook",
         skill_dir_template="~/.gemini/skills/raildeck",
-        detect_marker_template="~/.gemini",
+        detect_marker_template="~/.gemini/settings.json",
         hooks_path_template="~/.gemini/settings.json",
         hook_harness="gemini-cli",
     ),
@@ -147,7 +149,7 @@ _CLIENT_SPECS: tuple[ClientSpec, ...] = (
         server_key="mcp",
         default_catalog_profile="full",
         default_families=DEFAULT_STATIC_FAMILIES,
-        enforcement_tier="tier_2_host_hook",
+        enforcement_tier="tier_3_advisory",
         skill_dir_template="~/.config/opencode/skills/raildeck",
         detect_marker_template="~/.config/opencode",
     ),
@@ -238,12 +240,21 @@ def resolve_hooks_path(spec: ClientSpec, *, home: Path | None = None) -> Path | 
     return _expand_template(spec.hooks_path_template, home=home)
 
 
+def resolve_plugin_config_path(spec: ClientSpec, *, home: Path | None = None) -> Path | None:
+    """Expand a client's global plugin MCP config path template, or return None."""
+    if spec.plugin_config_path_template is None:
+        return None
+    return _expand_template(spec.plugin_config_path_template, home=home)
+
+
 def detect_installed_clients(home: Path | None = None) -> list[ClientSpec]:
-    """Detect clients whose config file or host marker directory exists."""
+    """Detect clients whose config file, plugin config, or host marker exists."""
     detected: list[ClientSpec] = []
     for client in _CLIENT_SPECS:
         cfg_path = resolve_config_path(client, home=home)
         marker_path = _expand_template(client.detect_marker_template, home=home)
-        if cfg_path.exists() or marker_path.exists():
+        plugin_cfg = resolve_plugin_config_path(client, home=home)
+        has_plugin = plugin_cfg is not None and plugin_cfg.exists()
+        if cfg_path.exists() or marker_path.exists() or has_plugin:
             detected.append(client)
     return detected

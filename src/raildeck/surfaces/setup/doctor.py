@@ -17,6 +17,7 @@ from raildeck.surfaces.setup.clients import (
     list_clients,
     resolve_config_format,
     resolve_config_path,
+    resolve_plugin_config_path,
 )
 from raildeck.surfaces.setup.formats import ConfigFormatError, parse_config
 from raildeck.surfaces.setup.hook_installer import inspect_client_hooks
@@ -231,6 +232,24 @@ def _select_clients(
     return detected if detected else list(list_clients())
 
 
+def _check_client_with_fallback(
+    client: ClientSpec,
+    target: Path,
+    *,
+    allow_plugin_fallback: bool,
+) -> ClientDoctorCheck:
+    primary = _check_single_client(client, target)
+    if primary.ok or not allow_plugin_fallback or primary.status not in {"missing", "unregistered"}:
+        return primary
+    plugin_target = resolve_plugin_config_path(client)
+    if plugin_target is None or plugin_target == target or not plugin_target.is_file():
+        return primary
+    plugin_check = _check_single_client(client, plugin_target)
+    if plugin_check.ok or primary.status == "missing":
+        return plugin_check
+    return primary
+
+
 def run_doctor(
     clients: Sequence[str | ClientSpec] | None = None,
     *,
@@ -243,12 +262,15 @@ def run_doctor(
     checks: list[ClientDoctorCheck] = []
     issues: list[str] = []
     for client in selected:
+        has_override = bool(config_overrides and client.name in config_overrides)
         target = (
             config_overrides[client.name]
-            if config_overrides and client.name in config_overrides
+            if config_overrides and has_override
             else resolve_config_path(client)
         )
-        check = _check_single_client(client, target)
+        check = _check_client_with_fallback(
+            client, target, allow_plugin_fallback=not has_override
+        )
         checks.append(check)
         if not check.ok:
             issues.append(f"{client.name}: {check.status}")

@@ -118,11 +118,11 @@ def test_packs_catalog_completeness_isolation_and_clean_prose() -> None:
 
 def test_skills_catalog_excludes_arr_obsolete_and_core_shadows() -> None:
     skills = list_skills()
-    assert len(skills) == 91
+    assert len(skills) == 21
     skill_ids = {s["id"] for s in skills}
 
-    # Reclaimed ECC playbooks present
-    assert {"api-design-principles", "auth-implementation-patterns"} <= skill_ids
+    # Phase 16 canonical domain playbooks present across the 8 enterprise practices
+    assert {"api-contract-design", "auth-iam-zero-trust"} <= skill_ids
 
     # Zero core-skill shadowing (PB-008)
     assert skill_ids.isdisjoint(CORE_SHIPPED_SKILLS)
@@ -143,14 +143,14 @@ def test_skills_catalog_excludes_arr_obsolete_and_core_shadows() -> None:
         assert "Anthropic" in excluded[arr_id]["reason"]
 
     testing_skills = list_skills(stage="08-testing")
-    assert len(testing_skills) >= 10
+    assert len(testing_skills) >= 5
     assert all("08-testing" in s["stage_ids"] for s in testing_skills)
     assert list_skills(stage="08-TESTING") == testing_skills
     assert list_skills(stage="99-nonexistent") == []
 
-    assert get_skill("mcp-builder")["license"] == "Apache-2.0"
-    assert get_skill("api-design-principles")["license"] == "MIT"
-    assert get_skill("api-security-best-practices")["collection"] == "security-compliance"
+    assert get_skill("mcp-server-builder")["license"] == "Apache-2.0"
+    assert get_skill("api-contract-design")["license"] == "MIT"
+    assert get_skill("api-security-fuzzing")["practice"] == "security-appsec-redteam"
 
     # Every skill has valid routing metadata and SHA-256-verified Markdown <= 16 KiB.
     for entry in skills:
@@ -162,46 +162,45 @@ def test_skills_catalog_excludes_arr_obsolete_and_core_shadows() -> None:
         assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
 
 
-def test_specialists_catalog_expanded_to_61_with_readonly_reviewers() -> None:
+def test_specialists_catalog_31_canonical_with_readonly_reviewers() -> None:
     specialists = list_specialists()
-    assert len(specialists) == 61
+    assert len(specialists) == 31
     spec_ids = {s["id"] for s in specialists}
     expected_subset = {
-        "code-reviewer",
-        "security-auditor",
-        "backend-architect",
-        "kubernetes-specialist",
-        "llm-architect",
-        "ai-engineer",
-        "staff-engineer",
-        "graphql-architect",
-        "golang-pro",
-        "rust-engineer",
-        "react-specialist",
-        "nextjs-developer",
-        "django-developer",
-        "java-architect",
-        "bounty-hunter",
-        "penetration-tester",
+        "accessibility-auditor",
+        "appsec-threat-modeler",
+        "cloud-platform-architect",
+        "compliance-grc-auditor",
+        "kubernetes-container-engineer",
+        "data-ai-architect",
+        "ai-ml-engineer",
+        "solution-system-architect",
+        "golang-engineer",
+        "rust-cpp-systems",
+        "react-nextjs-frontend",
+        "python-engineer",
+        "java-enterprise-engineer",
+        "redteam-pentester",
+        "sdet-test-automator",
     }
     assert expected_subset <= spec_ids
 
     arch_specs = list_specialists(stage="06-architecture")
-    assert len(arch_specs) >= 12
+    assert len(arch_specs) >= 10
     assert list_specialists(stage="06-ARCHITECTURE") == arch_specs
     assert list_specialists(stage="99-nonexistent") == []
 
-    reviewer = get_specialist("code-reviewer")
+    reviewer = get_specialist("appsec-threat-modeler")
     assert reviewer["role_class"] == "reviewer"
     reviewer["domain"] = "tampered"
-    assert get_specialist("code-reviewer")["domain"] != "tampered"
+    assert get_specialist("appsec-threat-modeler")["domain"] != "tampered"
 
     # Reviewer safety checks
     for rev_id in (
-        "accessibility-tester",
-        "architect-reviewer",
-        "bounty-hunter",
-        "penetration-tester",
+        "accessibility-auditor",
+        "appsec-threat-modeler",
+        "compliance-grc-auditor",
+        "sdet-test-automator",
     ):
         rev = get_specialist(rev_id)
         assert rev["role_class"] == "reviewer"
@@ -214,7 +213,7 @@ def test_specialists_catalog_expanded_to_61_with_readonly_reviewers() -> None:
         assert isinstance(spec["stack_tags"], list) and spec["stack_tags"]
         body = get_specialist_body(spec["id"])
         raw = body.encode("utf-8")
-        assert "## Voice" in body or "## Workflow" in body
+        assert "## Mission & Activation" in body or "## Voice" in body or "## Workflow" in body
         assert 500 <= len(raw) <= 16_384
         assert hashlib.sha256(raw).hexdigest() == spec["sha256"]
 
@@ -256,9 +255,9 @@ def test_sha256_integrity_and_path_traversal_guards() -> None:
         _read_verified_content("/etc/passwd", "0" * 64)
 
 
-def test_content_directory_154_clean_mds_zero_leaks_zero_dead_links() -> None:
+def test_content_directory_54_clean_mds_zero_leaks_zero_dead_links() -> None:
     all_files = sorted(p for p in CONTENT_ROOT.rglob("*") if p.is_file())
-    assert len(all_files) == 154
+    assert len(all_files) == 54
     for path in all_files:
         assert path.suffix.lower() == ".md", f"Non-Markdown file found: {path}"
         assert path.suffix.lower() not in FORBIDDEN_BINARY_EXTS
@@ -276,14 +275,16 @@ def test_content_directory_154_clean_mds_zero_leaks_zero_dead_links() -> None:
 
 
 def test_search_catalog_ranking_stage_filter_and_limits() -> None:
-    auth_hits = search_catalog("auth-implementation-patterns", limit=5)
+    auth_hits = search_catalog("auth-iam-zero-trust", limit=5)
     assert auth_hits
-    assert auth_hits[0]["id"] == "auth-implementation-patterns"
+    assert auth_hits[0]["id"] == "auth-iam-zero-trust"
     assert auth_hits[0]["kind"] == "skill"
     assert auth_hits[0]["score"] >= 100
 
     k8s_hits = search_catalog("kubernetes", limit=5)
-    assert any(h["id"] == "kubernetes-specialist" and h["kind"] == "specialist" for h in k8s_hits)
+    assert any(
+        h["id"] == "kubernetes-container-engineer" and h["kind"] == "specialist" for h in k8s_hits
+    )
 
     iso_hits = search_catalog("iso-42001", limit=5)
     assert any(h["id"] == "compliance-iso-42001" and h["kind"] == "pack" for h in iso_hits)
@@ -301,9 +302,10 @@ def test_verify_spdx_clean_passes_and_checks_manifest_file() -> None:
     report = verify_spdx_clean()
     assert report["ok"] is True
     assert report["pack_count"] == 8
-    assert report["skill_count"] == 91
-    assert report["specialist_count"] == 61
+    assert report["skill_count"] == 21
+    assert report["specialist_count"] == 31
     assert report["compliance_map_count"] == 2
+    assert report["practice_count"] == 8
     assert report["excluded_count"] >= 72
     assert report["content_verified"] is True
     assert set(report["licenses"]).issubset(SPDX_ALLOWLIST)
@@ -360,8 +362,8 @@ def test_packs_wheel_under_1500_kib_zero_deps_zero_binaries_and_zero_core_bloat(
 
         manifest_data = json.loads(zf.read("raildeck_packs/manifest.json").decode("utf-8"))
         wheel_skill_ids = {s["id"] for s in manifest_data["skills"]}
-        assert len(wheel_skill_ids) == 91
-        assert len(manifest_data["specialists"]) == 61
+        assert len(wheel_skill_ids) == 21
+        assert len(manifest_data["specialists"]) == 31
         assert wheel_skill_ids.isdisjoint(
             PERMANENTLY_EXCLUDED_SKILLS | EXCLUDED_OBSOLETE_SKILLS | CORE_SHIPPED_SKILLS
         )

@@ -72,11 +72,15 @@ PIP_JS = "".join(
         "document.querySelectorAll('.reconcile-form').forEach(function(form){",
         "form.addEventListener('submit',async function(ev){ev.preventDefault();",
         "const token=window.sessionStorage.getItem('rdk_approve_token')||'';",
+        "const csrfMeta=document.querySelector('meta[name=\"rdk-csrf-hint\"]');",
+        "const csrf=(csrfMeta&&csrfMeta.getAttribute('content'))",
+        "||(document.body&&document.body.dataset&&document.body.dataset.csrfHint)||'';",
         "const entryId=form.dataset.entryId||'';",
         "const input=form.querySelector('input[name=resolution]');",
         "const res=input?input.value.trim():'';if(!res)return;",
-        "const resp=await fetch('/api/pip/reconcile',{method:'POST',",
-        "headers:{'Content-Type':'application/json','X-Raildeck-Approve-Token':token},",
+        "const headers={'Content-Type':'application/json','X-Raildeck-Approve-Token':token,",
+        "'X-Raildeck-CSRF':csrf};",
+        "const resp=await fetch('/api/pip/reconcile',{method:'POST',headers:headers,",
         "body:JSON.stringify({entry_id:entryId,resolution:res})});",
         "if(resp.ok)window.location.reload();});});})();",
     )
@@ -229,6 +233,8 @@ def _render_session_card(sess: dict[str, str]) -> Node:
 def render_pip_html(
     sessions: Sequence[Mapping[str, Any] | PipSessionSnapshot],
     pending_reconciliations: Sequence[Mapping[str, Any] | EffectJournalEntry] = (),
+    *,
+    csrf_hint: str = "",
 ) -> str:
     """Render the calm, XSS-escaped HTML5 Live Virtual-Desktop PiP Monitor Grid."""
     norm_sessions = [_norm_session(item) for item in sessions]
@@ -295,6 +301,7 @@ def render_pip_html(
         active_path="/pip",
         title="Virtual-Desktop PiP Monitors",
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        csrf_hint=csrf_hint,
         extra_css=_PIP_EXTRA_CSS,
     )
     return render_chrome_page(

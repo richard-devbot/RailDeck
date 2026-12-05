@@ -77,9 +77,14 @@ def _read_pip_state(
     return sessions, pending
 
 
-def _route_pip_page(hub: Any, _req: HttpRequest) -> HttpResponse:
+def _route_pip_page(hub: Any, req: HttpRequest) -> HttpResponse:
+    session = hub.auth.verify_request_session(req.headers)
+    csrf_hint = "" if session is None else str(session.csrf_token)
     sessions, pending = _read_pip_state(hub)
-    return html_response(render_pip_html(sessions, pending), headers=_PIP_SECURITY_HEADERS)
+    return html_response(
+        render_pip_html(sessions, pending, csrf_hint=csrf_hint),
+        headers=_PIP_SECURITY_HEADERS,
+    )
 
 
 def _route_pip_sessions(hub: Any, _req: HttpRequest) -> HttpResponse:
