@@ -12,15 +12,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import secrets
+import os
 from pathlib import Path
-
-from raildeck.kernel.os_compat import (
-    atomic_write_bytes,
-    reject_symlink_or_foreign_owner,
-    set_private_dir,
-    set_private_file,
-)
 
 # RFC 8032 Section 5.1 Ed25519 curve parameters (twisted Edwards over GF(2^255 - 19)).
 _P = (1 << 255) - 19
@@ -195,7 +188,7 @@ class Ed25519KeyPair:
     @classmethod
     def generate(cls) -> Ed25519KeyPair:
         """Generate a fresh cryptographically secure Ed25519 key pair."""
-        return cls(secrets.token_bytes(32))
+        return cls(os.urandom(32))
 
     @classmethod
     def from_seed(cls, seed_bytes: bytes) -> Ed25519KeyPair:
@@ -227,6 +220,13 @@ class Ed25519KeyPair:
 
     def save_private_key(self, path: Path | str) -> Path:
         """Atomically persist private key JSON with private 0600 / user-ACL permissions."""
+        from raildeck.kernel.os_compat import (
+            atomic_write_bytes,
+            reject_symlink_or_foreign_owner,
+            set_private_dir,
+            set_private_file,
+        )
+
         target = Path(path)
         set_private_dir(target.parent)
         reject_symlink_or_foreign_owner(target)
@@ -244,6 +244,8 @@ class Ed25519KeyPair:
     @classmethod
     def load_private_key(cls, path: Path | str) -> Ed25519KeyPair:
         """Load and validate an Ed25519 private key file (rejecting symlinks/foreign owners)."""
+        from raildeck.kernel.os_compat import reject_symlink_or_foreign_owner
+
         target = Path(path)
         reject_symlink_or_foreign_owner(target)
         loaded = json.loads(target.read_text(encoding="utf-8"))

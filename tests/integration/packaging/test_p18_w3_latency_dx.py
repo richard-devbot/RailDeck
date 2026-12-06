@@ -15,9 +15,12 @@ from unittest.mock import patch
 
 import pytest
 
-from raildeck.contracts import ToolAction, ToolEffect
+from raildeck.contracts import AutonomyLevel, BudgetCeiling, Run, ToolAction, ToolEffect
 from raildeck.governance.crystallizer import compile_guardrail_from_rejection
+from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
+from raildeck.kernel.outbox import OutboxStore
+from raildeck.kernel.tasks import TaskStore
 from raildeck.runtime.validator import _build_workspace_mount_args, _resolve_windows_short_path
 from raildeck.surfaces.hooks.fast_path import fast_fail_closed, try_fast_evaluate
 from raildeck.surfaces.setup.clients import (
@@ -67,16 +70,55 @@ def _run_hook(
 
 
 # ---------------------------------------------------------------------------
-# 1. Pure-Stdlib `rdk-hook` Fast-Path: Latency (<80ms) & Zero Pydantic Import
+# 1. Zero-Pydantic `rdk-hook` Cold-Start Latency (<50ms CI / <35ms local) & Zero Pydantic/Filelock
 # ---------------------------------------------------------------------------
 
 
 def test_rdk_hook_fast_path_cold_start_under_80ms_and_zero_pydantic(tmp_path: Path) -> None:
     import time
 
+    # Seed BOTH kernel.sqlite3 AND okf.sqlite3 so latency & zero-pydantic are proven WITH DBs!
+    with KernelDatabase(tmp_path / ".raildeck" / "kernel.sqlite3") as db:
+        TaskStore(db, outbox=OutboxStore(db)).create_run(
+            Run(
+                run_id="perf-1",
+                workspace_root=str(tmp_path),
+                spec_digest="a" * 64,
+                stage="07-code",
+                autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
+                budget_ceiling=BudgetCeiling(),
+            )
+        )
+    with CrystallizedRuleStore(tmp_path / ".raildeck" / "okf.sqlite3") as okf:
+        okf.save(
+            compile_guardrail_from_rejection(
+                title="Block secrets write",
+                reason="no",
+                action=ToolAction(
+                    tool_name="write", effect=ToolEffect.WRITE, target_paths=("secrets/*",)
+                ),
+                approved_by="op",
+                source_run_id="perf-1",
+                source_evidence_id="ev-perf-1",
+            )
+        )
+
     cases: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
         (
-            "read_board",
+            "read_file_with_kernel_and_okf",
+            {
+                "hookEventName": "PreToolUse",
+                "conversationId": "perf-1",
+                "cwd": str(tmp_path),
+                "toolCall": {"id": "tc-rf", "name": "read_file", "args": {"Path": "README.md"}},
+            },
+            {
+                "decision": "allow",
+                "reason": "Read/non-mutating action 'read' permitted. [tier_2_host_hook]",
+            },
+        ),
+        (
+            "read_board_with_kernel_and_okf",
             {
                 "hookEventName": "PreToolUse",
                 "conversationId": "perf-1",
@@ -88,32 +130,13 @@ def test_rdk_hook_fast_path_cold_start_under_80ms_and_zero_pydantic(tmp_path: Pa
                 "reason": "Read/non-mutating action 'read' permitted. [tier_2_host_hook]",
             },
         ),
-        (
-            "PreInvocation(3)",
-            {
-                "hookEventName": "PreInvocation",
-                "conversationId": "perf-1",
-                "cwd": str(tmp_path),
-                "invocationNum": 3,
-            },
-            {},
-        ),
-        (
-            "SessionStart",
-            {
-                "hookEventName": "SessionStart",
-                "conversationId": "perf-1",
-                "cwd": str(tmp_path),
-            },
-            {},
-        ),
     ]
 
     cmd = _rdk_hook_cmd("antigravity", tmp_path)
     for label, payload, expected in cases:
         raw = json.dumps(payload)
         times_ms: list[float] = []
-        for _ in range(5):
+        for _ in range(7):
             t0 = time.perf_counter()
             proc = subprocess.run(cmd, input=raw, text=True, capture_output=True, check=False)
             elapsed = (time.perf_counter() - t0) * 1000.0
@@ -121,20 +144,27 @@ def test_rdk_hook_fast_path_cold_start_under_80ms_and_zero_pydantic(tmp_path: Pa
             assert json.loads(proc.stdout) == expected, label
             times_ms.append(elapsed)
         times_ms.sort()
-        median_ms = times_ms[2]
-        assert median_ms < 80.0, (
-            f"rdk-hook {label} median {median_ms:.1f} ms exceeded 80 ms budget (runs={times_ms})"
+        median_ms = times_ms[3]
+        assert median_ms < 50.0, (
+            f"rdk-hook {label} median {median_ms:.1f} ms exceeded 50 ms CI safety budget "
+            f"(runs={times_ms})"
         )
 
-    # Assert ZERO pydantic / contracts / governance / kernel / bridge imports across fast paths.
+    # Assert ZERO pydantic & filelock imports across ALL hook invocations WITH kernel + okf DBs!
     probe = (
         "import io, json, sys; "
         "from raildeck.surfaces.hooks import cli; "
         f"ws = {str(tmp_path)!r}; "
+        f"st = {str(tmp_path / 'probe_state')!r}; "
         "payloads = ["
         "  ('antigravity', json.dumps({'hookEventName': 'PreToolUse', 'conversationId': 'p', "
-        "    'cwd': ws, 'toolCall': {'id': '1', 'name': 'read_board', 'args': {'since': 1}}}), 0), "
-        "  ('antigravity', json.dumps({'hookEventName': 'PreInvocation', 'invocationNum': 3}), 0), "
+        "    'cwd': ws, 'toolCall': {'id': '1', 'name': 'read_file', "
+        "    'args': {'Path': 'README.md'}}}), 0), "
+        "  ('antigravity', json.dumps({'hookEventName': 'PreToolUse', 'conversationId': 'p', "
+        "    'cwd': ws, 'toolCall': {'id': '2', 'name': 'write_file', "
+        "    'args': {'Path': 'secrets/k.txt'}}}), 2), "
+        "  ('antigravity', json.dumps({'hookEventName': 'PreInvocation', 'conversationId': 'p', "
+        "    'invocationNum': 3, 'lastUserInput': 'clean prompt'}), 0), "
         "  ('antigravity', json.dumps({'hookEventName': 'PostInvocation', "
         "    'invocationNum': 1}), 0), "
         "  ('antigravity', json.dumps({'hookEventName': 'SessionStart'}), 0), "
@@ -146,13 +176,11 @@ def test_rdk_hook_fast_path_cold_start_under_80ms_and_zero_pydantic(tmp_path: Pa
         "]\n"
         "for h, raw, want_rc in payloads:\n"
         "  sys.stdin = io.StringIO(raw)\n"
-        "  rc = cli.main(['--harness', h, '--workspace', ws])\n"
+        "  rc = cli.main(['--harness', h, '--workspace', ws, '--state-dir', st])\n"
         "  assert rc == want_rc, (h, raw, rc, want_rc)\n"
-        "forbidden = ['pydantic', 'raildeck.contracts', 'raildeck.governance', "
-        "  'raildeck.kernel', 'raildeck.surfaces.hooks.bridge', "
-        "  'raildeck.surfaces.hooks.adapters']; "
+        "forbidden = ['pydantic', 'filelock', 'dataclasses']; "
         "loaded = [m for m in forbidden if m in sys.modules]; "
-        "assert not loaded, f'Heavy modules loaded in fast-path: {loaded}'"
+        "assert not loaded, f'Heavy modules loaded in hook engine: {loaded}'"
     )
     iso = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert iso.returncode == 0, iso.stderr + iso.stdout
@@ -315,8 +343,8 @@ def test_fast_path_security_parity_never_bypasses_okf_protected_or_secrets(tmp_p
     assert out_okf["decision"] == "deny"
     assert rule.rule_id in out_okf["reason"]
 
-    # 6. `.raildeck/kernel.sqlite3` present -> passive SessionStart falls through for telemetry,
-    #    while PreInvocation(invocationNum=3) still fast-paths to (0, {}).
+    # 6. `.raildeck/kernel.sqlite3` present -> passive SessionStart delegates to stdlib bridge,
+    #    and PreInvocation(invocationNum=3) is NEVER blindly skipped (blocks new secrets!).
     ws_kern = tmp_path / "ws_kern"
     (ws_kern / ".raildeck").mkdir(parents=True)
     kern_db = ws_kern / ".raildeck" / "kernel.sqlite3"
@@ -332,9 +360,22 @@ def test_fast_path_security_parity_never_bypasses_okf_protected_or_secrets(tmp_p
     ) is None
     assert try_fast_evaluate(
         "antigravity",
-        {"hookEventName": "PreInvocation", "invocationNum": 3},
+        {"hookEventName": "PreInvocation", "invocationNum": 3, "lastUserInput": f"k={fake_openai}"},
         workspace_root=ws_kern,
-    ) == (0, {})
+    ) is None
+    rc_inv3, out_inv3 = _run_hook(
+        "antigravity",
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "sec-inv3",
+            "cwd": str(ws_kern),
+            "invocationNum": 3,
+            "lastUserInput": f"Turn 3 secret {fake_openai}",
+        },
+        ws_kern,
+    )
+    assert rc_inv3 == 0
+    assert out_inv3.get("terminationBehavior") == "terminate"
 
 
 # ---------------------------------------------------------------------------

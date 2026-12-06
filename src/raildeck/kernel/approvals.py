@@ -10,7 +10,8 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, TypedDict, Unpack
 
 from raildeck.contracts import (
     VERDICT_SEVERITY,
@@ -20,6 +21,7 @@ from raildeck.contracts import (
     ValidationVerdict,
     utc_now,
 )
+from raildeck.governance.paths import normalize_path
 from raildeck.kernel.db import (
     KernelDatabase,
     dt_to_iso,
@@ -28,6 +30,10 @@ from raildeck.kernel.db import (
     json_dumps_canonical,
 )
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
+from raildeck.kernel.trust import sign_approval_record
+
+if TYPE_CHECKING:
+    from raildeck.kernel.ed25519 import Ed25519KeyPair
 
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
@@ -143,19 +149,32 @@ def _row_to_approval(row: sqlite3.Row) -> Approval:
     )
 
 
+class ApprovalStoreOptions(TypedDict, total=False):
+    """Optional dependencies and workspace/key binding for `ApprovalStore`."""
+
+    outbox: OutboxStore | None
+    clock: Callable[[], datetime]
+    operator_key: Ed25519KeyPair | None
+    workspace_root: Path | None
+
+
 class ApprovalStore:
     """Named scrypt principals, cross-gate SoD, and digest-bound approval ledger."""
 
     def __init__(
         self,
         db: KernelDatabase,
-        *,
-        outbox: OutboxStore | None = None,
-        clock: Callable[[], datetime] = utc_now,
+        **options: Unpack[ApprovalStoreOptions],
     ) -> None:
         self._db = db
+        outbox = options.get("outbox")
         self._outbox = outbox if outbox is not None else OutboxStore(db)
-        self._clock = clock
+        self._clock = options.get("clock", utc_now)
+        self._operator_key = options.get("operator_key")
+        ws = options.get("workspace_root")
+        if ws is None:
+            ws = db.path.parent.parent if db.path.parent.name == ".raildeck" else db.path.parent
+        self._workspace_root = normalize_path(str(ws))
 
     def register_principal(self, spec: PrincipalCreate) -> Principal:
         """Register a named principal storing only scrypt salt + hash (never plaintext)."""
@@ -319,26 +338,31 @@ class ApprovalStore:
         created_at = ensure_utc(self._clock() if request.now is None else request.now)
         expires_at = created_at + timedelta(seconds=request.ttl_seconds)
         approval_id = f"apr_{secrets.token_hex(12)}"
+        created_iso, expires_iso = dt_to_iso(created_at), dt_to_iso(expires_at)
+        op_key_id, op_sig_hex = sign_approval_record(
+            {
+                "approval_id": approval_id, "run_id": request.run_id,
+                "gate_id": request.policy.gate_id, "principal_id": request.principal_id,
+                "role": request.role, "artifact_digest": request.artifact_digest,
+                "decision": request.decision, "workspace_root": self._workspace_root,
+                "created_at": created_iso, "expires_at": expires_iso,
+            },
+            operator_key=self._operator_key,
+        )
 
         with self._db.transaction() as conn:
             self._enforce_cross_gate_sod(conn, request)
             conn.execute(
                 """
-                INSERT INTO approvals (approval_id, run_id, gate_id, principal_id, role,
-                                       artifact_digest, decision, reason, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO approvals (
+                    approval_id, run_id, gate_id, principal_id, role, artifact_digest,
+                    decision, reason, created_at, expires_at, operator_key_id, operator_sig_hex
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    approval_id,
-                    request.run_id,
-                    request.policy.gate_id,
-                    request.principal_id,
-                    request.role,
-                    request.artifact_digest,
-                    request.decision,
-                    request.reason,
-                    dt_to_iso(created_at),
-                    dt_to_iso(expires_at),
+                    approval_id, request.run_id, request.policy.gate_id, request.principal_id,
+                    request.role, request.artifact_digest, request.decision, request.reason,
+                    created_iso, expires_iso, op_key_id, op_sig_hex,
                 ),
             )
             self._outbox.append(

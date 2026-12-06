@@ -1,0 +1,237 @@
+"""`rdk trust` operator workspace trust registry CLI (stdlib-only top-level imports)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+_AUTONOMY_CHOICES = ("supervised_writes", "auto_pilot", "read_only_recon")
+
+
+def _emit_error(message: str, *, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps({"ok": False, "error": message}, indent=2, sort_keys=True))
+    else:
+        print(f"error: {message}", file=sys.stderr)
+    return 2
+
+
+def _emit_payload(payload: dict[str, Any], *, as_json: bool, lines: list[str]) -> int:
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        for line in lines:
+            print(line)
+    return 0
+
+
+def _resolve_target_dir(raw_path: Path | None) -> Path:
+    return (Path(".") if raw_path is None else raw_path).expanduser().resolve()
+
+
+def _handle_grant(target_path: Path, args: argparse.Namespace) -> int:
+    as_json = bool(args.as_json)
+    if not target_path.exists() or not target_path.is_dir():
+        return _emit_error(f"Workspace directory not found: {target_path}", as_json=as_json)
+
+    from raildeck.contracts._enums import AutonomyLevel
+    from raildeck.kernel.trust import (
+        load_operator_public_key,
+        trust_workspace,
+        trusted_workspaces_path,
+    )
+
+    try:
+        autonomy = AutonomyLevel(str(args.autonomy))
+        entry = trust_workspace(
+            target_path,
+            autonomy=autonomy,
+            allow_repo_config=bool(args.allow_repo_config),
+            note=str(args.note or ""),
+        )
+        op_pub = load_operator_public_key()
+        reg_path = str(trusted_workspaces_path())
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+
+    key_id = op_pub[0] if op_pub is not None else None
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "trust",
+        "workspace": entry.workspace,
+        "entry": entry.to_dict(),
+        "operator_key_id": key_id,
+        "registry_path": reg_path,
+    }
+    lines = [
+        f"[OK] Trusted workspace: {entry.workspace}",
+        f"Autonomy:          {entry.autonomy.value}",
+        f"Allow repo config: {entry.allow_repo_config}",
+        f"Operator key:      {key_id or 'unavailable'}",
+        f"Registry:          {reg_path}",
+    ]
+    return _emit_payload(payload, as_json=as_json, lines=lines)
+
+
+def _handle_revoke(target_path: Path, *, as_json: bool) -> int:
+    from raildeck.governance.paths import normalize_path
+    from raildeck.kernel.trust import revoke_workspace, trusted_workspaces_path
+
+    try:
+        canonical = normalize_path(str(target_path))
+        removed = revoke_workspace(target_path)
+        reg_path = str(trusted_workspaces_path())
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "revoke",
+        "workspace": canonical,
+        "revoked": removed,
+        "registry_path": reg_path,
+    }
+    status_line = (
+        f"[OK] Revoked trust for {canonical}"
+        if removed
+        else f"[OK] Workspace was not trusted: {canonical}"
+    )
+    return _emit_payload(payload, as_json=as_json, lines=[status_line])
+
+
+def _handle_status(target_path: Path, *, as_json: bool) -> int:
+    from raildeck.governance.paths import normalize_path
+    from raildeck.kernel.trust import (
+        load_operator_public_key,
+        resolve_effective_autonomy,
+        trusted_workspaces_path,
+    )
+
+    try:
+        canonical = normalize_path(str(target_path))
+        res = resolve_effective_autonomy(target_path)
+        op_pub = load_operator_public_key()
+        reg_path = str(trusted_workspaces_path())
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+
+    trusted = res.trusted_entry is not None
+    key_id = op_pub[0] if op_pub is not None else None
+    warning: str | None = None
+    if not trusted and res.ignored_repo_config is not None:
+        warning = (
+            f"Untrusted repo .raildeck/config.yaml declares autonomy "
+            f"'{res.ignored_repo_config.value}' and is being ignored."
+        )
+    elif trusted and res.ignored_repo_config is not None:
+        warning = (
+            f"Repo .raildeck/config.yaml declares autonomy '{res.ignored_repo_config.value}', "
+            f"which is ignored/clamped by operator trust policy ({res.level.value})."
+        )
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "status",
+        "workspace": canonical,
+        "trusted": trusted,
+        "effective_autonomy": res.level.value,
+        "source": res.source,
+        "operator_key_id": key_id,
+        "trusted_entry": None if res.trusted_entry is None else res.trusted_entry.to_dict(),
+        "ignored_repo_config": (
+            None if res.ignored_repo_config is None else res.ignored_repo_config.value
+        ),
+        "warning": warning,
+        "registry_path": reg_path,
+    }
+    lines = [
+        f"Workspace:          {canonical}",
+        f"Trusted:            {trusted}",
+        f"Effective autonomy: {res.level.value} (source={res.source})",
+        f"Operator key:       {key_id or 'not initialized'}",
+    ]
+    if warning is not None:
+        lines.append(f"Warning:            {warning}")
+    return _emit_payload(payload, as_json=as_json, lines=lines)
+
+
+def _handle_list(*, as_json: bool) -> int:
+    from raildeck.kernel.trust import list_trusted_workspaces, trusted_workspaces_path
+
+    try:
+        entries = list_trusted_workspaces()
+        reg_path = str(trusted_workspaces_path())
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "list",
+        "count": len(entries),
+        "registry_path": reg_path,
+        "workspaces": [{"workspace": e.workspace, **e.to_dict()} for e in entries],
+    }
+    if not entries:
+        lines = ["No trusted workspaces configured."]
+    else:
+        lines = [
+            f"{e.workspace}  autonomy={e.autonomy.value}  "
+            f"allow_repo_config={e.allow_repo_config}  trusted_at={e.trusted_at}"
+            for e in entries
+        ]
+    return _emit_payload(payload, as_json=as_json, lines=lines)
+
+
+def _handle_trust(args: argparse.Namespace) -> int:
+    as_json = bool(args.as_json)
+    target = args.target
+    if target == "list":
+        if args.path is not None:
+            return _emit_error("'rdk trust list' does not accept a path argument.", as_json=as_json)
+        return _handle_list(as_json=as_json)
+    if target == "revoke":
+        return _handle_revoke(_resolve_target_dir(args.path), as_json=as_json)
+    if target == "status":
+        return _handle_status(_resolve_target_dir(args.path), as_json=as_json)
+    if args.path is not None:
+        return _emit_error(f"Unexpected extra argument: {args.path}", as_json=as_json)
+    raw_ws = Path(target) if target is not None else None
+    return _handle_grant(_resolve_target_dir(raw_ws), args)
+
+
+def register(subparsers: Any) -> None:
+    """Register the `trust` subcommand on the `rdk` CLI parser."""
+    p: argparse.ArgumentParser = subparsers.add_parser(
+        "trust",
+        help="Manage operator workspace trust (~/.raildeck/trusted_workspaces.json).",
+    )
+    p.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        help="Subcommand (revoke|status|list) or workspace path to trust (default: '.').",
+    )
+    p.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Target workspace directory for revoke/status (default: '.').",
+    )
+    p.add_argument(
+        "--autonomy",
+        choices=_AUTONOMY_CHOICES,
+        default="supervised_writes",
+        help="Operator autonomy ceiling for this workspace (default: supervised_writes).",
+    )
+    p.add_argument(
+        "--allow-repo-config",
+        action="store_true",
+        help="Allow repo .raildeck/config.yaml to tighten (never widen) autonomy.",
+    )
+    p.add_argument("--note", default="", help="Optional operator note stored with trust entry.")
+    p.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    p.set_defaults(handler=_handle_trust)

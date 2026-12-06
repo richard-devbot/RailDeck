@@ -2,37 +2,29 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
-from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Callable, Collection, Iterable, Mapping
+from typing import Any, NamedTuple
 
 DEFAULT_ENV_ALLOWLIST: frozenset[str] = frozenset(
     {
-        "PATH",
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TERM",
-        "TZ",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "SYSTEMROOT",
-        "COMSPEC",
-        "PATHEXT",
-        "WINDIR",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "VIRTUAL_ENV",
-        "PYTHONUTF8",
+        "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
+        "TERM", "TZ", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "COMSPEC",
+        "PATHEXT", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+        "HOMEDRIVE", "HOMEPATH", "VIRTUAL_ENV", "PYTHONUTF8",
+    }
+)
+
+# High-confidence secret categories blocked by default in user prompts.
+# `bearer_header` and `bearer_token` remain strict-flag only (RDK_HOOK_BLOCK_PROMPT_SECRETS=1).
+PROMPT_BLOCK_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "pem_private_key", "jwt_token", "openai_anthropic_key", "stripe_key",
+        "github_token", "aws_access_key", "google_api_key", "slack_token",
+        "npm_token", "pypi_token", "huggingface_token", "azure_storage_key",
+        "sendgrid_api_key", "url_credentials", "ed25519_seed_hex",
     }
 )
 
@@ -42,39 +34,165 @@ _SECRET_KEY_RE = re.compile(
     r"^GOOGLE_API|^AZURE_|^GCP_|^NPM_TOKEN|^PYPI_)",
     re.IGNORECASE,
 )
+_BEARER_TOKEN_CHARS = frozenset("._~+/=-")
+_SK_SPLIT_RE = re.compile(r"[-_]")
+_SK_PLACEHOLDER_WORDS: frozenset[str] = frozenset(
+    {"your", "example", "placeholder", "dummy", "changeme", "sample", "insert", "replace", "here"}
+)
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+_LOCALHOST_DUMMY_PASSWORDS: frozenset[str] = frozenset(
+    {
+        "pass", "password", "passwd", "secret", "test", "dev", "local", "admin",
+        "root", "user", "postgres", "mysql", "redis", "guest", "changeme",
+        "example", "dummy", "1234", "123456", "12345678",
+    }
+)
 
 _SECRET_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "pem_private_key",
         re.compile(
-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+            r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----"
+            r"(?:[\s\S]+?-----END (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|"
+            r"\r?\n(?:(?:Version|Proc-Type|Comment|DEK-Info):[^\n]*\r?\n)*"
+            r"(?:\r?\n)?(?:[A-Za-z0-9+/=]{16,}\r?\n?)+)"
         ),
     ),
+    ("bearer_header", re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s\"']+")),
+    ("bearer_token", re.compile(r"(?i)(bearer\s+)([A-Za-z0-9._~+/=-]{12,})")),
     (
-        "bearer_header",
-        re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s\"']+"),
+        "jwt_token",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b"),
     ),
-    ("bearer_token", re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{12,}")),
-    ("openai_anthropic_key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}\b")),
+    (
+        "openai_anthropic_key",
+        re.compile(
+            r"(?:\bsk-(?:ant-(?:api\d{2}-)?|proj-|svcacct-|live-)[A-Za-z0-9_-]{16,}\b|"
+            r"(?<![A-Za-z0-9_./-])sk-[A-Za-z0-9]{20,}(?![A-Za-z0-9_-]|\.[A-Za-z0-9]))"
+        ),
+    ),
+    ("stripe_key", re.compile(r"\b(?:sk_live_|rk_live_|whsec_)[0-9A-Za-z]{20,}\b")),
     (
         "github_token",
         re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
     ),
-    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
-    ("url_credentials", re.compile(r"(https?://)([^:@/\s]+):([^@/\s]+)@")),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b")),
+    ("pypi_token", re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{40,}\b")),
+    ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("azure_storage_key", re.compile(r"(?i)(AccountKey\s*=\s*)[A-Za-z0-9+/]{40,}={0,2}")),
+    ("sendgrid_api_key", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b")),
     (
-        "ed25519_seed_hex",
-        re.compile(r'(?i)(["\']seed_hex["\']\s*:\s*["\'])[0-9a-f]{64}(["\'])'),
+        "url_credentials",
+        re.compile(
+            r"(?i)((?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|"
+            r"amqps?|mssql|sqlserver|sftp|ftp|ldaps?|nats|clickhouse)://)"
+            r"([^:@/\s]*):([^@/\s]+)@(\[[0-9a-fA-F:]+\]|[^\s/:?#]+)"
+        ),
     ),
+    ("ed25519_seed_hex", re.compile(r'(?i)(["\']seed_hex["\']\s*:\s*["\'])[0-9a-f]{64}(["\'])')),
 )
 
 _MIN_KNOWN_SECRET_LEN = 6
 
 
+def _shannon_entropy(value: str) -> float:
+    if not value:
+        return 0.0
+    length = len(value)
+    counts: dict[str, int] = {}
+    for ch in value:
+        counts[ch] = counts.get(ch, 0) + 1
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def _is_plausible_bearer(token: str) -> bool:
+    if any(ch.isdigit() or ch in _BEARER_TOKEN_CHARS for ch in token):
+        return True
+    has_upper = any(ch.isupper() for ch in token)
+    has_lower = any(ch.islower() for ch in token)
+    if not (has_upper and has_lower):
+        return False
+    is_title_word = token[0].isupper() and token[1:].islower()
+    return not is_title_word and _shannon_entropy(token) >= 3.3
+
+
+def _is_plausible_sk_key(token: str) -> bool:
+    return not bool(set(_SK_SPLIT_RE.split(token.lower())) & _SK_PLACEHOLDER_WORDS)
+
+
+def _is_plausible_url_creds(user: str, pwd: str, host: str) -> bool:
+    _ = user
+    return not (
+        host.lower() in _LOOPBACK_HOSTS
+        and (
+            len(pwd) < 12
+            or pwd.lower() in _LOCALHOST_DUMMY_PASSWORDS
+            or _shannon_entropy(pwd) < 3.0
+        )
+    )
+
+
+def _subn_filtered(
+    pattern: re.Pattern[str],
+    text: str,
+    replacer: Callable[[re.Match[str]], str | None],
+) -> tuple[str, int]:
+    hits = 0
+
+    def _callback(match: re.Match[str]) -> str:
+        nonlocal hits
+        replaced = replacer(match)
+        if replaced is None:
+            return match.group(0)
+        hits += 1
+        return replaced
+
+    return pattern.sub(_callback, text), hits
+
+
+def _apply_secret_pattern(
+    text: str,
+    label: str,
+    pattern: re.Pattern[str],
+    replacement: str,
+) -> tuple[str, int]:
+    if label in {"bearer_header", "azure_storage_key"}:
+        return pattern.subn(lambda m: f"{m.group(1)}{replacement}", text)
+    if label == "bearer_token":
+        return _subn_filtered(
+            pattern,
+            text,
+            lambda m: f"{m.group(1)}{replacement}" if _is_plausible_bearer(m.group(2)) else None,
+        )
+    if label == "openai_anthropic_key":
+        return _subn_filtered(
+            pattern,
+            text,
+            lambda m: replacement if _is_plausible_sk_key(m.group(0)) else None,
+        )
+    if label == "url_credentials":
+        return _subn_filtered(
+            pattern,
+            text,
+            lambda m: (
+                f"{m.group(1)}{replacement}@{m.group(4)}"
+                if _is_plausible_url_creds(m.group(2), m.group(3), m.group(4))
+                else None
+            ),
+        )
+    if label == "ed25519_seed_hex":
+        return pattern.subn(lambda m: f"{m.group(1)}{replacement}{m.group(2)}", text)
+    return pattern.subn(replacement, text)
+
+
 def _looks_like_secret_value(value: str) -> bool:
-    return any(pattern.search(value) for _, pattern in _SECRET_VALUE_PATTERNS)
+    return any(
+        _apply_secret_pattern(value, label, pattern, "[REDACTED]")[1] > 0
+        for label, pattern in _SECRET_VALUE_PATTERNS
+    )
 
 
 def scrub_env(
@@ -128,24 +246,10 @@ class SecretRedactor:
                 if "known_secret" not in matched:
                     matched.append("known_secret")
         for label, pattern in _SECRET_VALUE_PATTERNS:
-            out, count = self._apply_pattern(out, label, pattern)
+            out, count = _apply_secret_pattern(out, label, pattern, self._replacement)
             if count > 0:
                 matched.append(label)
         return out, tuple(matched)
-
-    def _apply_pattern(
-        self,
-        text: str,
-        label: str,
-        pattern: re.Pattern[str],
-    ) -> tuple[str, int]:
-        if label in {"bearer_header", "bearer_token"}:
-            return pattern.subn(rf"\1{self._replacement}", text)
-        if label == "url_credentials":
-            return pattern.subn(rf"\1{self._replacement}@", text)
-        if label == "ed25519_seed_hex":
-            return pattern.subn(rf"\1{self._replacement}\2", text)
-        return pattern.subn(self._replacement, text)
 
     def redact_data(self, value: Any) -> tuple[Any, tuple[str, ...]]:
         """Recursively redact strings inside dicts, lists, and tuples."""
@@ -187,8 +291,7 @@ class SecretRedactor:
         return f"SecretRedactor(known_secrets={len(self._secrets)})"
 
 
-@dataclass(frozen=True)
-class ScopedSecretRule:
+class ScopedSecretRule(NamedTuple):
     """Allowlisted host + HTTP method rule for wire-only credential injection."""
 
     secret_ref: str

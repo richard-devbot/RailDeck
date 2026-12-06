@@ -28,6 +28,7 @@ from raildeck.kernel.approvals import ApprovalRequest, ApprovalStore, PrincipalC
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.outbox import OutboxStore
 from raildeck.kernel.tasks import TaskStore
+from raildeck.kernel.trust import trust_workspace
 from raildeck.surfaces.hooks import (
     detect_shell_obfuscation,
     evaluate_hook_payload,
@@ -315,6 +316,7 @@ def test_issue_2_hub_approvals_unlock_supervised_writes_and_reject_expired_or_re
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("RDK_AUTONOMY_LEVEL", raising=False)
+    monkeypatch.setenv("RDK_HOME", str(tmp_path / "rdk_home"))
     db_path = _seed_kernel(tmp_path, run_id="run-apr")
     state = tmp_path / "state"
     args = {"Path": "src/app.py", "Content": "x = 1\n"}
@@ -423,9 +425,10 @@ def test_issue_2_action_digest_column_and_config_yaml_autonomy_precedence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("RDK_AUTONOMY_LEVEL", raising=False)
+    monkeypatch.setenv("RDK_HOME", str(tmp_path / "rdk_home"))
     rd = tmp_path / ".raildeck"
     rd.mkdir()
-    # Test custom minimal approvals table using `action_digest` column as well
+    # P0-1: Forged unsigned SQLite `approvals` row MUST BE REJECTED (stays ASK).
     args = {"CommandLine": "pytest -q"}
     digest = action_digest(
         ToolAction(tool_name="exec", effect=ToolEffect.EXEC, arguments=args, call_id="c-ad")
@@ -452,9 +455,10 @@ def test_issue_2_action_digest_column_and_config_yaml_autonomy_precedence(
         workspace_root=tmp_path,
         state_dir=tmp_path / "state",
     )
-    assert resp.decision.rule_id == "APPROVED_DIGEST_ALLOW"
+    assert resp.decision.outcome is DecisionOutcome.ASK
+    assert resp.decision.rule_id == "AUTONOMY_SUPERVISED_ASK"
 
-    # Now test .raildeck/config.yaml autonomy resolution & env var override
+    # P0-1: Untrusted repo `.raildeck/config.yaml` with `autonomy: auto_pilot` MUST BE IGNORED.
     ws2 = tmp_path / "ws-cfg"
     (ws2 / ".raildeck").mkdir(parents=True)
     (ws2 / ".raildeck" / "config.yaml").write_text(
@@ -467,12 +471,20 @@ def test_issue_2_action_digest_column_and_config_yaml_autonomy_precedence(
         "cwd": str(ws2),
         "toolCall": {"id": "w-cfg", "name": "write_file", "args": {"Path": "src/a.py"}},
     }
+    untrusted_ask = evaluate_hook_payload(
+        "antigravity", write_payload, workspace_root=ws2, state_dir=tmp_path / "st2"
+    )
+    assert untrusted_ask.decision.outcome is DecisionOutcome.ASK
+    assert untrusted_ask.decision.rule_id == "AUTONOMY_SUPERVISED_ASK"
+
+    # Explicitly trusting `ws2` in `~/.raildeck/trusted_workspaces.json` unlocks `auto_pilot`.
+    trust_workspace(ws2, autonomy=AutonomyLevel.AUTO_PILOT)
     cfg_allow = evaluate_hook_payload(
         "antigravity", write_payload, workspace_root=ws2, state_dir=tmp_path / "st2"
     )
     assert cfg_allow.decision.is_allowed
 
-    # RDK_AUTONOMY_LEVEL overrides config.yaml
+    # RDK_AUTONOMY_LEVEL overrides trusted workspace autonomy.
     monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "read_only_recon")
     env_override = evaluate_hook_payload(
         "antigravity", write_payload, workspace_root=ws2, state_dir=tmp_path / "st2"
@@ -564,32 +576,51 @@ def test_issue_2_gemini_cli_and_opencode_ask_vs_deny_formatting(
 
 def test_antigravity_pre_invocation_loop_skip_and_post_invocation_phase(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("RDK_HOME", str(tmp_path / "rdk_home"))
     db_path = _seed_kernel(tmp_path, run_id="run-ag-gaps")
     state = tmp_path / "state"
-    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAt\n-----END RSA PRIVATE KEY-----"
+    pem = (
+        "-----BEGIN " + "RSA PRIVATE KEY-----\n"
+        "MIIEowIBAAKCAQEAt\n"
+        "-----END " + "RSA PRIVATE KEY-----"
+    )
 
-    # invocationNum=1 DOES audit lastUserInput and blocks PEM secret
-    pre1_secret = evaluate_hook_payload(
+    # (a) Clean prompt on invocationNum=1 is allowed & cached so identical inv=3 dedups w/ 0 outbox
+    pre1_clean = evaluate_hook_payload(
         "antigravity",
         {
             "hookEventName": "PreInvocation",
             "conversationId": "run-ag-gaps",
             "invocationNum": 1,
-            "lastUserInput": f"key={pem}",
+            "lastUserInput": "Refactor the hook router cleanly",
             "cwd": str(tmp_path),
         },
         workspace_root=tmp_path,
         state_dir=state,
     )
-    assert pre1_secret.decision.is_denied
-    assert pre1_secret.decision.rule_id == "PROMPT_SECRET_BLOCKED"
+    assert pre1_clean.exit_code == 0 and pre1_clean.decision.is_allowed
+    assert [et for et, _ in _read_outbox(db_path)] == ["hook.user_prompt"]
 
-    before_events = _read_outbox(db_path)
-    assert [et for et, _ in before_events] == ["hook.user_prompt"]
+    pre3_dup = evaluate_hook_payload(
+        "antigravity",
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "run-ag-gaps",
+            "invocationNum": 3,
+            "lastUserInput": "Refactor the hook router cleanly",
+            "cwd": str(tmp_path),
+        },
+        workspace_root=tmp_path,
+        state_dir=state,
+    )
+    assert pre3_dup.exit_code == 0 and pre3_dup.decision.is_allowed
+    assert pre3_dup.stdout_payload == {}
+    assert len(_read_outbox(db_path)) == 1
 
-    # invocationNum=3 skips re-auditing/re-blocking stale lastUserInput & emits NO duplicate outbox
-    pre3_stale = evaluate_hook_payload(
+    # (b) NEW secret on invocationNum=3 MUST BE BLOCKED (closes invocationNum > 1 bypass!)
+    pre3_secret = evaluate_hook_payload(
         "antigravity",
         {
             "hookEventName": "PreInvocation",
@@ -601,10 +632,10 @@ def test_antigravity_pre_invocation_loop_skip_and_post_invocation_phase(
         workspace_root=tmp_path,
         state_dir=state,
     )
-    assert pre3_stale.exit_code == 0
-    assert pre3_stale.decision.is_allowed
-    assert pre3_stale.stdout_payload == {}
-    assert len(_read_outbox(db_path)) == 1
+    assert pre3_secret.decision.is_denied
+    assert pre3_secret.decision.rule_id == "PROMPT_SECRET_BLOCKED"
+    assert pre3_secret.stdout_payload.get("terminationBehavior") == "terminate"
+    assert len(_read_outbox(db_path)) == 2
 
     # PostInvocation emits hook.post_invocation (NEVER hook.post_tool) with invocation metadata
     post_inv = evaluate_hook_payload(

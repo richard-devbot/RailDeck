@@ -114,7 +114,9 @@ _MIGRATION_V1_STATEMENTS: tuple[str, ...] = (
         decision TEXT NOT NULL,
         reason TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL
+        expires_at TEXT NOT NULL,
+        operator_key_id TEXT,
+        operator_sig_hex TEXT
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_approvals_run_gate ON approvals(run_id, gate_id, created_at)",
@@ -304,10 +306,19 @@ class KernelDatabase:
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute(f"PRAGMA busy_timeout={self._busy_timeout_ms}")
 
+    @staticmethod
+    def _ensure_approval_sig_columns(conn: sqlite3.Connection) -> None:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(approvals)").fetchall()}
+        if "operator_key_id" not in cols:
+            conn.execute("ALTER TABLE approvals ADD COLUMN operator_key_id TEXT")
+        if "operator_sig_hex" not in cols:
+            conn.execute("ALTER TABLE approvals ADD COLUMN operator_sig_hex TEXT")
+
     def _migrate(self) -> None:
         with self.transaction() as conn:
             for stmt in _MIGRATION_V1_STATEMENTS:
                 conn.execute(stmt)
+            self._ensure_approval_sig_columns(conn)
             row = conn.execute(
                 "SELECT version FROM schema_migrations WHERE version = ?",
                 (SCHEMA_VERSION,),

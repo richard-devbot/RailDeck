@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-from typing import Any
-
 _EXPORTS: dict[str, tuple[str, str]] = {
     "HARNESS_ADAPTERS": ("raildeck.surfaces.hooks.adapters", "HARNESS_ADAPTERS"),
     "LIFECYCLE_PHASES": ("raildeck.surfaces.hooks.adapters", "LIFECYCLE_PHASES"),
@@ -16,18 +13,20 @@ _EXPORTS: dict[str, tuple[str, str]] = {
         "raildeck.surfaces.hooks.bridge",
         "DEFAULT_HOOK_REGISTERED_TOOLS",
     ),
-    "HookDedupStore": ("raildeck.surfaces.hooks.bridge", "HookDedupStore"),
     "HookResponse": ("raildeck.surfaces.hooks.bridge", "HookResponse"),
     "evaluate_hook_payload": ("raildeck.surfaces.hooks.bridge", "evaluate_hook_payload"),
     "fail_closed_response": ("raildeck.surfaces.hooks.bridge", "fail_closed_response"),
     "run_live_canary": ("raildeck.surfaces.hooks.bridge", "run_live_canary"),
     "main": ("raildeck.surfaces.hooks.cli", "main"),
+    "HookDedupStore": ("raildeck.surfaces.hooks.dedup", "HookDedupStore"),
+    "PromptDedupStore": ("raildeck.surfaces.hooks.dedup", "PromptDedupStore"),
     "fast_fail_closed": ("raildeck.surfaces.hooks.fast_path", "fast_fail_closed"),
     "try_fast_evaluate": ("raildeck.surfaces.hooks.fast_path", "try_fast_evaluate"),
-    "emit_hook_outbox": ("raildeck.surfaces.hooks.lifecycle", "emit_hook_outbox"),
     "evaluate_lifecycle_event": ("raildeck.surfaces.hooks.lifecycle", "evaluate_lifecycle_event"),
-    "query_kernel_summary": ("raildeck.surfaces.hooks.lifecycle", "query_kernel_summary"),
-    "write_compact_handoff": ("raildeck.surfaces.hooks.lifecycle", "write_compact_handoff"),
+    "emit_hook_outbox": ("raildeck.surfaces.hooks.telemetry", "emit_hook_outbox"),
+    "emit_pre_tool_telemetry": ("raildeck.surfaces.hooks.telemetry", "emit_pre_tool_telemetry"),
+    "query_kernel_summary": ("raildeck.surfaces.hooks.telemetry", "query_kernel_summary"),
+    "write_compact_handoff": ("raildeck.surfaces.hooks.telemetry", "write_compact_handoff"),
     "SUPPORTED_HOOK_HARNESSES": ("raildeck.surfaces.hooks.manifests", "SUPPORTED_HOOK_HARNESSES"),
     "build_harness_hooks_payload": (
         "raildeck.surfaces.hooks.manifests",
@@ -43,12 +42,13 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 __all__ = sorted(_EXPORTS)
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     target = _EXPORTS.get(name)
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     mod_name, attr_name = target
-    value = getattr(importlib.import_module(mod_name), attr_name)
+    mod = __import__(mod_name, fromlist=(attr_name,))
+    value: object = getattr(mod, attr_name)
     globals()[name] = value
     return value
 

@@ -238,6 +238,7 @@ def _print_text_summary(payload: dict[str, Any]) -> None:
     print(f"Config:   {payload['config_path']} ({payload['config_action']})")
     print(f"Skills:   {payload['skills_dir']} ({payload['skills_action']})")
     print(f"Autonomy: {payload['autonomy_profile']}  Harnesses: {harnesses}")
+    print("Trust:    managed in ~/.raildeck/trusted_workspaces.json (run 'rdk trust' to configure)")
     setup = payload["setup"]
     print(f"Setup:    {setup['status']} ({setup['reason']})")
     arch = payload.get("archaeology")

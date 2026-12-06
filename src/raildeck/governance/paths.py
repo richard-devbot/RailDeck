@@ -6,11 +6,10 @@ import fnmatch
 import os
 import posixpath
 import re
-from pathlib import Path
 
 _WINDOWS_DRIVE_RE = re.compile(r"^([A-Za-z]):(?:/|$)")
 
-# Protected repo/governance control planes (writes/execs/GUI hard-denied unless digest-approved).
+# Protected repo/governance control planes (writes/execs/GUI hard-denied unless signed approval).
 HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     ".git",
     ".github/workflows",
@@ -22,14 +21,24 @@ HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     ".raildeck/a2a_node_key.json",
     ".raildeck/validators",
     ".raildeck/state",
+    ".raildeck/config.yaml",
+    ".raildeck/trusted_workspaces.json",
+    ".raildeck/keys",
+    ".raildeck/approvals.sqlite3*",
     ".mcp.json",
     ".claude.json",
+    ".claude/settings*.json",
     ".codex/config.toml",
+    ".codex/hooks.json",
     ".cursor/mcp.json",
+    ".cursor/hooks.json",
+    ".gemini/settings.json",
     ".gemini/antigravity/mcp_config.json",
+    ".gemini/antigravity/hooks.json",
+    ".opencode",
 )
 
-# Host credential stores and secret-bearing configs (blocked even on READ unless digest-approved).
+# Host credential stores and secret-bearing configs (blocked even on READ unless signed approval).
 HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".ssh",
     ".aws",
@@ -43,6 +52,7 @@ HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".pypirc",
     ".git/config",
     ".raildeck/a2a_node_key.json",
+    ".raildeck/keys",
     ".env",
     ".env.*",
 )
@@ -52,6 +62,7 @@ HOST_READ_PROTECTED_PATTERNS: tuple[str, ...] = (
     *HOST_CREDENTIAL_PATTERNS,
     ".raildeck/kernel.sqlite3*",
     ".raildeck/okf.sqlite3*",
+    ".raildeck/approvals.sqlite3*",
 )
 
 HOST_PROTECTED_PATTERNS: tuple[str, ...] = tuple(
@@ -95,7 +106,7 @@ def _resolve_with_symlinks(lexical: str) -> str:
     """Resolve symlinks on host paths while preserving synthetic Windows drive paths on POSIX."""
     if _is_windows_drive_path(lexical) and os.name != "nt":
         return lexical
-    resolved = Path(lexical).resolve(strict=False).as_posix()
+    resolved = os.path.realpath(lexical).replace("\\", "/")
     drive_match = _WINDOWS_DRIVE_RE.match(resolved)
     if drive_match:
         return f"{drive_match.group(1).lower()}:{resolved[2:]}"
