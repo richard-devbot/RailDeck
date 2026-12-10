@@ -19,7 +19,12 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.governance.secrets import SecretRedactor
-from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
+from raildeck.kernel.evidence import (
+    AccessScope,
+    EvidenceNotFoundError,
+    EvidenceStore,
+    EvidenceTamperError,
+)
 from raildeck.kernel.os_compat import SecurityPathError
 from raildeck.playbooks.loader import (
     CANONICAL_STAGE_IDS,
@@ -317,6 +322,7 @@ class StageValidatorRunner:
         chks = [{"name": c.name, "verdict": c.verdict.value, "detail": c.detail} for c in checks]
         subj = {"run_id": res.run_id, "task_id": res.task_id, "stage": res.stage_id}
         subj["role"] = "validator"
+        subj["visibility"] = "validator_only"
         norm = {
             "verdict": verdict.value, "retry": res.retry_recommendation,
             "rubric_uri": rubric.uri, "rubric_sha256": rubric.sha256,
@@ -329,7 +335,11 @@ class StageValidatorRunner:
             normalized_result=norm, authority=EvidenceAuthority.CONTROLLED_REPLAY,
             recorded_at=utc_now(),
         )
-        stored = self._evidence_store.put_record(rec, run_id=res.run_id)
+        stored = self._evidence_store.put_record(
+            rec,
+            run_id=res.run_id,
+            scope=AccessScope(visibility="validator_only", owner_role="validator"),
+        )
         return replace(res, evidence_id=stored.evidence_id)
 
 

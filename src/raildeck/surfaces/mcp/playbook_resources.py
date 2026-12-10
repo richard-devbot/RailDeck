@@ -91,11 +91,9 @@ def recommend_for_stage(
         workspace_root=ws_path, practice=options.get("practice"),
     )
     routed = DomainSkillRouter().route(req)
-    return {
-        "detected_stack_tags": list(routed.detected_stack_tags),
-        "recommended_lens_uris": list(routed.lens_uris),
-        "recommended_skill_uris": list(routed.skill_uris),
-    }
+    return {"detected_stack_tags": list(routed.detected_stack_tags),
+            "recommended_lens_uris": list(routed.lens_uris),
+            "recommended_skill_uris": list(routed.skill_uris)}
 
 
 def playbook_resource_templates() -> list[dict[str, Any]]:
@@ -138,12 +136,11 @@ def _workspace_resources(workspace_root: Path, seen: set[str]) -> list[dict[str,
         if verify_ws_skill_bytes(workspace_root, str(row["file_path"]), str(row["sha256"])) is None:
             continue
         sid, uri = str(row["skill_id"]), f"raildeck://skill/workspace/{row['skill_id']}"
-        if uri in seen:
-            continue
-        seen.add(uri)
-        meta = _load_meta(row["metadata_json"])
-        desc = _abbreviate(str(meta.get("tier1_summary") or f"Workspace skill ({row['practice']})"))
-        out.append(_md_res(uri, sid, desc))
+        if uri not in seen:
+            seen.add(uri)
+            meta = _load_meta(row["metadata_json"])
+            raw_desc = str(meta.get("tier1_summary") or f"Workspace skill ({row['practice']})")
+            out.append(_md_res(uri, sid, _abbreviate(raw_desc)))
     return out
 
 
@@ -285,8 +282,7 @@ def fetch_pack_markdown(
         uri = f"raildeck://{'skill' if is_sk else 'playbook/specialist'}/{eid}"
     elif kind == "compliance":
         eid = title = entry_id.strip()
-        body = str(packs_mod.get_compliance_map(entry_id))
-        uri = f"raildeck://playbook/compliance/{eid}"
+        body, uri = str(packs_mod.get_compliance_map(entry_id)), f"raildeck://playbook/compliance/{eid}"
     else:
         raise ValueError(f"Unsupported skill playbook kind: {kind!r}")
     raw = body.encode("utf-8")
@@ -316,9 +312,9 @@ def _read_workspace_skill_resource(workspace_root: Path | None, skill_id: str) -
         "practice": str(row["practice"]), "trust_tier": str(row["trust_tier"]),
         "approved_by": str(row["approved_by"]),
     }
-    item = {"uri": f"raildeck://skill/workspace/{cleaned}", "mimeType": "text/markdown",
-            "text": raw.decode("utf-8"), "_meta": meta}
-    return {"contents": [item]}
+    uri = f"raildeck://skill/workspace/{cleaned}"
+    return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": raw.decode("utf-8"),
+                          "_meta": meta}]}
 
 
 def _pack_md(uri: str, item: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -357,6 +353,13 @@ def handle_playbook_tool(
             practice=pr, workspace_root=workspace_root, packs_loader=packs_loader,
         )
     sid, kind = str(args["skill_id"]).strip(), str(args.get("kind") or "skill").strip().lower()
+    if kind == "workspace-skill":
+        item = _read_workspace_skill_resource(workspace_root, sid)["contents"][0]
+        m = item["_meta"]
+        return {"id": sid, "kind": "workspace-skill", "source": "workspace", "uri": item["uri"],
+                "title": sid, "sha256": m["sha256"], "bytes_len": len(item["text"].encode()),
+                "content": item["text"], "practice": m["practice"],
+                "trust_tier": m["trust_tier"], "approved_by": m["approved_by"]}
     if kind == "lens" or (kind == "skill" and sid.lower() in pl.CORE_SKILL_IDS):
         doc = pl.load_lens(sid) if kind == "lens" else pl.load_core_skill(sid)
         return {"id": doc.id, "kind": kind, "source": "core", "uri": doc.uri, "title": doc.title,
@@ -372,17 +375,15 @@ def read_playbook_resource(
     from raildeck.playbooks.loader import PlaybookNotFoundError, resolve_playbook_uri
 
     if uri.startswith("raildeck://skill/workspace/"):
-        return _read_workspace_skill_resource(
-            workspace_root, uri.removeprefix("raildeck://skill/workspace/")
-        )
+        return _read_workspace_skill_resource(workspace_root, uri[27:])
     pinned_role = str(session_role or "builder").strip().lower() or "builder"
     for pfx, kind in (
         ("raildeck://playbook/specialist/", "specialist"),
         ("raildeck://playbook/compliance/", "compliance"),
     ):
         if uri.startswith(pfx):
-            return _pack_md(uri, fetch_pack_markdown(uri.removeprefix(pfx), kind,
-                                                     packs_loader=packs_loader), kind)
+            item = fetch_pack_markdown(uri.removeprefix(pfx), kind, packs_loader=packs_loader)
+            return _pack_md(uri, item, kind)
     try:
         doc = resolve_playbook_uri(uri, caller_role=pinned_role)
         meta: dict[str, Any] = {"sha256": doc.sha256, "kind": doc.kind, "id": doc.id}
@@ -393,6 +394,5 @@ def read_playbook_resource(
     except PlaybookNotFoundError:
         if not uri.startswith("raildeck://skill/"):
             raise
-        item = fetch_pack_markdown(uri.removeprefix("raildeck://skill/"), "skill",
-                                   packs_loader=packs_loader)
+        item = fetch_pack_markdown(uri[17:], "skill", packs_loader=packs_loader)
         return _pack_md(uri, item, "skill")

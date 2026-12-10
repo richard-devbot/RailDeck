@@ -21,6 +21,8 @@ from raildeck.contracts.limits import DEFAULT_LIMIT_REGISTRY
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.okf_fts5 import OkfKnowledgeStore, OkfSearchHit
+from raildeck.kernel.workspace_skills import WorkspaceSkillStore
+from raildeck.playbooks.frontmatter import parse_frontmatter
 from raildeck.playbooks.loader import (
     PlaybookDoc,
     load_core_role,
@@ -134,7 +136,8 @@ def _inject_routed_expertise(routed: RoutedExpertise, budget_tokens: int) -> lis
         kind = "cognitive_lens" if is_lens else "domain_skill"
         key = f"{'lens' if is_lens else 'skill'}:{doc.id}"
         header = f"## {doc.title} [{doc.uri}] (sha256:{doc.sha256[:12]})"
-        full_text = f"{header}\n{doc.content}"
+        _, clean_body = parse_frontmatter(doc.content)
+        full_text = f"{header}\n{clean_body.strip()}"
         full_tok = estimate_tokens(full_text)
         if spent + full_tok <= budget_tokens:
             items.append(ContextItem(key, kind, full_text, pinned=False))
@@ -377,8 +380,10 @@ class ContextCompiler:
                 items.append(ContextItem("active_constraints", "constraints", body, pinned=True))
         stack_tags = _resolve_stack_tags(request.stack_tags, workspace)
         ws_path = Path(workspace) if workspace else None
+        ws_store = WorkspaceSkillStore(active_db) if active_db is not None else None
         route_req = RoutingRequest(
-            request.stage_id, role_str, stack_tags, objective, workspace_root=ws_path
+            request.stage_id, role_str, stack_tags, objective,
+            workspace_root=ws_path, workspace_skill_store=ws_store,
         )
         routed = self._router.route(route_req)
         exp_budget = DEFAULT_LIMIT_REGISTRY.get("routed_expertise_budget_tokens").resolve(

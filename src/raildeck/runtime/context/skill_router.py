@@ -54,7 +54,7 @@ _TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
     "hipaa": ("compliance",), "pci": ("compliance",), "gdpr": ("compliance",),
     "soc2": ("compliance",),
 }
-_SOURCE_BONUS: dict[DocSource, int] = {"core": 5, "workspace": 20, "raildeck-packs": 0}
+_SOURCE_BONUS: dict[DocSource, int] = {"core": 10, "workspace": 6, "raildeck-packs": 0}
 _SOURCE_RANK: dict[DocSource, int] = {"core": 0, "workspace": 1, "raildeck-packs": 2}
 
 
@@ -135,11 +135,10 @@ def _is_vetoed(not_for: Sequence[str], ctx: _RouteCtx) -> bool:
             continue
         if c in ctx.stack_set or c in ctx.obj_toks:
             return True
-        if "-" in c:
-            parts = tuple(p for p in c.split("-") if p)
-            span = len(parts)
-            if span and any(words[i : i + span] == parts for i in range(len(words) - span + 1)):
-                return True
+        parts = tuple(_PLAIN_WORD_RE.findall(c))
+        span = len(parts)
+        if span and any(words[i : i + span] == parts for i in range(len(words) - span + 1)):
+            return True
     return False
 
 
@@ -169,8 +168,8 @@ def _role_bonus(role: str, roles: tuple[str, ...], role_class: str) -> int | Non
 def _score(hits: int, flags: tuple[bool, str, int, DocSource], obj_hits: int) -> int:
     primary, tier, r_bonus, source = flags
     return (
-        30 * hits + (15 if primary else 0) + (10 if tier == "daily" else 0)
-        + 8 * obj_hits + r_bonus + _SOURCE_BONUS[source]
+        30 * min(hits, 2) + (15 if primary else 0) + (10 if tier == "daily" else 0)
+        + 8 * min(obj_hits, 2) + r_bonus + _SOURCE_BONUS[source]
     )
 
 
@@ -226,7 +225,10 @@ def _score_ws(rec: WorkspaceSkillRecord, content: str, ctx: _RouteCtx) -> Routed
         return None
     if _is_vetoed(meta.not_for or rec.not_for, ctx):
         return None
-    c_tags = frozenset(t.lower() for t in (meta.stack_tags or rec.stack_tags) if t and t != "*")
+    raw_tags = tuple(
+        t.strip().lower() for t in (meta.stack_tags or rec.stack_tags) if t and t.strip() != "*"
+    )
+    c_tags = frozenset(t for t in raw_tags if t in fm.CANONICAL_STACK_TAGS)
     hits = c_tags & ctx.stack_set
     title = next(
         (ln.strip()[2:].strip() for ln in body.splitlines() if ln.strip().startswith("# ")),
@@ -236,9 +238,10 @@ def _score_ws(rec: WorkspaceSkillRecord, content: str, ctx: _RouteCtx) -> Routed
     flags: tuple[bool, str, int, DocSource] = (
         stages[0] == ctx.stage, meta.routing_tier, r_bonus, "workspace",
     )
+    stuff_penalty = min(40, 10 * max(0, len(raw_tags) - 4))
     return RoutedDoc(
         f"raildeck://skill/workspace/{rec.skill_id}", "skill", rec.skill_id, title, "workspace",
-        _score(len(hits), flags, o_hits), tuple(sorted(hits)), rec.sha256,
+        _score(len(hits), flags, o_hits) - stuff_penalty, tuple(sorted(hits)), rec.sha256,
         fm.estimate_markdown_tokens(content), fm.extract_tier1_summary(body), content,
     )
 
@@ -311,10 +314,19 @@ class DomainSkillRouter:
         if packs_mod is not None:
             self._add_packs(ctx, packs_mod, ranked, seen)
         ranked.sort(key=lambda d: (-d.score, _SOURCE_RANK[d.source], d.kind, d.id))
-        return tuple(
-            r for item in ranked[:cap]
-            if (r := (item if item.content else _materialize_pack(item, packs_mod))) is not None
-        )
+        picked: list[RoutedDoc] = []
+        ws_selected = 0
+        for item in ranked:
+            if len(picked) >= cap:
+                break
+            if item.source == "workspace" and ws_selected >= 1:
+                continue
+            mat = item if item.content else _materialize_pack(item, packs_mod)
+            if mat is not None:
+                picked.append(mat)
+                if mat.source == "workspace":
+                    ws_selected += 1
+        return tuple(picked)
 
     def _add_workspace_skills(
         self, ctx: _RouteCtx, ranked: list[RoutedDoc], seen: set[tuple[str, str]]

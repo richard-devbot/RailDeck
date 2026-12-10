@@ -121,27 +121,40 @@ class MessageCompactionResult[M]:
     warnings: tuple[str, ...] = ()
 
 
-def _seal_to_stub(
-    text: str,
-    meta: dict[str, str],
-    evidence_store: EvidenceStore | None,
-    run_id: str | None,
-) -> tuple[str, EvidenceRef]:
+def _preview_stub(text: str, meta: dict[str, str]) -> tuple[bytes, str, str, int]:
     raw_bytes = text.encode("utf-8")
     digest = sha256_hex(raw_bytes)
+    uri_hint = f" | uri={meta['uri']}" if meta.get("uri") else ""
+    stub = (
+        f"{_COMPACTED_PREFIX}{digest} | {len(raw_bytes)}B"
+        f"{uri_hint} | use get_evidence/inspect_evidence_view]"
+    )
+    return raw_bytes, digest, stub, estimate_tokens(stub)
+
+
+def _persist_stub_evidence(
+    payload: tuple[bytes, str, dict[str, str]],
+    evidence_store: EvidenceStore | None,
+    run_id: str | None,
+) -> EvidenceRef:
+    raw_bytes, digest, meta = payload
     if evidence_store is not None:
         evidence_id = evidence_store.put_bytes(
             raw_bytes, run_id=run_id, metadata={"kind": "compacted_context", **meta}
         )
     else:
         evidence_id = f"ev_{digest}"
-    ref = EvidenceRef(kind="retained-evidence", evidence_id=evidence_id)
-    uri_hint = f" | uri={meta['uri']}" if meta.get("uri") else ""
-    stub = (
-        f"{_COMPACTED_PREFIX}{digest} | {len(raw_bytes)}B"
-        f"{uri_hint} | use get_evidence/inspect_evidence_view]"
-    )
-    return stub, ref
+    return EvidenceRef(kind="retained-evidence", evidence_id=evidence_id)
+
+
+def _item_meta(item: ContextItem) -> dict[str, str]:
+    meta = {"key": item.key, "item_kind": item.kind}
+    if item.kind in {"cognitive_lens", "domain_skill"} and "[raildeck://" in item.text:
+        start = item.text.index("[raildeck://") + 1
+        end = item.text.find("]", start)
+        if end > start:
+            meta["uri"] = item.text[start:end]
+    return meta
 
 
 def _eviction_order(items: Sequence[ContextItem]) -> list[int]:
@@ -172,10 +185,33 @@ def compact_items(
     working = list(items)
     original_tokens = sum(item.tokens for item in working)
     ratio = original_tokens / cfg.max_window_tokens
+    over_compact_band = ratio >= cfg.compact_ratio
 
-    if ratio < cfg.warn_ratio:
-        return CompactionResult(tuple(working), original_tokens, original_tokens, "normal")
-    if ratio < cfg.compact_ratio:
+    current_tokens = original_tokens
+    compacted_refs: list[EvidenceRef] = []
+    compacted_keys: list[str] = []
+    for idx in _eviction_order(working):
+        item = working[idx]
+        need_pressure_evict = over_compact_band and current_tokens >= cfg.compact_threshold
+        if not need_pressure_evict and item.tokens <= cfg.max_item_tokens:
+            continue
+        meta = _item_meta(item)
+        raw_bytes, digest, stub, stub_tokens = _preview_stub(item.text, meta)
+        if stub_tokens >= item.tokens:
+            continue
+        ref = _persist_stub_evidence((raw_bytes, digest, meta), evidence_store, run_id)
+        replacement = ContextItem(
+            key=item.key, kind="compacted_stub", text=stub,
+            pinned=False, evidence_ref=ref, tokens=stub_tokens,
+        )
+        current_tokens = current_tokens - item.tokens + replacement.tokens
+        working[idx] = replacement
+        compacted_refs.append(ref)
+        compacted_keys.append(item.key)
+
+    if not over_compact_band and not compacted_refs:
+        if ratio < cfg.warn_ratio:
+            return CompactionResult(tuple(working), original_tokens, original_tokens, "normal")
         warn = (
             f"Context pressure warning: {original_tokens}/{cfg.max_window_tokens} tokens "
             f"({ratio:.1%} >= {cfg.warn_ratio:.0%})"
@@ -183,28 +219,6 @@ def compact_items(
         return CompactionResult(
             tuple(working), original_tokens, original_tokens, "warn", warnings=(warn,)
         )
-
-    current_tokens = original_tokens
-    compacted_refs: list[EvidenceRef] = []
-    compacted_keys: list[str] = []
-    for idx in _eviction_order(working):
-        item = working[idx]
-        if current_tokens < cfg.compact_threshold and item.tokens <= cfg.max_item_tokens:
-            continue
-        meta = {"key": item.key, "item_kind": item.kind}
-        if item.kind in {"cognitive_lens", "domain_skill"} and "[raildeck://" in item.text:
-            start = item.text.index("[raildeck://") + 1
-            end = item.text.find("]", start)
-            if end > start:
-                meta["uri"] = item.text[start:end]
-        stub, ref = _seal_to_stub(item.text, meta, evidence_store, run_id)
-        replacement = ContextItem(
-            key=item.key, kind="compacted_stub", text=stub, pinned=False, evidence_ref=ref
-        )
-        current_tokens = current_tokens - item.tokens + replacement.tokens
-        working[idx] = replacement
-        compacted_refs.append(ref)
-        compacted_keys.append(item.key)
 
     warnings = (
         ("Pinned invariants alone reach or exceed compact_ratio; preserved without dropping",)
@@ -315,9 +329,13 @@ class ContextBudgeter:
             msg = working[idx]
             old_tokens = _estimate_message_tokens(msg)
             meta = {"message_index": str(idx), "role": msg.role, "tool": msg.name or ""}
-            stub, ref = _seal_to_stub(msg.content, meta, store, effective_run)
+            raw_bytes, digest, stub, _ = _preview_stub(msg.content, meta)
             replaced = cast(M, dataclasses.replace(cast(Any, msg), content=stub))
-            current_tokens = current_tokens - old_tokens + _estimate_message_tokens(replaced)
+            new_tokens = _estimate_message_tokens(replaced)
+            if new_tokens >= old_tokens:
+                continue
+            ref = _persist_stub_evidence((raw_bytes, digest, meta), store, effective_run)
+            current_tokens = current_tokens - old_tokens + new_tokens
             working[idx] = replaced
             refs.append(ref)
 

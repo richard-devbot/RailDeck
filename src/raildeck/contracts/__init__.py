@@ -61,10 +61,12 @@ if TYPE_CHECKING:
         StudioProjection,
     )
     from raildeck.contracts.governance import (
+        VALID_VISIBILITIES,
         BudgetCeiling,
         Decision,
         PolicyContext,
         ToolAction,
+        VisibilityScope,
     )
     from raildeck.contracts.limits import (
         DEFAULT_BUDGETS,
@@ -173,6 +175,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "Decision": ("raildeck.contracts.governance", "Decision"),
     "PolicyContext": ("raildeck.contracts.governance", "PolicyContext"),
     "ToolAction": ("raildeck.contracts.governance", "ToolAction"),
+    "VALID_VISIBILITIES": ("raildeck.contracts.governance", "VALID_VISIBILITIES"),
+    "VisibilityScope": ("raildeck.contracts.governance", "VisibilityScope"),
     "DEFAULT_BUDGETS": ("raildeck.contracts.limits", "DEFAULT_BUDGETS"),
     "DEFAULT_LIMIT_REGISTRY": ("raildeck.contracts.limits", "DEFAULT_LIMIT_REGISTRY"),
     "RDK_AGENT_RESULT_BUDGET_BYTES": (
@@ -252,6 +256,7 @@ __all__ = [
     "RDK_SQLITE_BUSY_TIMEOUT_MS",
     "RDK_TASK_LEASE_TTL_SECONDS",
     "RDK_WIRE_LIST_MAX_BYTES",
+    "VALID_VISIBILITIES",
     "VERDICT_SEVERITY",
     "AgentRole",
     "AppliesAt",
@@ -326,6 +331,7 @@ __all__ = [
     "UsageEvent",
     "UsageSummary",
     "ValidationVerdict",
+    "VisibilityScope",
     "WorkspaceSkillRecord",
     "canonical_json_bytes",
     "canonical_sha256",

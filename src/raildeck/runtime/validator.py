@@ -24,7 +24,7 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.governance import PolicyBroker, SecretRedactor, normalize_failure_signature
-from raildeck.kernel import EvidenceStore
+from raildeck.kernel import AccessScope, EvidenceStore
 from raildeck.runtime.process_tree import ProcessEnvSpec, ProcessTreeResult, run_process_tree
 
 _SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -252,7 +252,12 @@ def _store_evidence(
         else ()
     )
     record = EvidenceRecord(
-        subject={"run_id": request.run_id, "task_id": request.task_id},
+        subject={
+            "run_id": request.run_id,
+            "task_id": request.task_id,
+            "role": "validator",
+            "visibility": "validator_only",
+        },
         provider=rt.provider,
         predicate_type="raildeck.validation.v1",
         operation=request.check_name,
@@ -272,7 +277,11 @@ def _store_evidence(
         limitations=limitations,
         recorded_at=utc_now(),
     )
-    stored = rt.evidence.put_record(record, run_id=request.run_id)
+    stored = rt.evidence.put_record(
+        record,
+        run_id=request.run_id,
+        scope=AccessScope(visibility="validator_only", owner_role="validator"),
+    )
     return replace(outcome, evidence_id=stored.evidence_id)
 
 

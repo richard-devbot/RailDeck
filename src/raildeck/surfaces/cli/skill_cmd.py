@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
+import os
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +17,8 @@ _STATUSES = ("proposed", "approved", "rejected", "deprecated")
 _TRIGGERS = ("explicit_request", "router_miss", "repeated_failure", "policy_codification")
 _ROLE_CLASSES = ("orchestrator", "planner", "builder", "reviewer", "adjudicator", "redteam")
 _EXPORT_FORMATS = ("agentskills",)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_NON_HUMAN_ROLES = frozenset({"builder", "agent", "bot"})
 
 
 def _emit_json(payload: dict[str, Any]) -> None:
@@ -58,8 +63,29 @@ def _split_csv_list(raw_values: list[str] | None) -> tuple[str, ...]:
     return tuple(items)
 
 
+def _resolve_approver_secret(args: argparse.Namespace) -> str:
+    if args.secret_env and args.secret is not None:
+        raise ValueError("Specify either --secret-env or --secret, not both")
+    if args.secret_env:
+        val = os.environ.get(str(args.secret_env), "")
+        if not val:
+            raise ValueError(f"Environment variable {args.secret_env!r} is unset or empty")
+        return val
+    if args.secret is not None:
+        if not str(args.secret):
+            raise ValueError("--secret must be non-empty")
+        return str(args.secret)
+    if sys.stdin.isatty():
+        if entered := getpass.getpass("Principal secret: "):
+            return entered
+        raise ValueError("Principal secret must be non-empty")
+    raise ValueError("Provide --secret-env <VAR> or --secret <str>")
+
+
 @contextlib.contextmanager
-def _open_runtime(ws: Path, db_path: Path) -> Iterator[tuple[Any, Any]]:
+def _open_runtime(
+    ws: Path, db_path: Path, *, auth: tuple[str, str] | None = None
+) -> Iterator[tuple[Any, Any]]:
     from raildeck.kernel.db import KernelDatabase
     from raildeck.kernel.decisions import DecisionQueueStore
     from raildeck.kernel.evidence import EvidenceStore
@@ -69,11 +95,30 @@ def _open_runtime(ws: Path, db_path: Path) -> Iterator[tuple[Any, Any]]:
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with KernelDatabase(db_path) as db:
+        verifier = None
+        if auth is not None:
+            from raildeck.kernel.approvals import ApprovalStore
+
+            auth_pid, auth_secret = auth
+            approvals = ApprovalStore(db)
+
+            def _verify_human_principal(_actor: str) -> bool:
+                principal = approvals.authenticate(auth_pid, auth_secret)
+                if principal is None or not principal.active:
+                    return False
+                return any(
+                    r.strip().lower() not in _NON_HUMAN_ROLES
+                    for r in principal.roles
+                    if r.strip()
+                )
+
+            verifier = _verify_human_principal
         store = WorkspaceSkillStore(db)
         deps = SynthesizerDeps(
             workspace_root=ws, store=store,
             evidence_store=EvidenceStore(ws / ".raildeck" / "evidence", db=db),
             decisions=DecisionQueueStore(db), outbox=OutboxStore(db),
+            principal_verifier=verifier,
         )
         yield store, SkillSynthesizer(deps)
 
@@ -205,14 +250,18 @@ def _handle_propose(args: argparse.Namespace) -> int:
 
 
 def _handle_approve(args: argparse.Namespace) -> int:
-    as_json = bool(args.as_json)
-    ws, db_path = _resolve_ws_db(args)
+    as_json, (ws, db_path) = bool(args.as_json), _resolve_ws_db(args)
+    expected_sha = str(args.expected_sha256).strip().lower()
+    if not _SHA256_HEX_RE.match(expected_sha):
+        return _emit_error("Invalid --expected-sha256 (expected 64-char hex)", as_json=as_json)
     if not db_path.is_file():
         return _emit_error(f"Workspace skill not found: {args.skill_id!r}", as_json=as_json)
+    principal_id = str(args.principal_id or args.approved_by).strip()
     try:
-        with _open_runtime(ws, db_path) as (_, synth):
+        secret = _resolve_approver_secret(args)
+        with _open_runtime(ws, db_path, auth=(principal_id, secret)) as (_, synth):
             receipt = synth.approve_workspace_skill(
-                str(args.skill_id), approved_by=str(args.approved_by)
+                str(args.skill_id), approved_by=str(args.approved_by), expected_sha256=expected_sha
             )
     except Exception as exc:  # noqa: BLE001
         return _emit_error(str(exc), as_json=as_json)
@@ -325,6 +374,10 @@ def _register_mutation_cmds(sub: Any) -> None:
     app_p = sub.add_parser("approve", help="Human-only Gate 4 promotion.")
     app_p.add_argument("skill_id", help="Workspace skill ID to approve.")
     app_p.add_argument("--approved-by", required=True, help="Accountable human approver name.")
+    app_p.add_argument("--expected-sha256", required=True, help="Expected 64-char hex SHA-256.")
+    app_p.add_argument("--principal-id", default=None, help="Auth principal ID.")
+    app_p.add_argument("--secret-env", default=None, help="Env var holding principal secret.")
+    app_p.add_argument("--secret", default=None, help="Principal secret string.")
     _add_ws_flags(app_p)
     app_p.set_defaults(handler=_handle_approve)
 

@@ -8,10 +8,21 @@ from pathlib import Path
 from typing import Any
 
 import raildeck.surfaces.mcp.catalog as mcp_catalog
+from raildeck.surfaces.mcp._authz import (
+    McpAuthzRequest,
+    assert_task_accessible,
+    authorize_mcp_tool,
+    check_builder_provenance,
+    check_inbox_send_allowed,
+    evaluate_policy_dry_run,
+    redact_task_dict_for_role,
+)
 from raildeck.surfaces.mcp._skills_tool import execute_propose_skill
 from raildeck.surfaces.mcp.apps_ui import build_gate_review_resource
 from raildeck.surfaces.mcp.evidence_guard import (
+    allowed_visibilities_for_role,
     assert_evidence_accessible,
+    filter_inbox_messages_for_role,
     filter_outbox_events_for_role,
 )
 from raildeck.surfaces.mcp.playbook_resources import (
@@ -27,7 +38,7 @@ _CANONICAL_POLICY_TOOLS: frozenset[str] = frozenset({"read", "write", "exec"}) |
     TOOL_REGISTRY
 )
 _MCP_ENVELOPE_RESERVE, _MIN_DELIVERY_BUDGET = 1024, 4096
-_RESERVED_INBOX_SENDERS = frozenset({"manager", "human", "approver", "kernel", "system"})
+_UNIFORM_VERIFY_ERROR = "Evidence unavailable or access denied"
 
 
 def _delivery_result(page: dict[str, Any]) -> dict[str, Any]:
@@ -54,11 +65,13 @@ class LazyMcpRuntime:
         *,
         db_path: Path | None = None,
         session_role: str = "builder",
+        default_autonomy: str | None = None,
     ) -> None:
         self.workspace_root = workspace_root.resolve()
         default_db = self.workspace_root / ".raildeck" / "kernel.sqlite3"
         self._db_path = db_path.resolve() if db_path is not None else default_db
         self._session_role = (session_role or "builder").strip().lower() or "builder"
+        self._default_autonomy = (default_autonomy or "auto_pilot").strip().lower() or "auto_pilot"
         self.is_initialized = False
         self._broker: Any = None
         self._db: Any = None
@@ -75,6 +88,11 @@ class LazyMcpRuntime:
     def session_role(self) -> str:
         """Return server-pinned session role (never caller-mutable)."""
         return self._session_role
+
+    @property
+    def default_autonomy(self) -> str:
+        """Return default autonomy level applied when no persisted Run exists."""
+        return self._default_autonomy
 
     def _decide_policy(self, action: Any, ctx: Any) -> Any:
         broker = self.ensure_broker()
@@ -120,7 +138,12 @@ class LazyMcpRuntime:
         self._approvals = rk.ApprovalStore(self._db, outbox=self._outbox)
         self._budgets = rk.BudgetLedger(self._db)
         self._inbox = rk.InboxStore(self._db, outbox=self._outbox)
-        self._mcp_tasks = McpTaskManager(self._db, self._tasks, str(self.workspace_root))
+        self._mcp_tasks = McpTaskManager(
+            self._db,
+            self._tasks,
+            str(self.workspace_root),
+            default_autonomy=self._default_autonomy,
+        )
         self.is_initialized = True
         return self
 
@@ -137,59 +160,24 @@ class LazyMcpRuntime:
         arguments: dict[str, Any],
         registered_tools: frozenset[str],
     ) -> Any:
-        import raildeck.contracts as rc
-
-        paths: list[str] = []
-        # `propose_action` and `check_policy` are read-only policy dry-run simulators whose
-        # `target_paths` argument describes the hypothetical action being evaluated, not a
-        # filesystem path accessed by the simulator itself.
-        if tool_name not in {"propose_action", "check_policy"}:
-            paths = [
-                str(p) for p in (arguments.get("target_paths") or []) if isinstance(p, str) and p
-            ]
-            caller_path = arguments.get("caller_input_path")
-            if isinstance(caller_path, str) and caller_path.strip():
-                paths.append(caller_path)
-        action = rc.ToolAction(
-            tool_name=tool_name,
-            effect=rc.ToolEffect(effect_str),
-            arguments=arguments,
-            target_paths=tuple(paths),
-        )
-        ctx = rc.PolicyContext(
-            run_id=str(arguments.get("run_id") or "mcp-session"),
-            stage="mcp",
-            actor_id="mcp-agent",
-            role=rc.AgentRole.BUILDER,
-            autonomy_level=rc.AutonomyLevel.AUTO_PILOT,
-            budget_ceiling=rc.BudgetCeiling(
-                allowed_effects=frozenset(
-                    {rc.ToolEffect.READ, rc.ToolEffect.WRITE, rc.ToolEffect.META}
-                )
-            ),
-            workspace_root=str(self.workspace_root),
-            registered_tools=registered_tools,
-        )
-        return self._decide_policy(action, ctx)
+        req = McpAuthzRequest(tool_name, effect_str, arguments, registered_tools)
+        return authorize_mcp_tool(self, req)
 
     def execute_tool(self, name: str, args: dict[str, Any], budget_bytes: int) -> dict[str, Any]:
         self.ensure()
         inner_budget = max(_MIN_DELIVERY_BUDGET, budget_bytes - _MCP_ENVELOPE_RESERVE)
-        if name == "get_evidence":
+        if name in {"get_evidence", "inspect_evidence_view"}:
             ev_id = str(args["evidence_id"])
             raw = self._evidence.get_bytes(ev_id)
             assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
-            page = self._delivery.deliver(raw, budget_bytes=inner_budget)
-            return _delivery_result(page.model_dump(mode="json"))
-        if name == "inspect_evidence_view":
-            ev_id = str(args["evidence_id"])
-            raw = self._evidence.get_bytes(ev_id)
-            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
-            raw_lim, cap = args.get("limit"), inner_budget - 512
-            limit = cap if raw_lim is None else max(1, min(int(raw_lim), cap))
-            page = self._delivery.inspect_evidence_view(
-                ev_id, offset=int(args.get("offset", 0)), limit=limit
-            )
+            if name == "get_evidence":
+                page = self._delivery.deliver(raw, budget_bytes=inner_budget)
+            else:
+                raw_lim, cap = args.get("limit"), inner_budget - 512
+                limit = cap if raw_lim is None else max(1, min(int(raw_lim), cap))
+                page = self._delivery.inspect_evidence_view(
+                    ev_id, offset=int(args.get("offset", 0)), limit=limit
+                )
             return _delivery_result(page.model_dump(mode="json"))
         payload = self._dispatch_tool(name, args)
         run_id = args.get("run_id")
@@ -226,28 +214,27 @@ class LazyMcpRuntime:
     def _workflow_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import TaskState
 
-        if name == "task_detail":
+        if name in {"task_detail", "list_attempts"}:
             task = self._tasks.get_task(str(args["task_id"]))
+            assert_task_accessible(self._session_role, task.role.value)
+            if name == "list_attempts":
+                items = self._tasks.list_attempts(task.task_id)
+                return {
+                    "task_id": task.task_id, "count": len(items),
+                    "attempts": [a.model_dump(mode="json") for a in items],
+                }
             recs = recommend_for_stage(
-                self.workspace_root, task.stage, task.role.value, objective=task.title
+                self.workspace_root, task.stage, self._session_role, objective=task.title
             )
             out: dict[str, Any] = {
                 "task": task.model_dump(mode="json"),
-                "playbook_uri": stage_playbook_uri(task.stage),
-                **recs,
+                "playbook_uri": stage_playbook_uri(task.stage), **recs,
             }
             if args.get("include_attempts"):
                 out["attempts"] = [
                     a.model_dump(mode="json") for a in self._tasks.list_attempts(task.task_id)
                 ]
             return out
-        if name == "list_attempts":
-            items = self._tasks.list_attempts(str(args["task_id"]))
-            return {
-                "task_id": str(args["task_id"]),
-                "count": len(items),
-                "attempts": [a.model_dump(mode="json") for a in items],
-            }
         run_id = self._resolve_run_id(args.get("run_id"))
         if run_id is None:
             return {"run_id": None, "state": "idle", "task_counts": {}, "tasks": []}
@@ -255,24 +242,19 @@ class LazyMcpRuntime:
         st = TaskState(str(args["state"])) if args.get("state") else None
         tasks = self._tasks.list_tasks(run_id, state=st)
         if name == "list_tasks":
-            return {
-                "run_id": run_id,
-                "count": len(tasks),
-                "tasks": [t.model_dump(mode="json") for t in tasks],
-            }
+            redacted = [
+                redact_task_dict_for_role(self._session_role, t.model_dump(mode="json"))
+                for t in tasks
+            ]
+            return {"run_id": run_id, "count": len(redacted), "tasks": redacted}
         counts: dict[str, int] = {}
         for t in tasks:
             counts[t.state.value] = counts.get(t.state.value, 0) + 1
-        recs = recommend_for_stage(self.workspace_root, run.stage, "builder")
+        recs = recommend_for_stage(self.workspace_root, run.stage, self._session_role)
         base: dict[str, Any] = {
-            "run_id": run.run_id,
-            "state": run.state.value,
-            "stage": run.stage,
-            "playbook_uri": stage_playbook_uri(run.stage),
-            **recs,
-            "revision": run.revision,
-            "autonomy_level": run.autonomy_level.value,
-            "task_counts": counts,
+            "run_id": run.run_id, "state": run.state.value, "stage": run.stage,
+            "playbook_uri": stage_playbook_uri(run.stage), **recs, "revision": run.revision,
+            "autonomy_level": run.autonomy_level.value, "task_counts": counts,
         }
         if name == "run_summary":
             bud = self._budgets.summarize(run_id)
@@ -282,18 +264,23 @@ class LazyMcpRuntime:
 
     def _dag_or_task_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "task_status":
-            return dict(self._mcp_tasks.get_task(str(args["task_id"])))
+            return dict(
+                self._mcp_tasks.get_task(str(args["task_id"]), session_role=self._session_role)
+            )
         if name == "task_cancel":
             reason = str(args.get("reason") or "cancelled via MCP")
-            return dict(self._mcp_tasks.cancel_task(str(args["task_id"]), reason=reason))
+            return dict(
+                self._mcp_tasks.cancel_task(
+                    str(args["task_id"]), reason=reason, session_role=self._session_role
+                )
+            )
         run_id = str(args["run_id"])
         run = self._tasks.get_run(run_id)
         ready = self._tasks.list_ready_tasks(run_id)
         all_tasks = self._tasks.list_tasks(run_id)
         if name == "arena_readiness":
             return {
-                "run_id": run_id,
-                "ready": bool(ready),
+                "run_id": run_id, "ready": bool(ready),
                 "isolation_tier": str(args.get("isolation_tier") or run.isolation_tier.value),
                 "contender_count": int(args.get("contender_count", 2)),
             }
@@ -306,49 +293,19 @@ class LazyMcpRuntime:
         return {"run_id": run_id, "ready_task_ids": [t.task_id for t in ready], "blocked": blocked}
 
     def _governance_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        import raildeck.contracts as rc
         from raildeck.governance import normalize_failure_signature
 
         if name in {"propose_action", "check_policy"}:
-            raw_scope = args.get("policy_scope")
-            scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
-            action = rc.ToolAction(
-                tool_name=str(args["tool_name"]),
-                effect=rc.ToolEffect(str(args["effect"])),
-                arguments=dict(args.get("arguments") or {}),
-                target_paths=tuple(str(p) for p in (args.get("target_paths") or ())),
-                target_hosts=tuple(str(h) for h in (args.get("target_hosts") or ())),
-                is_third_party=bool(args.get("is_third_party", False)),
+            return evaluate_policy_dry_run(
+                self, args, _CANONICAL_POLICY_TOOLS - HUMAN_ONLY_FORBIDDEN_TOOLS
             )
-            allowed = frozenset(rc.ToolEffect) - {rc.ToolEffect.GUI}
-            ctx = rc.PolicyContext(
-                run_id=str(args.get("run_id") or "mcp-policy-check"),
-                stage=str(scope.get("stage", "build")),
-                actor_id="mcp-agent",
-                role=rc.AgentRole(str(scope.get("role", rc.AgentRole.BUILDER.value))),
-                autonomy_level=rc.AutonomyLevel(
-                    str(scope.get("autonomy_level", rc.AutonomyLevel.SUPERVISED_WRITES.value))
-                ),
-                budget_ceiling=rc.BudgetCeiling(
-                    allowed_effects=allowed,
-                    allowed_paths=tuple(str(p) for p in scope.get("allowed_paths", ())),
-                    allowed_hosts=tuple(str(h) for h in scope.get("allowed_hosts", ())),
-                ),
-                workspace_root=str(self.workspace_root),
-                registered_tools=_CANONICAL_POLICY_TOOLS - HUMAN_ONLY_FORBIDDEN_TOOLS,
-            )
-            return dict(self._decide_policy(action, ctx).model_dump(mode="json"))
         run_id = str(args["run_id"])
         task_id = str(args["task_id"]) if args.get("task_id") else None
         s = self._budgets.summarize(run_id, task_id=task_id)
         out: dict[str, Any] = {
-            "run_id": run_id,
-            "task_id": task_id,
-            "cost_display": s.cost_display,
-            "has_unpriced": s.has_unpriced,
-            "total_tokens": s.total_tokens,
-            "agent_exec_ms": s.agent_exec_ms,
-            "human_wait_ms": s.human_wait_ms,
+            "run_id": run_id, "task_id": task_id, "cost_display": s.cost_display,
+            "has_unpriced": s.has_unpriced, "total_tokens": s.total_tokens,
+            "agent_exec_ms": s.agent_exec_ms, "human_wait_ms": s.human_wait_ms,
             "infra_retry_count": s.infra_retry_count,
             "content_attempt_count": s.content_attempt_count,
         }
@@ -398,9 +355,8 @@ class LazyMcpRuntime:
             params,
         )
         failed_tasks = [str(r["task_id"]) for r in failed_rows]
-        tripped = bool(breaker_events > 0 or tripped_sigs or failed_tasks)
         return {
-            "tripped": tripped,
+            "tripped": bool(breaker_events > 0 or tripped_sigs or failed_tasks),
             "failure_signature_cutoff": RDK_FAILURE_SIGNATURE_CUTOFF,
             "failure_signatures": sig_counts,
             "tripped_signatures": tripped_sigs,
@@ -410,21 +366,26 @@ class LazyMcpRuntime:
 
     def _evidence_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from raildeck.contracts import EvidenceAuthority, EvidenceRecord
+        from raildeck.kernel.evidence import AccessScope, EvidenceNotFoundError
 
         if name == "store_evidence":
             run_id = str(args["run_id"]) if args.get("run_id") else None
+            scope = AccessScope(visibility="public", owner_role=self._session_role)
             if isinstance(args.get("raw_text"), str):
                 raw = args["raw_text"].encode("utf-8")
-                ev_id = self._evidence.put_bytes(raw, run_id=run_id)
+                ev_id = self._evidence.put_bytes(raw, run_id=run_id, scope=scope)
                 return {
-                    "evidence_id": ev_id,
-                    "resource_link": f"raildeck://evidence/{ev_id}",
+                    "evidence_id": ev_id, "resource_link": f"raildeck://evidence/{ev_id}",
                     "byte_length": len(raw),
                 }
+            subject = dict(args.get("subject") or {"kind": "artifact"})
+            provider = str(args.get("provider") or "mcp")
+            predicate = str(args.get("predicate_type") or "raildeck.observation.v1")
+            check_builder_provenance(
+                self._session_role, provider=provider, predicate_type=predicate, subject=subject
+            )
             rec = EvidenceRecord(
-                subject=dict(args.get("subject") or {"kind": "artifact"}),
-                provider=str(args.get("provider") or "mcp"),
-                predicate_type=str(args.get("predicate_type") or "raildeck.observation.v1"),
+                subject=subject, provider=provider, predicate_type=predicate,
                 operation=str(args.get("operation") or "store_evidence"),
                 normalized_result=dict(args.get("normalized_result") or {}),
                 authority=EvidenceAuthority(
@@ -434,7 +395,7 @@ class LazyMcpRuntime:
                     str(args["caller_input_path"]) if args.get("caller_input_path") else None
                 ),
             )
-            saved = self._evidence.put_record(rec, run_id=run_id)
+            saved = self._evidence.put_record(rec, run_id=run_id, scope=scope)
             return {
                 "evidence_id": saved.evidence_id,
                 "resource_link": f"raildeck://evidence/{saved.evidence_id}",
@@ -443,16 +404,28 @@ class LazyMcpRuntime:
             results: list[dict[str, Any]] = []
             ok = True
             for ev_id in list(args["evidence_ids"]):
+                ev_str = str(ev_id)
                 try:
-                    raw = self._evidence.get_bytes(str(ev_id))
-                    results.append({"evidence_id": str(ev_id), "ok": True, "bytes": len(raw)})
+                    raw = self._evidence.get_bytes(ev_str)
+                    assert_evidence_accessible(
+                        self._session_role, raw, db=self._db, evidence_id=ev_str
+                    )
+                    results.append({"evidence_id": ev_str, "ok": True, "bytes": len(raw)})
+                except (EvidenceNotFoundError, PermissionError, KeyError):
+                    ok = False
+                    results.append(
+                        {"evidence_id": ev_str, "ok": False, "error": _UNIFORM_VERIFY_ERROR}
+                    )
                 except Exception as exc:  # noqa: BLE001
                     ok = False
-                    results.append({"evidence_id": str(ev_id), "ok": False, "error": str(exc)})
+                    results.append({"evidence_id": ev_str, "ok": False, "error": str(exc)})
             return {"verified": ok, "results": results}
         run_id = str(args["run_id"])
         evts = self._outbox.list_events(
-            run_id, after_seq=int(args.get("after_seq", 0)), limit=int(args.get("limit", 100))
+            run_id,
+            after_seq=int(args.get("after_seq", 0)),
+            limit=int(args.get("limit", 100)),
+            allowed_visibilities=allowed_visibilities_for_role(self._session_role),
         )
         serialized = [e.model_dump(mode="json") for e in evts]
         return {
@@ -469,21 +442,19 @@ class LazyMcpRuntime:
             view = {stage: profs.get(stage)} if isinstance(stage, str) and stage else profs
             return {"digest_verified": True, "sha256": DEFAULT_PROFILES_SHA256, "profiles": view}
         if name == "list_gates":
-            gates = load_default_profiles().get("gates", [])
-            return {"gates": gates, "human_only_mutations_banned": True}
+            return {"gates": load_default_profiles().get("gates", []),
+                    "human_only_mutations_banned": True}
         run_id = str(args["run_id"])
         gate = str(args["gate_id"]) if args.get("gate_id") else None
         aprs = self._approvals.list_approvals(run_id, gate_id=gate)
         if name == "list_approvals":
             return {
-                "run_id": run_id,
-                "count": len(aprs),
+                "run_id": run_id, "count": len(aprs),
                 "approvals": [a.model_dump(mode="json") for a in aprs],
             }
         run = self._tasks.get_run(run_id)
         return {
-            "run_id": run_id,
-            "spec_digest": run.spec_digest,
+            "run_id": run_id, "spec_digest": run.spec_digest,
             "latest_seq": self._outbox.latest_seq(run_id),
             "approvals": [a.model_dump(mode="json") for a in aprs],
         }
@@ -495,34 +466,25 @@ class LazyMcpRuntime:
         if name == "inbox_list":
             rec = str(args["recipient"]) if args.get("recipient") else None
             lim = int(args.get("limit", 50))
+            vis = allowed_visibilities_for_role(self._session_role)
             if args.get("unread_only") and rec is not None:
-                msgs = self._inbox.receive_unread(run_id, rec, limit=lim)
+                msgs = self._inbox.receive_unread(run_id, rec, limit=lim, allowed_visibilities=vis)
             else:
                 direction = str(args["direction"]) if args.get("direction") else None
-                msgs = self._inbox.list_messages(run_id, recipient=rec, direction=direction)
-            return {
-                "run_id": run_id,
-                "count": len(msgs),
-                "messages": [m.model_dump(mode="json") for m in msgs],
-            }
-        direction = str(args["direction"]).strip()
-        sender = str(args["sender"]).strip()
-        if direction.lower() == "manager_to_agent":
-            raise PermissionError(
-                "MCP agent sessions are forbidden from sending 'manager_to_agent' messages"
+                msgs = self._inbox.list_messages(
+                    run_id, recipient=rec, direction=direction, allowed_visibilities=vis
+                )
+            filtered = filter_inbox_messages_for_role(
+                self._session_role, [m.model_dump(mode="json") for m in msgs]
             )
-        sender_root = sender.lower().split(":", maxsplit=1)[0].split("/", maxsplit=1)[0].strip()
-        if sender_root in _RESERVED_INBOX_SENDERS:
-            raise PermissionError(f"MCP agent sessions cannot spoof reserved sender {sender!r}")
+            return {"run_id": run_id, "count": len(filtered), "messages": filtered}
+        direction, sender = str(args["direction"]).strip(), str(args["sender"]).strip()
+        check_inbox_send_allowed(self._session_role, direction, sender)
         msg = InboxMessage(
-            message_id=f"msg_{secrets.token_hex(8)}",
-            run_id=run_id,
-            sender=sender,
-            recipient=str(args["recipient"]),
-            direction=args["direction"],
-            kind=args["kind"],
-            body=str(args["body"]),
-            payload=dict(args.get("payload") or {}),
+            message_id=f"msg_{secrets.token_hex(8)}", run_id=run_id, sender=sender,
+            recipient=str(args["recipient"]), direction=args["direction"], kind=args["kind"],
+            body=str(args["body"]), payload=dict(args.get("payload") or {}),
+            visibility="public", owner_role=self._session_role,
         )
         return dict(self._inbox.send(msg).model_dump(mode="json"))
 
@@ -537,10 +499,8 @@ class LazyMcpRuntime:
             return build_gate_review_resource(self, uri=uri)
         if uri.startswith(("raildeck://playbook/", "raildeck://skill/")):
             return read_playbook_resource(
-                uri,
-                packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
-                session_role=self._session_role,
-                workspace_root=self.workspace_root,
+                uri, packs_loader=lambda: mcp_catalog.load_optional_packs_catalog(),
+                session_role=self._session_role, workspace_root=self.workspace_root,
             )
         self.ensure()
         if uri.startswith("raildeck://evidence/"):
@@ -559,15 +519,23 @@ class LazyMcpRuntime:
     def handle_task_rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self.ensure()
         if method == "tasks/create":
-            return dict(self._mcp_tasks.create_task(params))
+            return dict(self._mcp_tasks.create_task(params, session_role=self._session_role))
         if method == "tasks/get":
-            return dict(self._mcp_tasks.get_task(str(params["taskId"])))
+            return dict(
+                self._mcp_tasks.get_task(str(params["taskId"]), session_role=self._session_role)
+            )
         if method == "tasks/list":
             raw_run, raw_st = params.get("runId") or params.get("run_id"), params.get("state")
             run_id = str(raw_run) if isinstance(raw_run, str) and raw_run else None
             state = str(raw_st) if isinstance(raw_st, str) and raw_st else None
-            return dict(self._mcp_tasks.list_tasks(run_id, state=state))
+            return dict(
+                self._mcp_tasks.list_tasks(run_id, state=state, session_role=self._session_role)
+            )
         if method == "tasks/cancel":
             reason = str(params.get("reason") or "cancelled via MCP")
-            return dict(self._mcp_tasks.cancel_task(str(params["taskId"]), reason=reason))
+            return dict(
+                self._mcp_tasks.cancel_task(
+                    str(params["taskId"]), reason=reason, session_role=self._session_role
+                )
+            )
         raise KeyError(f"Unsupported task RPC method: {method}")

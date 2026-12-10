@@ -408,14 +408,21 @@ def test_evidence_guard_fail_safe_without_index_table_and_depth_bound() -> None:
             raise sqlite3.OperationalError("no such table: evidence_index")
 
     raw_normal = json.dumps({"status": "ok", "logs": "pytest passed"}).encode("utf-8")
-    assert not is_rubric_restricted_evidence(
+    # Fail-closed on SQLite errors (Phase 19 P0-4): never allow evidence when ACL cannot be read.
+    assert is_rubric_restricted_evidence(
         raw_normal, db=_BrokenDb(), evidence_id="ev_" + "0" * 64  # type: ignore[arg-type]
     )
+
+    shallow: dict[str, Any] = {"leaf": "clean"}
+    for _ in range(10):
+        shallow = {"nested": shallow}
+    assert not is_rubric_restricted_evidence(json.dumps(shallow).encode("utf-8"))
 
     deep: dict[str, Any] = {"leaf": "clean"}
     for _ in range(12):
         deep = {"nested": deep}
-    assert not is_rubric_restricted_evidence(json.dumps(deep).encode("utf-8"))
+    # Depth > 12 fails closed so deeply nested payloads cannot hide rubric markers.
+    assert is_rubric_restricted_evidence(json.dumps(deep).encode("utf-8"))
 
     rubric_bytes = json.dumps({"predicate_type": "raildeck.validator.rubric.v1"}).encode("utf-8")
     assert_evidence_accessible(" Validator ", rubric_bytes)

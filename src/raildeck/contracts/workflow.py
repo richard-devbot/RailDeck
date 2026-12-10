@@ -16,6 +16,7 @@ from raildeck.contracts.governance import (
     AutonomyLevel,
     BudgetCeiling,
     IsolationTier,
+    VisibilityScope,
 )
 
 
@@ -198,6 +199,8 @@ class InboxMessage(ContractModel):
     kind: Literal["whisper", "pause", "resume", "question", "status", "escalation"]
     body: str = Field(min_length=1)
     payload: dict[str, Any] = Field(default_factory=dict)
+    visibility: VisibilityScope = "public"
+    owner_role: str = "agent"
     created_at: datetime = Field(default_factory=utc_now)
     acked_at: datetime | None = None
 
@@ -218,6 +221,8 @@ class OutboxEvent(ContractModel):
     event_type: str = Field(min_length=1)
     actor: str = Field(min_length=1)
     payload: dict[str, Any] = Field(default_factory=dict)
+    visibility: VisibilityScope = "public"
+    owner_role: str = "kernel"
     occurred_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("payload")

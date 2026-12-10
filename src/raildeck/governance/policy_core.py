@@ -33,6 +33,7 @@ HUMAN_ONLY_ACTIONS: frozenset[str] = frozenset({
     "relax_policy", "update_policy", "set_policy", "set_autonomy",
     "elevate_autonomy", "authorize_secret", "authorize_credential",
     "raise_budget", "widen_budget", "bypass_broker", "disable_guard",
+    "approve_skill", "reject_skill", "deprecate_skill", "approve_workspace_skill",
 })
 
 _ALL_EFFECTS: frozenset[ToolEffect] = frozenset(ToolEffect)

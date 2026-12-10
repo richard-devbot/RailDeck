@@ -326,7 +326,7 @@ async def test_a2a_agent_card_discovery_and_fail_closed_rpc_auth(tmp_path: Path)
                         "jsonrpc": "2.0",
                         "id": "ok-2",
                         "method": "tasks/get",
-                        "params": {"task_id": "del-valid-1"},
+                        "params": {"task_id": "del-valid-1", "source_repo": "repo-api"},
                     }
                 ).encode(),
             )
@@ -343,12 +343,120 @@ async def test_a2a_agent_card_discovery_and_fail_closed_rpc_auth(tmp_path: Path)
                         "jsonrpc": "2.0",
                         "id": "ok-3",
                         "method": "tasks/cancel",
-                        "params": {"task_id": "del-valid-1"},
+                        "params": {"task_id": "del-valid-1", "source_repo": "repo-api"},
                     }
                 ).encode(),
             )
         )
         assert json.loads(cancel_resp.body)["result"]["status"] == TaskState.CANCELLED.value
+    finally:
+        hub.close()
+
+
+async def test_a2a_tasks_get_cancel_ownership_and_policy_broker_gating(tmp_path: Path) -> None:
+    hub = HubServer(tmp_path / "repo-hub-acl")
+    try:
+        key = Ed25519KeyPair.generate()
+        cfg = A2ADispatcherConfig(
+            repo_id="repo-hub",
+            url="http://127.0.0.1:8770",
+            signing_key=key,
+            workspace_root=str(hub.workspace_root),
+        )
+        dispatcher = A2ARpcDispatcher(hub.stores.tasks, cfg)
+        attach_a2a_state(hub, dispatcher=dispatcher)
+        cookie = await _login_hub(hub)
+        hdrs = await _approver_headers(hub, cookie)
+
+        async def _rpc_post(method: str, params: dict[str, Any], rid: str) -> dict[str, Any]:
+            resp = await hub.handle_http_request(
+                HttpRequest(
+                    "POST",
+                    "/a2a/rpc",
+                    hdrs,
+                    body=json.dumps(
+                        {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
+                    ).encode(),
+                )
+            )
+            assert resp.status_code == 200
+            return dict(json.loads(resp.body))
+
+        send_body = await _rpc_post(
+            "tasks/send",
+            {"delegation_id": "del-owned-1", "source_repo": "repo-api", "task_title": "Sync"},
+            "send-1",
+        )
+        assert send_body["result"]["status"] == TaskState.QUEUED.value
+
+        # Missing & wrong source_repo fail closed (-32001).
+        missing = await _rpc_post("tasks/get", {"task_id": "del-owned-1"}, "neg-missing")
+        assert missing["error"]["code"] == -32001
+        assert missing["error"]["data"]["rule_id"] == "A2A_OWNERSHIP_REQUIRED"
+
+        wrong = await _rpc_post(
+            "tasks/cancel",
+            {"task_id": "del-owned-1", "source_repo": "repo-intruder"},
+            "neg-wrong",
+        )
+        assert wrong["error"]["code"] == -32001
+        assert wrong["error"]["data"]["rule_id"] == "A2A_OWNERSHIP_DENIED"
+
+        # Local non-A2A task, validator task, & READ_ONLY_RECON cancel MUST be denied.
+        hub.stores.tasks.create_run(
+            Run(
+                run_id="run-local-ro",
+                workspace_root=str(hub.workspace_root),
+                spec_digest="f" * 64,
+                autonomy_level=AutonomyLevel.READ_ONLY_RECON,
+            )
+        )
+        hub.stores.tasks.create_task(
+            Task(
+                task_id="local-only-task",
+                run_id="run-local-ro",
+                stage="07-code",
+                role=AgentRole.BUILDER,
+                title="Local build task",
+            )
+        )
+        local_deny = await _rpc_post(
+            "tasks/get", {"task_id": "local-only-task", "source_repo": "repo-api"}, "neg-local"
+        )
+        assert local_deny["error"]["code"] == -32001
+        assert local_deny["error"]["data"]["rule_id"] == "A2A_TASK_NOT_DELEGATED"
+
+        hub.stores.tasks.create_task(
+            Task(
+                task_id="val-task-1",
+                run_id="run-local-ro",
+                stage="08-testing",
+                role=AgentRole.VALIDATOR,
+                title="Hidden validator task",
+            )
+        )
+        dispatcher._owners["val-task-1"] = "repo-api"
+        val_deny = await _rpc_post(
+            "tasks/get", {"task_id": "val-task-1", "source_repo": "repo-api"}, "neg-val"
+        )
+        assert val_deny["error"]["code"] == -32001
+        assert val_deny["error"]["data"]["rule_id"] == "A2A_VALIDATOR_TASK_FORBIDDEN"
+
+        hub.stores.tasks.create_task(
+            Task(
+                task_id="ro-delegated-1",
+                run_id="run-local-ro",
+                stage="07-code",
+                role=AgentRole.BUILDER,
+                title="Read-only run task",
+            )
+        )
+        dispatcher._owners["ro-delegated-1"] = "repo-api"
+        ro_cancel = await _rpc_post(
+            "tasks/cancel", {"task_id": "ro-delegated-1", "source_repo": "repo-api"}, "neg-ro"
+        )
+        assert ro_cancel["error"]["code"] == -32001
+        assert ro_cancel["error"]["data"]["rule_id"] == "AUTONOMY_READ_ONLY_DENY"
     finally:
         hub.close()
 

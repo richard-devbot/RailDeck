@@ -698,8 +698,17 @@ def test_cli_mcp_and_hook_subcommands_delegate_lazily(
             db_path: Path | None = None,
             profile: str | None = None,
             families: str | None = None,
+            session_role: str | None = None,
+            default_autonomy: str | None = None,
         ) -> int:
-            calls["stdio"] = (workspace_root, db_path, profile, families)
+            calls["stdio"] = (
+                workspace_root,
+                db_path,
+                profile,
+                families,
+                session_role,
+                default_autonomy,
+            )
             return 0
 
         @staticmethod
@@ -711,8 +720,19 @@ def test_cli_mcp_and_hook_subcommands_delegate_lazily(
             db_path: Path | None = None,
             profile: str | None = None,
             families: str | None = None,
+            session_role: str | None = None,
+            default_autonomy: str | None = None,
         ) -> int:
-            calls["http"] = (workspace_root, host, port, db_path, profile, families)
+            calls["http"] = (
+                workspace_root,
+                host,
+                port,
+                db_path,
+                profile,
+                families,
+                session_role,
+                default_autonomy,
+            )
             return 0
 
     monkeypatch.setitem(sys.modules, "raildeck.surfaces.mcp.server", FakeMcpServer)  # type: ignore[arg-type]

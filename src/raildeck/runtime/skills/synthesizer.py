@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,7 +27,11 @@ from raildeck.contracts import (
 )
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
-from raildeck.kernel.os_compat import atomic_write_bytes
+from raildeck.kernel.os_compat import (
+    fsync_directory,
+    reject_symlink_or_foreign_owner,
+    set_private_dir,
+)
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 from raildeck.kernel.workspace_skills import (
     WorkspaceSkillApprovalError,
@@ -64,6 +69,31 @@ from raildeck.runtime.skills._gap_and_interop import (
 
 WORKSPACE_SKILL_ADVISORY_BANNER = "ADVISORY ONLY — PROPOSED WORKSPACE SKILL (UNAPPROVED)"
 _CORE_SKILL_SET = frozenset(CORE_SKILL_IDS)
+
+
+def _stage_temp_file(target: Path, data: bytes) -> Path:
+    set_private_dir(target.parent)
+    reject_symlink_or_foreign_owner(target)
+    tmp_path = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o600)
+    try:
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    return tmp_path
+
+
+def _replace_and_fsync(tmp_path: Path, target: Path) -> None:
+    os.replace(tmp_path, target)
+    fsync_directory(target.parent)
 
 
 @dataclass(frozen=True)
@@ -155,14 +185,60 @@ class SkillSynthesizer:
             )
         return current, report, repairs
 
+    def _snapshot_skill_row(self, skill_id: str) -> dict[str, object] | None:
+        row = self._store.db.query_one(
+            "SELECT * FROM workspace_skills WHERE skill_id = ?", (skill_id,)
+        )
+        return None if row is None else dict(row)
+
+    def _rollback_skill_row(self, skill_id: str, prev: dict[str, object] | None) -> None:
+        with self._store.db.transaction() as conn:
+            if prev is None:
+                conn.execute("DELETE FROM workspace_skills WHERE skill_id = ?", (skill_id,))
+                return
+            cols = tuple(c for c in prev if c != "skill_id")
+            assigns = ", ".join(f"{c} = ?" for c in cols)
+            conn.execute(
+                f"UPDATE workspace_skills SET {assigns} WHERE skill_id = ?",
+                tuple(prev[c] for c in cols) + (skill_id,),
+            )
+
+    def _commit_staged_write[T](
+        self, skill_id: str, target: Path, final_bytes: bytes, db_op: Callable[[], T]
+    ) -> T:
+        prev_row = self._snapshot_skill_row(skill_id)
+        tmp_path = _stage_temp_file(target, final_bytes)
+        try:
+            result = db_op()
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        try:
+            _replace_and_fsync(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            self._rollback_skill_row(skill_id, prev_row)
+            raise
+        return result
+
     def _run_gate2_policy_refs(self, policy_refs: tuple[str, ...]) -> None:
         for ref in policy_refs:
+            if "\x00" in ref:
+                raise SkillCollisionError(f"NUL byte in policy_ref forbidden: {ref!r}")
             raw_ref = Path(ref)
             if raw_ref.is_absolute():
                 raise SkillCollisionError(f"Absolute policy_ref forbidden: {ref!r}")
+            if ".." in raw_ref.parts:
+                raise SkillCollisionError(
+                    f"Gate 2 policy_ref missing or escapes workspace: {ref!r}"
+                )
             candidate = self._ws_root / raw_ref
-            if candidate.is_symlink():
-                raise SkillCollisionError(f"Symlink policy_ref forbidden: {ref!r}")
+            cur = candidate
+            while cur != self._ws_root and cur != cur.parent:
+                if cur.is_symlink():
+                    raise SkillCollisionError(f"Symlink policy_ref forbidden: {ref!r}")
+                reject_symlink_or_foreign_owner(cur)
+                cur = cur.parent
             resolved = candidate.resolve()
             if not resolved.is_relative_to(self._ws_root) or not resolved.is_file():
                 raise SkillCollisionError(
@@ -220,8 +296,6 @@ class SkillSynthesizer:
         tier1 = extract_tier1_summary(body) or request.title
         final_bytes = final_md.encode("utf-8")
         digest = sha256_hex(final_bytes)
-        atomic_write_bytes(target, final_bytes)
-
         record = WorkspaceSkillRecord(
             skill_id=request.skill_id, version=meta.version or "1.0.0",
             practice=meta.practice or request.practice,
@@ -233,13 +307,21 @@ class SkillSynthesizer:
             not_for=meta.not_for or request.not_for, tier1_summary=tier1,
             source_run_id=request.source_run_id, source_evidence_id=request.source_evidence_id,
         )
-        ev_id = self._seal_proposal_evidence(record)
-        if ev_id != record.source_evidence_id:
-            record = record.model_copy(update={"source_evidence_id": ev_id})
-        persisted = self._store.upsert_proposal(
-            record, trigger=request.trigger,
-            token_budget=meta.token_budget or request.token_budget,
-            metadata={"policy_refs": list(request.policy_refs)},
+        def _persist_proposal() -> WorkspaceSkillRecord:
+            ev_id = self._seal_proposal_evidence(record)
+            rec = (
+                record.model_copy(update={"source_evidence_id": ev_id})
+                if ev_id != record.source_evidence_id
+                else record
+            )
+            return self._store.upsert_proposal(
+                rec, trigger=request.trigger,
+                token_budget=meta.token_budget or request.token_budget,
+                metadata={"policy_refs": list(request.policy_refs)},
+            )
+
+        persisted = self._commit_staged_write(
+            request.skill_id, target, final_bytes, _persist_proposal
         )
         signal = gap_signal or SkillGapSignal(
             trigger=SkillGapTrigger(request.trigger),
@@ -290,11 +372,7 @@ class SkillSynthesizer:
         return target, live_text, live_sha
 
     def approve_workspace_skill(
-        self,
-        skill_id: str,
-        *,
-        approved_by: str,
-        expected_sha256: str | None = None,
+        self, skill_id: str, *, approved_by: str, expected_sha256: str | None = None,
         trust_tier: SkillTrustTier = SkillTrustTier.T3_WORKSPACE_APPROVED,
     ) -> SkillPromotionReceipt:
         """Gate 4 human-only promotion with TOCTOU SHA-256 lock, re-lint, and atomic digest pin."""
@@ -323,20 +401,27 @@ class SkillSynthesizer:
             )
         final_bytes = updated_md.encode("utf-8")
         final_sha = sha256_hex(final_bytes)
-        with self._store.db.transaction():
-            atomic_write_bytes(target, final_bytes)
-            receipt = self._store.approve(
-                skill_id, expected_sha256=live_sha, approved_by=approver, trust_tier=trust_tier
-            )
-            self._store.pin_digest(
-                skill_id, expected_sha256=live_sha, new_sha256=final_sha, bytes_len=len(final_bytes)
-            )
-            if self._outbox is not None and self._run_exists(record.source_run_id):
-                self._outbox.append(OutboxEventInput(
-                    run_id=record.source_run_id, event_type="workspace_skill.approved",
-                    actor=approver,
-                    payload={"skill_id": skill_id, "sha256": final_sha, "tier": trust_tier.value},
-                ))
+
+        def _commit_approval() -> SkillPromotionReceipt:
+            with self._store.db.transaction():
+                rcpt = self._store.approve(
+                    skill_id, expected_sha256=live_sha, approved_by=approver, trust_tier=trust_tier
+                )
+                self._store.pin_digest(
+                    skill_id, expected_sha256=live_sha, new_sha256=final_sha,
+                    bytes_len=len(final_bytes),
+                )
+                if self._outbox is not None and self._run_exists(record.source_run_id):
+                    self._outbox.append(OutboxEventInput(
+                        run_id=record.source_run_id, event_type="workspace_skill.approved",
+                        actor=approver,
+                        payload={
+                            "skill_id": skill_id, "sha256": final_sha, "tier": trust_tier.value,
+                        },
+                    ))
+                return rcpt
+
+        receipt = self._commit_staged_write(skill_id, target, final_bytes, _commit_approval)
         return receipt.model_copy(update={"sha256": final_sha})
 
     def reject_workspace_skill(

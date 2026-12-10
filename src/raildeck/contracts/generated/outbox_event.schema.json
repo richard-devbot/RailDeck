@@ -24,6 +24,11 @@
       "title": "Occurred At",
       "type": "string"
     },
+    "owner_role": {
+      "default": "kernel",
+      "title": "Owner Role",
+      "type": "string"
+    },
     "payload": {
       "additionalProperties": true,
       "title": "Payload",
@@ -50,6 +55,16 @@
       ],
       "default": null,
       "title": "Task Id"
+    },
+    "visibility": {
+      "default": "public",
+      "enum": [
+        "public",
+        "validator_only",
+        "human_only"
+      ],
+      "title": "Visibility",
+      "type": "string"
     }
   },
   "required": [

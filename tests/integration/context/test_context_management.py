@@ -150,16 +150,18 @@ def test_budgeter_pressure_tiers_pinned_invariants_and_evidence_persistence(
         assert normal.compacted_refs == ()
         assert normal.items[1].text == "T" * 800
 
-        # 2. Between warn_ratio and compact_ratio (70%..85%) -> warn, untouched.
+        # 2. Between warn_ratio and compact_ratio (70%..85%) with items <= max_item_tokens -> warn.
         warn_items = [
             ContextItem("std", "operating_standard", "S" * 1200, pinned=True),  # 300 tok
-            ContextItem("out1", "tool_output", "W" * 1800, pinned=False),  # 450 tok -> 750 total
+            ContextItem("out1", "tool_output", "W" * 900, pinned=False),  # 225 tok
+            ContextItem("out2", "tool_output", "V" * 900, pinned=False),  # 225 tok -> 750 total
         ]
         warned = compact_items(warn_items, cfg, evidence_store=evidence, run_id="run-b")
         assert warned.pressure == "warn"
         assert warned.warnings
         assert warned.compacted_refs == ()
-        assert warned.items[1].text == "W" * 1800
+        assert warned.items[1].text == "W" * 900
+        assert warned.items[2].text == "V" * 900
 
         # 3. Above compact_ratio (>=85%) -> compacted; pinned invariants untouched; oldest evicted.
         old_payload = "OLD_TOOL_OUTPUT_" + ("A" * 1600)
@@ -195,6 +197,26 @@ def test_budgeter_pressure_tiers_pinned_invariants_and_evidence_persistence(
         again = compact_items(comp.items, cfg, evidence_store=evidence, run_id="run-b")
         assert again.pressure == "normal"
         assert again.compacted_refs == ()
+    finally:
+        db.close()
+
+
+def test_budgeter_compacts_single_oversized_item_below_compact_ratio(tmp_path: Path) -> None:
+    db = KernelDatabase(tmp_path / "budget-oversize.db")
+    try:
+        evidence = EvidenceStore(tmp_path / "ev", db=db)
+        cfg = ContextBudgetConfig(
+            max_window_tokens=1000, warn_ratio=0.70, compact_ratio=0.85, max_item_tokens=300
+        )
+        items = [
+            ContextItem("std", "operating_standard", "S" * 1200, pinned=True),  # 300 tok
+            ContextItem("big1", "tool_output", "W" * 1800, pinned=False),  # 450 tok -> 750 total
+        ]
+        res = compact_items(items, cfg, evidence_store=evidence, run_id="run-over")
+        assert res.pressure == "compacted"
+        assert res.compacted_keys == ("big1",)
+        assert res.items[1].kind == "compacted_stub"
+        assert res.total_tokens < res.original_tokens
     finally:
         db.close()
 

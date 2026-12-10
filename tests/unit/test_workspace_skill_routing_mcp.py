@@ -242,6 +242,49 @@ def test_propose_approve_route_compile_and_mcp_discovery(tmp_path: Path) -> None
         srv.close()
 
 
+def test_get_skill_playbook_workspace_skill_enforces_approval_and_sha256(tmp_path: Path) -> None:
+    srv = RaildeckMcpServer(tmp_path, profile="full")
+    skill_id = "f5-ws-playbook-tool"
+    try:
+        tr = srv.new_transport()
+        _propose_via_mcp(tr, skill_id)
+
+        # Proposed workspace skill MUST be denied before human approval.
+        pre_pb, _ = tr.handle_message(
+            _rpc(
+                "tools/call",
+                {
+                    "name": "get_skill_playbook",
+                    "arguments": {"skill_id": skill_id, "kind": "workspace-skill"},
+                },
+                req_id=30,
+            )
+        )
+        assert pre_pb is not None and "error" in pre_pb
+        assert pre_pb["error"]["data"]["permission_denied"] is True
+
+        # Approved workspace skill serves verified SHA-256 Markdown body.
+        approved_sha = _approve_in_workspace(tmp_path, skill_id, approver="grace")
+        ok_pb, _ = tr.handle_message(
+            _rpc(
+                "tools/call",
+                {
+                    "name": "get_skill_playbook",
+                    "arguments": {"skill_id": skill_id, "kind": "workspace-skill"},
+                },
+                req_id=31,
+            )
+        )
+        assert ok_pb is not None and ok_pb["result"]["isError"] is False
+        pb_data = ok_pb["result"]["structuredContent"]["structured_content"]
+        assert pb_data["kind"] == "workspace-skill"
+        assert pb_data["source"] == "workspace"
+        assert pb_data["sha256"] == approved_sha
+        assert hashlib.sha256(pb_data["content"].encode("utf-8")).hexdigest() == approved_sha
+    finally:
+        srv.close()
+
+
 def test_not_for_veto_practice_filter_and_tamper_fail_closed(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,

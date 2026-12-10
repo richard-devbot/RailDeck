@@ -18,6 +18,7 @@ from raildeck.contracts import (
     canonical_json_bytes,
     utc_now,
 )
+from raildeck.kernel._migrations import apply_all_migrations, ensure_approval_sig_columns
 from raildeck.kernel.os_compat import (
     ExclusiveFileLock,
     reject_symlink_or_foreign_owner,
@@ -25,195 +26,7 @@ from raildeck.kernel.os_compat import (
     set_private_file,
 )
 
-SCHEMA_VERSION = 1
-
-_MIGRATION_V1_STATEMENTS: tuple[str, ...] = (
-    """
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS runs (
-        run_id TEXT PRIMARY KEY,
-        workspace_root TEXT NOT NULL,
-        spec_digest TEXT NOT NULL,
-        stage TEXT NOT NULL,
-        autonomy_level TEXT NOT NULL,
-        isolation_tier TEXT NOT NULL,
-        state TEXT NOT NULL,
-        revision INTEGER NOT NULL,
-        budget_ceiling_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS tasks (
-        task_id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        stage TEXT NOT NULL,
-        role TEXT NOT NULL,
-        title TEXT NOT NULL,
-        state TEXT NOT NULL,
-        depends_on_json TEXT NOT NULL,
-        lease_owner TEXT,
-        lease_expires_at TEXT,
-        fencing_epoch INTEGER NOT NULL,
-        revision INTEGER NOT NULL,
-        budget_ceiling_json TEXT NOT NULL,
-        max_content_attempts INTEGER NOT NULL,
-        max_infra_retries INTEGER NOT NULL,
-        content_attempts_used INTEGER NOT NULL DEFAULT 0,
-        infra_retries_used INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_tasks_run_state ON tasks(run_id, state)",
-    """
-    CREATE TABLE IF NOT EXISTS attempts (
-        attempt_id TEXT PRIMARY KEY,
-        task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        fencing_epoch INTEGER NOT NULL,
-        infra_retry_count INTEGER NOT NULL,
-        content_attempt_count INTEGER NOT NULL,
-        human_wait_ms INTEGER NOT NULL,
-        agent_exec_ms INTEGER NOT NULL,
-        cost_usd TEXT,
-        input_tokens INTEGER NOT NULL,
-        output_tokens INTEGER NOT NULL,
-        verdict TEXT,
-        failure_signature TEXT,
-        started_at TEXT NOT NULL,
-        finished_at TEXT
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_attempts_task ON attempts(task_id, started_at)",
-    """
-    CREATE TABLE IF NOT EXISTS principals (
-        principal_id TEXT PRIMARY KEY,
-        display_name TEXT NOT NULL,
-        roles_json TEXT NOT NULL,
-        secret_salt TEXT NOT NULL,
-        secret_hash TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        active INTEGER NOT NULL DEFAULT 1
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS approvals (
-        approval_id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        gate_id TEXT NOT NULL,
-        principal_id TEXT NOT NULL REFERENCES principals(principal_id),
-        role TEXT NOT NULL,
-        artifact_digest TEXT NOT NULL,
-        decision TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        operator_key_id TEXT,
-        operator_sig_hex TEXT
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_approvals_run_gate ON approvals(run_id, gate_id, created_at)",
-    """
-    CREATE TABLE IF NOT EXISTS budget_entries (
-        entry_id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        task_id TEXT,
-        attempt_id TEXT,
-        cost_usd TEXT,
-        input_tokens INTEGER NOT NULL,
-        output_tokens INTEGER NOT NULL,
-        agent_exec_ms INTEGER NOT NULL,
-        human_wait_ms INTEGER NOT NULL,
-        infra_retry_delta INTEGER NOT NULL,
-        content_attempt_delta INTEGER NOT NULL,
-        recorded_at TEXT NOT NULL
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_budget_run_task ON budget_entries(run_id, task_id)",
-    """
-    CREATE TABLE IF NOT EXISTS inbox (
-        message_id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        sender TEXT NOT NULL,
-        recipient TEXT NOT NULL,
-        direction TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        body TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        acked_at TEXT
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_inbox_recipient ON inbox(run_id, recipient, acked_at)",
-    """
-    CREATE TABLE IF NOT EXISTS outbox (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_id TEXT NOT NULL UNIQUE,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        task_id TEXT,
-        event_type TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        occurred_at TEXT NOT NULL
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_outbox_run_seq ON outbox(run_id, seq)",
-    """
-    CREATE TABLE IF NOT EXISTS commands (
-        command_id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-        expected_revision INTEGER NOT NULL,
-        actor TEXT NOT NULL,
-        command_type TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        result_json TEXT NOT NULL,
-        issued_at TEXT NOT NULL,
-        applied_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS evidence_index (
-        evidence_id TEXT PRIMARY KEY,
-        run_id TEXT,
-        blob_path TEXT NOT NULL,
-        sha256_hex TEXT NOT NULL,
-        byte_length INTEGER NOT NULL,
-        kind TEXT NOT NULL,
-        metadata_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS workspace_skills (
-        skill_id TEXT PRIMARY KEY,
-        version TEXT NOT NULL,
-        practice TEXT NOT NULL,
-        role_class TEXT NOT NULL,
-        status TEXT NOT NULL,
-        trust_tier TEXT NOT NULL,
-        file_path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        token_budget INTEGER NOT NULL,
-        trigger TEXT NOT NULL,
-        source_run_id TEXT NOT NULL,
-        source_evidence_id TEXT NOT NULL,
-        approved_by TEXT NOT NULL DEFAULT '',
-        approved_at TEXT,
-        rejection_reason TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        metadata_json TEXT NOT NULL
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_ws_skills_status ON workspace_skills(status, practice)",
-)
+SCHEMA_VERSION = 2
 
 
 def ensure_utc(value: datetime) -> datetime:
@@ -308,26 +121,11 @@ class KernelDatabase:
 
     @staticmethod
     def _ensure_approval_sig_columns(conn: sqlite3.Connection) -> None:
-        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(approvals)").fetchall()}
-        if "operator_key_id" not in cols:
-            conn.execute("ALTER TABLE approvals ADD COLUMN operator_key_id TEXT")
-        if "operator_sig_hex" not in cols:
-            conn.execute("ALTER TABLE approvals ADD COLUMN operator_sig_hex TEXT")
+        ensure_approval_sig_columns(conn)
 
     def _migrate(self) -> None:
         with self.transaction() as conn:
-            for stmt in _MIGRATION_V1_STATEMENTS:
-                conn.execute(stmt)
-            self._ensure_approval_sig_columns(conn)
-            row = conn.execute(
-                "SELECT version FROM schema_migrations WHERE version = ?",
-                (SCHEMA_VERSION,),
-            ).fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (SCHEMA_VERSION, dt_to_iso(utc_now())),
-                )
+            apply_all_migrations(conn, dt_to_iso(utc_now()))
 
     def schema_version(self) -> int:
         """Return the highest applied migration version."""

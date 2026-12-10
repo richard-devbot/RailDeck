@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from raildeck.kernel.db import SCHEMA_VERSION, KernelDatabase
     from raildeck.kernel.delivery import DeliveryBudgeter, enforce_admission_limit
     from raildeck.kernel.evidence import (
+        AccessScope,
         CacheConfig,
         EvidenceNotFoundError,
         EvidenceStore,
@@ -108,6 +109,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "KernelDatabase": ("raildeck.kernel.db", "KernelDatabase"),
     "DeliveryBudgeter": ("raildeck.kernel.delivery", "DeliveryBudgeter"),
     "enforce_admission_limit": ("raildeck.kernel.delivery", "enforce_admission_limit"),
+    "AccessScope": ("raildeck.kernel.evidence", "AccessScope"),
     "CacheConfig": ("raildeck.kernel.evidence", "CacheConfig"),
     "EvidenceNotFoundError": ("raildeck.kernel.evidence", "EvidenceNotFoundError"),
     "EvidenceStore": ("raildeck.kernel.evidence", "EvidenceStore"),
@@ -179,6 +181,7 @@ __all__ = [
     "APPROVAL_SIG_DOMAIN",
     "SCHEMA_VERSION",
     "TRUST_SCHEMA_VERSION",
+    "AccessScope",
     "ApprovalCheck",
     "ApprovalError",
     "ApprovalInvalidError",

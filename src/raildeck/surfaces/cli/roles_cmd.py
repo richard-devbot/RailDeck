@@ -88,35 +88,115 @@ def _load_packs_catalog() -> Any | None:
         return None
 
 
-def _scan_workspace_skills(
-    workspace: Path, canonical: frozenset[str]
-) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+def _load_ledger_skills(workspace: Path) -> list[dict[str, Any]]:
+    import sqlite3
+
+    db_path = workspace / ".raildeck" / "kernel.sqlite3"
+    if not db_path.is_file() or db_path.is_symlink():
+        return []
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT skill_id, practice, status, role_class, file_path, sha256, metadata_json "
+            "FROM workspace_skills ORDER BY skill_id ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _verify_ledger_entry(
+    workspace: Path, row: dict[str, Any], seen_paths: set[Path]
+) -> dict[str, Any]:
+    import hashlib
+    import hmac
+
+    from raildeck.kernel.workspace_skills import resolve_workspace_skill_path
+
+    integrity_ok, resolved = False, None
+    try:
+        resolved = resolve_workspace_skill_path(workspace, str(row["file_path"]))
+        if resolved.is_file():
+            seen_paths.add(resolved)
+            raw_bytes = resolved.read_bytes()
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            integrity_ok = len(raw_bytes) <= 4_096 and hmac.compare_digest(
+                digest, str(row["sha256"])
+            )
+    except (OSError, PermissionError):
+        integrity_ok = False
+    ledger_status = str(row["status"])
+    status = ledger_status if integrity_ok else (
+        "tampered" if ledger_status == "approved" else ledger_status
+    )
+    try:
+        meta_dict = json.loads(str(row["metadata_json"] or "{}"))
+    except ValueError:
+        meta_dict = {}
+    raw_nf = meta_dict.get("not_for", ()) if isinstance(meta_dict, dict) else ()
+    return {
+        "id": str(row["skill_id"]),
+        "practice": str(row["practice"]),
+        "status": status,
+        "role_class": str(row["role_class"]),
+        "not_for": [str(x) for x in raw_nf],
+        "path": str(resolved or (workspace / str(row["file_path"]))),
+        "integrity_ok": integrity_ok,
+    }
+
+
+def _scan_untracked_disk_skills(
+    workspace: Path, seen_paths: set[Path]
+) -> list[dict[str, Any]]:
+    from raildeck.kernel.workspace_skills import resolve_workspace_skill_path
     from raildeck.playbooks.frontmatter import parse_frontmatter
 
-    by_practice: dict[str, list[dict[str, Any]]] = {pid: [] for pid in _PRACTICE_ORDER}
-    unassigned: list[dict[str, Any]] = []
-    skills_dir = workspace / ".raildeck" / "skills"
-    if not skills_dir.is_dir():
-        return by_practice, unassigned
-
+    rdk_dir = workspace / ".raildeck"
+    skills_dir = rdk_dir / "skills"
+    if rdk_dir.is_symlink() or skills_dir.is_symlink() or not skills_dir.is_dir():
+        return []
+    entries: list[dict[str, Any]] = []
     for md_path in sorted(skills_dir.glob("*.md")):
         if not md_path.is_file() or md_path.is_symlink():
             continue
         try:
-            raw = md_path.read_text(encoding="utf-8")
-        except OSError:
+            resolved_md = resolve_workspace_skill_path(workspace, str(md_path))
+            if resolved_md in seen_paths:
+                continue
+            raw = resolved_md.read_text(encoding="utf-8")
+        except (OSError, PermissionError):
             continue
         meta, _ = parse_frontmatter(raw)
-        entry = {
-            "id": meta.id or md_path.stem,
+        entries.append({
+            "id": meta.id or resolved_md.stem,
             "practice": meta.practice,
-            "status": meta.status or "proposed",
+            "status": "untracked",
             "role_class": meta.role_class,
             "not_for": list(meta.not_for),
-            "path": str(md_path),
-        }
-        if meta.practice in canonical:
-            by_practice[meta.practice].append(entry)
+            "path": str(resolved_md),
+            "integrity_ok": False,
+        })
+    return entries
+
+
+def _scan_workspace_skills(
+    workspace: Path, canonical: frozenset[str]
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    by_practice: dict[str, list[dict[str, Any]]] = {pid: [] for pid in _PRACTICE_ORDER}
+    unassigned: list[dict[str, Any]] = []
+    seen_paths: set[Path] = set()
+    entries = [
+        _verify_ledger_entry(workspace, row, seen_paths) for row in _load_ledger_skills(workspace)
+    ]
+    entries.extend(_scan_untracked_disk_skills(workspace, seen_paths))
+    for entry in entries:
+        if entry["practice"] in canonical:
+            by_practice[entry["practice"]].append(entry)
         else:
             unassigned.append(entry)
     return by_practice, unassigned

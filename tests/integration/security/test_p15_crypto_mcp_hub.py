@@ -18,6 +18,7 @@ import pytest
 from raildeck.contracts import (
     AgentRole,
     Attempt,
+    AutonomyLevel,
     GatePolicy,
     IsolationTier,
     Run,
@@ -240,7 +241,12 @@ def test_mcp_rubric_isolation_inbox_spoof_breaker_and_cedar(tmp_path: Path) -> N
         server.runtime.ensure()
         tasks: TaskStore = server.runtime._tasks
         tasks.create_run(
-            Run(run_id="run-mcp-1", workspace_root=str(tmp_path), spec_digest="c" * 64)
+            Run(
+                run_id="run-mcp-1",
+                workspace_root=str(tmp_path),
+                spec_digest="c" * 64,
+                autonomy_level=AutonomyLevel.AUTO_PILOT,
+            )
         )
         tasks.create_task(
             Task(

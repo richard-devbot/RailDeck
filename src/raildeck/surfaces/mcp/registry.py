@@ -26,6 +26,7 @@ HUMAN_ONLY_FORBIDDEN_TOOLS: frozenset[str] = frozenset({
     "relax_policy", "update_policy", "set_policy", "set_autonomy",
     "elevate_autonomy", "authorize_secret", "authorize_credential",
     "raise_budget", "widen_budget", "bypass_broker", "disable_guard",
+    "approve_skill", "reject_skill", "deprecate_skill", "approve_workspace_skill",
 })
 
 _ROLES = ("orchestrator", "builder", "validator", "adjudicator", "redteam")
@@ -46,7 +47,7 @@ _TIERS = (
 )
 _DIRECTIONS = ("manager_to_agent", "agent_to_manager", "agent_to_agent")
 _INBOX_KINDS = ("whisper", "pause", "resume", "question", "status", "escalation")
-_SKILL_KINDS = ("skill", "specialist", "compliance", "lens")
+_SKILL_KINDS = ("skill", "specialist", "compliance", "lens", "workspace-skill")
 
 
 @dataclass(frozen=True)
@@ -549,7 +550,10 @@ def _playbook_specs() -> tuple[McpToolSpec, ...]:
             "Raildeck skill or an optional raildeck-packs skill, specialist, or compliance map.",
             {
                 "skill_id": _s("Core skill/lens ID or optional raildeck-packs entry identifier."),
-                "kind": _e("Entry kind: skill, specialist, compliance, or lens.", _SKILL_KINDS),
+                "kind": _e(
+                    "Entry kind: skill, specialist, compliance, lens, or workspace-skill.",
+                    _SKILL_KINDS,
+                ),
             },
             ("skill_id",),
         ),

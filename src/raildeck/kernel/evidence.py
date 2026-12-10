@@ -14,12 +14,15 @@ from raildeck.contracts import (
     DEFAULT_LIMIT_REGISTRY,
     RDK_CLI_RETAINED_EVIDENCE_BYTES,
     RDK_EVIDENCE_TTL_SECONDS,
+    VALID_VISIBILITIES,
     EvidenceBundle,
     EvidenceRecord,
+    VisibilityScope,
     canonical_json_bytes,
     sha256_hex,
     utc_now,
 )
+from raildeck.kernel._migrations import UPSERT_EVIDENCE_INDEX_SQL
 from raildeck.kernel.db import KernelDatabase, dt_to_iso, json_dumps_canonical
 from raildeck.kernel.os_compat import (
     ExclusiveFileLock,
@@ -33,6 +36,88 @@ from raildeck.kernel.os_compat import (
 _EVIDENCE_ID_RE = re.compile(r"^ev_[0-9a-f]{64}$")
 _SAFE_CACHE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _SENSITIVE_KEY_TOKENS = (".env", ".git", "id_rsa", "id_ed25519", "credentials", "secrets", "..")
+_PRIVILEGED_ROLES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
+_VALIDATOR_PROVIDER_PREFIXES = ("validator.", "raildeck.runtime.validator.", "raildeck.validator.")
+_VALIDATOR_PREDICATES = frozenset({
+    "raildeck.validation.v1", "raildeck.stage_validation.v1",
+    "raildeck.rubric.v1", "raildeck.validator_rubric.v1",
+})
+_VISIBILITY_RANK: dict[str, int] = {"public": 0, "validator_only": 1, "human_only": 2}
+
+
+@dataclass(frozen=True)
+class AccessScope:
+    """Visibility and role-ownership ACL attached to persisted evidence."""
+    visibility: VisibilityScope = "public"
+    owner_role: str = "builder"
+    def __post_init__(self) -> None:
+        if self.visibility not in VALID_VISIBILITIES:
+            raise ValueError(f"Invalid visibility scope: {self.visibility!r}")
+        if not self.owner_role.strip():
+            raise ValueError("owner_role must be non-empty")
+
+
+@dataclass(frozen=True)
+class _BlobIndexEntry:
+    evidence_id: str
+    target: Path
+    byte_length: int
+    metadata: dict[str, Any]
+    scope: AccessScope
+
+
+def _is_validator_hint(provider: str, predicate: str, kind: str = "") -> bool:
+    prov, pred = provider.strip().lower(), predicate.strip().lower()
+    if prov == "validator" or prov.startswith(_VALIDATOR_PROVIDER_PREFIXES):
+        return True
+    if pred and (pred in _VALIDATOR_PREDICATES or "validator" in pred or "rubric" in pred):
+        return True
+    return "rubric" in kind.lower()
+
+
+def _tighten_scope(inferred: AccessScope, requested: AccessScope | None) -> AccessScope:
+    if requested is None:
+        return inferred
+    r_req, r_inf = _VISIBILITY_RANK[requested.visibility], _VISIBILITY_RANK[inferred.visibility]
+    if r_req < r_inf:
+        return inferred
+    req_owner = requested.owner_role.strip()
+    if r_req > r_inf:
+        return AccessScope(requested.visibility, req_owner)
+    if inferred.visibility == "validator_only" and req_owner.lower() not in _PRIVILEGED_ROLES:
+        return inferred
+    return AccessScope(inferred.visibility, req_owner)
+
+
+def _derive_scope(
+    vis_raw: str, role_raw: str, restricted_hint: bool, requested: AccessScope | None
+) -> AccessScope:
+    vis, role = vis_raw.strip().lower(), role_raw.strip().lower()
+    if vis == "human_only":
+        return _tighten_scope(AccessScope("human_only", role or "human"), requested)
+    if vis == "validator_only" or role in _PRIVILEGED_ROLES or restricted_hint:
+        owner = role if role in _PRIVILEGED_ROLES else "validator"
+        return _tighten_scope(AccessScope("validator_only", owner), requested)
+    return _tighten_scope(AccessScope("public", role or "builder"), requested)
+
+
+def _derive_record_scope(rec: EvidenceRecord, requested: AccessScope | None = None) -> AccessScope:
+    return _derive_scope(
+        str(rec.subject.get("visibility") or ""), str(rec.subject.get("role") or ""),
+        _is_validator_hint(rec.provider, rec.predicate_type), requested,
+    )
+
+
+def _derive_bytes_scope(meta: dict[str, Any], requested: AccessScope | None = None) -> AccessScope:
+    hint = _is_validator_hint(
+        str(meta.get("provider") or ""), str(meta.get("predicate_type") or ""),
+        str(meta.get("kind") or ""),
+    )
+    return _derive_scope(
+        str(meta.get("visibility") or ""),
+        str(meta.get("owner_role") or meta.get("role") or ""),
+        hint, requested,
+    )
 
 
 class EvidenceTamperError(RuntimeError):
@@ -250,44 +335,32 @@ class EvidenceStore:
         # Write temp + fsync + 0400 + atomic rename + dir fsync BEFORE DB index commit.
         atomic_write_bytes(target, data, readonly=True)
 
-    def _index_blob(
-        self,
-        evidence_id: str,
-        target: Path,
-        byte_length: int,
-        metadata: dict[str, Any],
-    ) -> None:
+    def _index_blob(self, entry: _BlobIndexEntry) -> None:
         if self._db is None:
             return
-        run_id = metadata.get("run_id")
-        kind = str(metadata.get("kind", "blob"))
+        run_id = entry.metadata.get("run_id")
+        params = (
+            entry.evidence_id, run_id if isinstance(run_id, str) else None,
+            str(entry.target), entry.evidence_id[3:], entry.byte_length,
+            str(entry.metadata.get("kind", "blob")), json_dumps_canonical(entry.metadata),
+            dt_to_iso(utc_now()), entry.scope.visibility, entry.scope.owner_role,
+        )
         with self._db.transaction() as conn:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO evidence_index (
-                    evidence_id, run_id, blob_path, sha256_hex, byte_length,
-                    kind, metadata_json, created_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    evidence_id,
-                    run_id if isinstance(run_id, str) else None,
-                    str(target),
-                    evidence_id[3:],
-                    byte_length,
-                    kind,
-                    json_dumps_canonical(metadata),
-                    dt_to_iso(utc_now()),
-                ),
-            )
+            conn.execute(UPSERT_EVIDENCE_INDEX_SQL, params)
+
+    def get_index_acl(self, evidence_id: str) -> tuple[str, str] | None:
+        """Return `(visibility, owner_role)` from `evidence_index`, or None if unindexed."""
+        valid = _validate_evidence_id(evidence_id)
+        if self._db is None:
+            return None
+        row = self._db.query_one(
+            "SELECT visibility, owner_role FROM evidence_index WHERE evidence_id = ?", (valid,)
+        )
+        return None if row is None else (str(row["visibility"]), str(row["owner_role"]))
 
     def put_bytes(
-        self,
-        data: bytes,
-        *,
-        run_id: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        self, data: bytes, *, run_id: str | None = None,
+        metadata: dict[str, Any] | None = None, scope: AccessScope | None = None,
     ) -> str:
         """Persist immutable 0400 bytes addressed by `ev_<sha256>` (fsync before DB commit)."""
         digest = sha256_hex(data)
@@ -298,7 +371,8 @@ class EvidenceStore:
         meta["kind"] = "blob"
         if run_id is not None:
             meta["run_id"] = run_id
-        self._index_blob(evidence_id, target, len(data), meta)
+        eff_scope = _derive_bytes_scope(meta, scope)
+        self._index_blob(_BlobIndexEntry(evidence_id, target, len(data), meta, eff_scope))
         return evidence_id
 
     def get_bytes(self, evidence_id: str) -> bytes:
@@ -317,8 +391,7 @@ class EvidenceStore:
             )
         if self._db is not None:
             row = self._db.query_one(
-                "SELECT sha256_hex, byte_length FROM evidence_index WHERE evidence_id = ?",
-                (valid,),
+                "SELECT sha256_hex, byte_length FROM evidence_index WHERE evidence_id = ?", (valid,)
             )
             if row is not None and (
                 str(row["sha256_hex"]) != actual or int(row["byte_length"]) != len(data)
@@ -326,7 +399,10 @@ class EvidenceStore:
                 raise EvidenceTamperError(f"Evidence index integrity mismatch for {valid}")
         return data
 
-    def put_record(self, record: EvidenceRecord, *, run_id: str | None = None) -> EvidenceRecord:
+    def put_record(
+        self, record: EvidenceRecord, *, run_id: str | None = None,
+        scope: AccessScope | None = None,
+    ) -> EvidenceRecord:
         """Persist semantic `EvidenceRecord` as 0400 canonical JSON deduplicated by semantic ID."""
         semantic_bytes = canonical_json_bytes(record.semantic_payload())
         digest = sha256_hex(semantic_bytes)
@@ -338,14 +414,16 @@ class EvidenceStore:
         target = self._blobs_dir / f"{expected_id}.json"
         self._write_immutable_blob(target, semantic_bytes, digest)
         meta: dict[str, Any] = {
-            "kind": "record",
+            "kind": "record", "provider": record.provider,
+            "predicate_type": record.predicate_type, "operation": record.operation,
             "caller_input_path": record.caller_input_path,
             "provider_selection": record.provider_selection,
             "recorded_at": None if record.recorded_at is None else dt_to_iso(record.recorded_at),
         }
         if run_id is not None:
             meta["run_id"] = run_id
-        self._index_blob(expected_id, target, len(semantic_bytes), meta)
+        eff_scope = _derive_record_scope(record, scope)
+        self._index_blob(_BlobIndexEntry(expected_id, target, len(semantic_bytes), meta, eff_scope))
         return record
 
     def get_record(self, evidence_id: str) -> EvidenceRecord:
@@ -377,9 +455,6 @@ class EvidenceStore:
         for rec in bundle.records:
             self.put_record(rec, run_id=bundle.run_id)
         bundle_bytes = canonical_json_bytes(bundle.model_dump(mode="json"))
-        bundle_id = self.put_bytes(
-            bundle_bytes,
-            run_id=bundle.run_id,
-            metadata={"kind": "bundle", "bundle_digest": bundle.bundle_digest()},
-        )
+        bundle_meta = {"kind": "bundle", "bundle_digest": bundle.bundle_digest()}
+        bundle_id = self.put_bytes(bundle_bytes, run_id=bundle.run_id, metadata=bundle_meta)
         return bundle_id, bundle.bundle_digest()

@@ -55,17 +55,53 @@ def require_human_approver(actor: str) -> str:
     return cleaned
 
 
+def _walk_no_symlink_to_root(candidate: Path, ws_root: Path, file_path: str) -> None:
+    cur = candidate
+    while cur != ws_root and cur != cur.parent:
+        if cur.is_symlink():
+            raise WorkspaceSkillTamperError(f"Symlink workspace skill rejected: {file_path!r}")
+        reject_symlink_or_foreign_owner(cur)
+        cur = cur.parent
+
+
+def _resolve_candidate_path(workspace_root: Path, ws_root: Path, raw_path: Path) -> Path:
+    if not raw_path.is_absolute():
+        return ws_root / raw_path
+    if raw_path.is_relative_to(ws_root):
+        return raw_path
+    if raw_path.is_relative_to(workspace_root):
+        return ws_root / raw_path.relative_to(workspace_root)
+    raise WorkspaceSkillTamperError(f"Workspace skill path escapes .raildeck/skills/: {raw_path!r}")
+
+
 def resolve_workspace_skill_path(workspace_root: Path, file_path: str) -> Path:
     """Resolve a workspace skill path strictly inside `<workspace_root>/.raildeck/skills/`."""
-    ws_root = workspace_root.resolve()
-    skills_dir = (ws_root / ".raildeck" / "skills").resolve()
+    if not file_path or "\x00" in file_path:
+        raise WorkspaceSkillTamperError(f"Invalid workspace skill path: {file_path!r}")
     raw_path = Path(file_path)
-    candidate = raw_path if raw_path.is_absolute() else (ws_root / raw_path)
-    if candidate.is_symlink():
-        raise WorkspaceSkillTamperError(f"Symlink workspace skill rejected: {file_path!r}")
-    reject_symlink_or_foreign_owner(candidate)
+    if ".." in raw_path.parts:
+        raise WorkspaceSkillTamperError(f"Parent traversal rejected in skill path: {file_path!r}")
+    ws_root = workspace_root.resolve()
+    raildeck_raw = ws_root / ".raildeck"
+    skills_raw = raildeck_raw / "skills"
+    for ancestor in (raildeck_raw, skills_raw):
+        if ancestor.is_symlink():
+            raise WorkspaceSkillTamperError(f"Symlink ancestor rejected: {file_path!r}")
+        reject_symlink_or_foreign_owner(ancestor)
+    skills_dir = skills_raw.resolve()
+    if not skills_dir.is_relative_to(ws_root):
+        raise WorkspaceSkillTamperError(
+            f"Workspace skills directory escapes workspace root: {file_path!r}"
+        )
+    candidate = _resolve_candidate_path(workspace_root, ws_root, raw_path)
+    _walk_no_symlink_to_root(candidate, ws_root, file_path)
     resolved = candidate.resolve()
-    if not resolved.is_relative_to(skills_dir):
+    if (
+        not resolved.is_relative_to(ws_root)
+        or not resolved.is_relative_to(skills_dir)
+        or resolved.parent != skills_dir
+        or resolved.suffix != ".md"
+    ):
         raise WorkspaceSkillTamperError(
             f"Workspace skill path escapes .raildeck/skills/: {file_path!r}"
         )

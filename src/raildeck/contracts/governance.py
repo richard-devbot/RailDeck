@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
@@ -18,6 +18,9 @@ from raildeck.contracts._enums import (
     ToolEffect,
 )
 from raildeck.contracts._policy_types import BudgetCeilingLike, ceiling_fits_within
+
+VisibilityScope = Literal["public", "validator_only", "human_only"]
+VALID_VISIBILITIES: frozenset[str] = frozenset({"public", "validator_only", "human_only"})
 
 
 def _min_optional[T: (int, Decimal)](left: T | None, right: T | None) -> T | None:
@@ -143,4 +146,6 @@ __all__ = [
     "PolicyContext",
     "ToolAction",
     "ToolEffect",
+    "VALID_VISIBILITIES",
+    "VisibilityScope",
 ]

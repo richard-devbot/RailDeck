@@ -57,12 +57,14 @@ HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".env.*",
 )
 
-# Paths blocked on READ (credential stores plus Raildeck's own SQLite governance databases).
+# Paths blocked on READ (credentials + Raildeck DBs, evidence blobs, and validator configs).
 HOST_READ_PROTECTED_PATTERNS: tuple[str, ...] = (
     *HOST_CREDENTIAL_PATTERNS,
     ".raildeck/kernel.sqlite3*",
     ".raildeck/okf.sqlite3*",
     ".raildeck/approvals.sqlite3*",
+    ".raildeck/evidence",
+    ".raildeck/validators",
 )
 
 HOST_PROTECTED_PATTERNS: tuple[str, ...] = tuple(

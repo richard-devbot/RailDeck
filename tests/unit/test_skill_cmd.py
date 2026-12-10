@@ -62,8 +62,34 @@ def _propose_sample(
 # ---------------------------------------------------------------------------
 
 
+def _register_principal(
+    ws: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    principal_id: str,
+    *,
+    roles: str = "reviewer,approver",
+    env_var: str = "RDK_TEST_APPROVER_SEC",
+) -> str:
+    sec_val = "human-" + "pass-" + principal_id
+    monkeypatch.setenv(env_var, sec_val)
+    rc, _ = _run_cli(
+        [
+            "principal", "add", principal_id,
+            "--display-name", principal_id,
+            "--roles", roles,
+            "--secret-env", env_var,
+            "--db", str(ws / ".raildeck" / "kernel.sqlite3"),
+            "--json",
+        ],
+        capsys,
+    )
+    assert rc == 0
+    return env_var
+
+
 def test_skill_list_empty_propose_show_approve_and_export(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rc_empty, empty = _run_cli(["skill", "list", "--workspace", str(tmp_path), "--json"], capsys)
     assert rc_empty == 0
@@ -114,11 +140,39 @@ def test_skill_list_empty_propose_show_approve_and_export(
     assert rc_pre_exp != 0
     assert pre_exp["ok"] is False
 
-    # Human-only Gate 4 approval succeeds.
+    # Unauthenticated / missing-digest approvals MUST exit non-zero.
+    skill_sha = str(skill_rec["sha256"])
+    with pytest.raises(SystemExit) as exc_info:
+        cli_main([
+            "skill", "approve", "acme-strangler-rules",
+            "--approved-by", "alice.principal",
+            "--workspace", str(tmp_path),
+            "--json",
+        ])
+    assert exc_info.value.code != 0
+    capsys.readouterr()
+
+    rc_noauth, noauth = _run_cli(
+        [
+            "skill", "approve", "acme-strangler-rules",
+            "--approved-by", "alice.principal",
+            "--expected-sha256", skill_sha,
+            "--workspace", str(tmp_path),
+            "--json",
+        ],
+        capsys,
+    )
+    assert rc_noauth != 0
+    assert noauth["ok"] is False
+
+    # Register scrypt human principal -> Gate 4 approval succeeds with exact digest + secret.
+    sec_env = _register_principal(tmp_path, monkeypatch, capsys, "alice.principal")
     rc_app, approved = _run_cli(
         [
             "skill", "approve", "acme-strangler-rules",
             "--approved-by", "alice.principal",
+            "--expected-sha256", skill_sha,
+            "--secret-env", sec_env,
             "--workspace", str(tmp_path),
             "--json",
         ],
@@ -155,16 +209,21 @@ def test_skill_list_empty_propose_show_approve_and_export(
 
 
 def test_skill_approve_rejects_agent_names_and_supports_human_reject(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    rc_prop, _ = _propose_sample(tmp_path, capsys, "billing-guard")
+    rc_prop, proposed = _propose_sample(tmp_path, capsys, "billing-guard")
     assert rc_prop == 0
+    assert isinstance(proposed["skill"], dict)
+    skill_sha = str(proposed["skill"]["sha256"])
+    sec_env = _register_principal(tmp_path, monkeypatch, capsys, "bob.builder", roles="builder")
 
     for forbidden in ("agent", "orchestrator", "self-harden", ""):
         rc_bad, err = _run_cli(
             [
                 "skill", "approve", "billing-guard",
                 "--approved-by", forbidden,
+                "--expected-sha256", skill_sha,
+                "--secret-env", sec_env,
                 "--workspace", str(tmp_path),
                 "--json",
             ],
@@ -172,6 +231,21 @@ def test_skill_approve_rejects_agent_names_and_supports_human_reject(
         )
         assert rc_bad != 0
         assert err["ok"] is False
+
+    # Registered principal with ONLY builder role is also rejected.
+    rc_builder, err_builder = _run_cli(
+        [
+            "skill", "approve", "billing-guard",
+            "--approved-by", "bob.builder",
+            "--expected-sha256", skill_sha,
+            "--secret-env", sec_env,
+            "--workspace", str(tmp_path),
+            "--json",
+        ],
+        capsys,
+    )
+    assert rc_builder != 0
+    assert err_builder["ok"] is False
 
     rc_rej, rej = _run_cli(
         [
@@ -288,11 +362,14 @@ def test_skill_import_admits_clean_skill_and_blocks_supply_chain_attack(
 
 
 def test_skill_toctou_tamper_refused_on_approve_and_export(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Case A: tamper between propose and approve.
     rc1, prop1 = _propose_sample(tmp_path, capsys, "tamper-before-approve")
     assert rc1 == 0
+    assert isinstance(prop1["skill"], dict)
+    sha1 = str(prop1["skill"]["sha256"])
+    sec_env = _register_principal(tmp_path, monkeypatch, capsys, "alice.principal")
     file1 = Path(str(prop1["file_path"]))
     file1.write_text(file1.read_text(encoding="utf-8") + "\n<!-- tampered -->\n", encoding="utf-8")
 
@@ -300,6 +377,8 @@ def test_skill_toctou_tamper_refused_on_approve_and_export(
         [
             "skill", "approve", "tamper-before-approve",
             "--approved-by", "alice.principal",
+            "--expected-sha256", sha1,
+            "--secret-env", sec_env,
             "--workspace", str(tmp_path),
             "--json",
         ],
@@ -312,10 +391,14 @@ def test_skill_toctou_tamper_refused_on_approve_and_export(
     # Case B: tamper after approve blocks export and fails show integrity check.
     rc2, prop2 = _propose_sample(tmp_path, capsys, "tamper-before-export")
     assert rc2 == 0
+    assert isinstance(prop2["skill"], dict)
+    sha2 = str(prop2["skill"]["sha256"])
     rc_app2, _ = _run_cli(
         [
             "skill", "approve", "tamper-before-export",
             "--approved-by", "alice.principal",
+            "--expected-sha256", sha2,
+            "--secret-env", sec_env,
             "--workspace", str(tmp_path),
             "--json",
         ],
@@ -369,7 +452,7 @@ def test_skill_cmd_preserves_lazy_import_cold_start() -> None:
 
 
 def test_skill_text_output_end_to_end(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rc_prop = cli_main([
         "skill", "propose", "text-mode-skill",
@@ -388,9 +471,18 @@ def test_skill_text_output_end_to_end(
     assert rc_sh == 0
     assert "integrity=OK" in capsys.readouterr().out
 
+    _, shown_json = _run_cli(
+        ["skill", "show", "text-mode-skill", "--workspace", str(tmp_path), "--json"], capsys
+    )
+    assert isinstance(shown_json["skill"], dict)
+    skill_sha = str(shown_json["skill"]["sha256"])
+    sec_env = _register_principal(tmp_path, monkeypatch, capsys, "carol.lead")
+
     rc_ap = cli_main([
         "skill", "approve", "text-mode-skill",
         "--approved-by", "carol.lead",
+        "--expected-sha256", skill_sha,
+        "--secret-env", sec_env,
         "--workspace", str(tmp_path),
     ])
     assert rc_ap == 0

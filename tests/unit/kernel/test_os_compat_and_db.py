@@ -112,17 +112,114 @@ def test_kernel_database_pragmas_strict_tables_and_nested_savepoints(tmp_path: P
             )
 
         # Nested savepoint rollback preserves outer transaction work.
+        outer_ver = SCHEMA_VERSION + 1
+        inner_ver = SCHEMA_VERSION + 2
         with db.transaction() as outer:
             outer.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                (2, "2026-01-01T00:00:00Z"),
+                (outer_ver, "2026-01-01T00:00:00Z"),
             )
             with pytest.raises(RuntimeError), db.transaction() as inner:
                 inner.execute(
                     "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (3, "2026-01-01T00:00:00Z"),
+                    (inner_ver, "2026-01-01T00:00:00Z"),
                 )
                 raise RuntimeError("inner failure")
 
-        assert db.query_one("SELECT version FROM schema_migrations WHERE version = 2") is not None
-        assert db.query_one("SELECT version FROM schema_migrations WHERE version = 3") is None
+        assert (
+            db.query_one("SELECT version FROM schema_migrations WHERE version = ?", (outer_ver,))
+            is not None
+        )
+        assert (
+            db.query_one("SELECT version FROM schema_migrations WHERE version = ?", (inner_ver,))
+            is None
+        )
+
+
+def test_v1_to_v2_live_migration_and_backfill(tmp_path: Path) -> None:
+    from raildeck.kernel._migrations import MIGRATION_V1_STATEMENTS
+
+    db_path = tmp_path / "legacy" / "kernel.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    ts = "2026-01-01T00:00:00+00:00"
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for stmt in MIGRATION_V1_STATEMENTS:
+            conn.execute(stmt)
+        conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)", (ts,))
+        conn.execute(
+            "INSERT INTO runs (run_id, workspace_root, spec_digest, stage, autonomy_level, "
+            "isolation_tier, state, revision, budget_ceiling_json, created_at, updated_at) "
+            "VALUES ('r1', ?, ?, '07-code', 'supervised_writes', 'tier_0_worktree', 'running', "
+            "0, '{}', ?, ?)",
+            (str(tmp_path), "a" * 64, ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO evidence_index (evidence_id, run_id, blob_path, sha256_hex, byte_length, "
+            "kind, metadata_json, created_at) VALUES (?, 'r1', '/tmp/a', ?, 10, 'record', ?, ?)",
+            ("ev_" + "1" * 64, "1" * 64, '{"predicate_type":"raildeck.stage_validation.v1"}', ts),
+        )
+        conn.execute(
+            "INSERT INTO evidence_index (evidence_id, run_id, blob_path, sha256_hex, byte_length, "
+            "kind, metadata_json, created_at) VALUES (?, 'r1', '/tmp/b', ?, 10, 'blob', '{}', ?)",
+            ("ev_" + "2" * 64, "2" * 64, ts),
+        )
+        conn.execute(
+            "INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json, "
+            "occurred_at) VALUES ('e1', 'r1', NULL, 'stage.checked', 'validator', '{}', ?)",
+            (ts,),
+        )
+        conn.execute(
+            "INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json, "
+            "occurred_at) VALUES ('e2', 'r1', NULL, 'task.updated', 'builder', '{}', ?)",
+            (ts,),
+        )
+        conn.execute(
+            "INSERT INTO inbox (message_id, run_id, sender, recipient, direction, kind, body, "
+            "payload_json, created_at, acked_at) VALUES ('m1', 'r1', 'validator:08', 'manager', "
+            "'agent_to_manager', 'status', 'check done', '{}', ?, NULL)",
+            (ts,),
+        )
+        conn.execute(
+            "INSERT INTO inbox (message_id, run_id, sender, recipient, direction, kind, body, "
+            "payload_json, created_at, acked_at) VALUES ('m2', 'r1', 'builder', 'manager', "
+            "'agent_to_manager', 'status', 'build ok', '{}', ?, NULL)",
+            (ts,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    with KernelDatabase(db_path) as db:
+        assert db.schema_version() == 2
+        ev_val = db.query_one(
+            "SELECT visibility, owner_role FROM evidence_index WHERE evidence_id = ?",
+            ("ev_" + "1" * 64,),
+        )
+        ev_pub = db.query_one(
+            "SELECT visibility, owner_role FROM evidence_index WHERE evidence_id = ?",
+            ("ev_" + "2" * 64,),
+        )
+        assert ev_val is not None and (ev_val["visibility"], ev_val["owner_role"]) == (
+            "validator_only",
+            "validator",
+        )
+        assert ev_pub is not None and (ev_pub["visibility"], ev_pub["owner_role"]) == (
+            "public",
+            "builder",
+        )
+        ob_val = db.query_one("SELECT visibility, owner_role FROM outbox WHERE event_id = 'e1'")
+        ob_pub = db.query_one("SELECT visibility, owner_role FROM outbox WHERE event_id = 'e2'")
+        assert ob_val is not None and ob_val["visibility"] == "validator_only"
+        assert ob_pub is not None and ob_pub["visibility"] == "public"
+        ib_val = db.query_one("SELECT visibility, owner_role FROM inbox WHERE message_id = 'm1'")
+        ib_pub = db.query_one("SELECT visibility, owner_role FROM inbox WHERE message_id = 'm2'")
+        assert ib_val is not None and ib_val["visibility"] == "validator_only"
+        assert ib_pub is not None and ib_pub["visibility"] == "public"
+        apr_cols = {str(r[1]) for r in db.query_all("PRAGMA table_info(approvals)")}
+        assert {"operator_key_id", "operator_sig_hex"} <= apr_cols
+
+    # Re-opening an already-migrated V2 database must remain idempotent.
+    with KernelDatabase(db_path) as db2:
+        assert db2.schema_version() == 2

@@ -21,7 +21,7 @@ import raildeck.runtime.loop.retry_scheduler as rrs
 import raildeck.runtime.loop.self_harden as rsh
 import raildeck.runtime.stages as rs
 import raildeck.runtime.stages.env_adopt as rea
-from raildeck.governance import PolicyBroker
+from raildeck.governance import PolicyBroker, is_read_protected_path
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.metering import MeteringLedger
 from raildeck.kernel.okf_fts5 import OkfKnowledgeStore
@@ -33,6 +33,15 @@ VALID_MODES: frozenset[str] = frozenset({"external", "llm", "dry-run"})
 VALID_PROFILES: frozenset[str] = frozenset({"lean-mvp", "business-flex", "enterprise-webapp"})
 _LEGACY_DRYRUN_IDS: tuple[str, ...] = ("dryrun-builder", "dryrun-reviewer", "dryrun-releaser")
 _MAX_READ_TOOL_BYTES = 65_536
+_LLM_READ_BLOCKED_PREFIXES: tuple[str, ...] = (
+    ".raildeck/evidence",
+    ".raildeck/validators",
+    ".raildeck/policy",
+    ".raildeck/state",
+    ".raildeck/kernel.sqlite3",
+    ".raildeck/okf.sqlite3",
+    ".raildeck/a2a_node_key.json",
+)
 
 @dataclass(frozen=True)
 class ResumeRunOptions:
@@ -133,15 +142,44 @@ def _detect_stage_command_checks(
     return {"08-testing": detected} if detected else {}
 
 
+def _reject_symlink_ancestors(candidate: Path, stop_root: Path) -> None:
+    cur = candidate
+    while cur != stop_root:
+        if cur.is_symlink():
+            raise PermissionError(f"Symlink read rejected: {cur.name!r}")
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+
+
+def _is_llm_read_blocked(rel_posix: str) -> bool:
+    return any(
+        rel_posix == prefix or rel_posix.startswith(f"{prefix}/")
+        for prefix in _LLM_READ_BLOCKED_PREFIXES
+    )
+
+
 def _workspace_read_tool(ws: Path) -> rx.LlmToolSpec:
     resolved_ws = ws.resolve()
 
     def _read_handler(action: rc.ToolAction) -> dict[str, Any]:
         raw = str(action.arguments.get("path") or "")
+        if not raw or "\x00" in raw:
+            raise PermissionError(f"Invalid read path rejected: {raw!r}")
         p = Path(raw)
-        target = p.resolve() if p.is_absolute() else (resolved_ws / p).resolve()
+        if p.is_absolute():
+            raw_cand = resolved_ws / p.relative_to(ws) if p.is_relative_to(ws) else p
+        else:
+            raw_cand = resolved_ws / p
+        if raw_cand.is_relative_to(resolved_ws):
+            _reject_symlink_ancestors(raw_cand, resolved_ws)
+        target = raw_cand.resolve()
         if resolved_ws != target and resolved_ws not in target.parents:
             raise ValueError(f"Path outside workspace root: {raw!r}")
+        rel = target.relative_to(resolved_ws).as_posix().lower()
+        if is_read_protected_path(str(target), str(resolved_ws)) or _is_llm_read_blocked(rel):
+            raise PermissionError(f"Protected path read rejected: {raw!r}")
         if not target.is_file():
             raise FileNotFoundError(f"File not found: {raw!r}")
         data = target.read_bytes()[:_MAX_READ_TOOL_BYTES]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 from collections.abc import Callable
@@ -9,7 +10,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from raildeck.contracts import CommandEnvelope, OutboxEvent, utc_now
+from raildeck.contracts import (
+    VALID_VISIBILITIES,
+    CommandEnvelope,
+    OutboxEvent,
+    VisibilityScope,
+    utc_now,
+)
 from raildeck.kernel.db import (
     KernelDatabase,
     dt_to_iso,
@@ -34,6 +41,43 @@ class CommandConflictError(RuntimeError):
     """Raised when a duplicate command_id is replayed with mismatched parameters."""
 
 
+_PRIVILEGED_ROLES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
+_RESTRICTED_EVENT_MARKERS = ("rubric", "hidden_test", "validator_only", "answer_key")
+_SEP_RE = re.compile(r"[\s-]+")
+
+
+def _role_root(actor: str) -> str:
+    return actor.strip().lower().split(":", maxsplit=1)[0].split("/", maxsplit=1)[0].strip()
+
+
+def _resolve_event_scope(entry: OutboxEventInput) -> tuple[VisibilityScope, str]:
+    if entry.visibility not in VALID_VISIBILITIES:
+        raise ValueError(f"Invalid visibility scope: {entry.visibility!r}")
+    actor_root = _role_root(entry.actor)
+    owner = entry.owner_role.strip() or "kernel"
+    norm_type = _SEP_RE.sub("_", entry.event_type.lower())
+    auto_restrict = actor_root in _PRIVILEGED_ROLES or any(
+        m in norm_type for m in _RESTRICTED_EVENT_MARKERS
+    )
+    if not auto_restrict:
+        return (entry.visibility, owner)
+    if entry.visibility == "human_only":
+        return ("human_only", owner)
+    promoted = (
+        actor_root
+        if actor_root in _PRIVILEGED_ROLES
+        else (owner if _role_root(owner) in _PRIVILEGED_ROLES else "validator")
+    )
+    return ("validator_only", promoted)
+
+
+def _validate_allowed_visibilities(allowed_visibilities: tuple[str, ...]) -> tuple[str, ...]:
+    for item in allowed_visibilities:
+        if item not in VALID_VISIBILITIES:
+            raise ValueError(f"Invalid visibility filter: {item!r}")
+    return allowed_visibilities
+
+
 @dataclass(frozen=True)
 class OutboxEventInput:
     """Input payload for appending a persisted monotonic outbox event."""
@@ -45,6 +89,8 @@ class OutboxEventInput:
     payload: dict[str, Any] = field(default_factory=dict)
     event_id: str | None = None
     occurred_at: datetime | None = None
+    visibility: VisibilityScope = "public"
+    owner_role: str = "kernel"
 
 
 @dataclass(frozen=True)
@@ -58,6 +104,10 @@ class CommandReceipt:
 
 
 def _row_to_event(row: sqlite3.Row) -> OutboxEvent:
+    vis_raw = str(row["visibility"])
+    if vis_raw not in VALID_VISIBILITIES:
+        raise ValueError(f"Corrupt outbox visibility: {vis_raw!r}")
+    visibility: VisibilityScope = vis_raw  # type: ignore[assignment]
     return OutboxEvent(
         seq=int(row["seq"]),
         event_id=str(row["event_id"]),
@@ -66,6 +116,8 @@ def _row_to_event(row: sqlite3.Row) -> OutboxEvent:
         event_type=str(row["event_type"]),
         actor=str(row["actor"]),
         payload=json_loads_dict(str(row["payload_json"])),
+        visibility=visibility,
+        owner_role=str(row["owner_role"]),
         occurred_at=iso_to_dt(str(row["occurred_at"])),
     )
 
@@ -81,12 +133,13 @@ class OutboxStore:
         event_id = entry.event_id or f"evt_{secrets.token_hex(12)}"
         occurred_at = entry.occurred_at or utc_now()
         payload_json = json_dumps_canonical(entry.payload)
+        visibility, owner_role = _resolve_event_scope(entry)
         with self._db.transaction() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json,
-                                    occurred_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                    occurred_at, visibility, owner_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -96,6 +149,8 @@ class OutboxStore:
                     entry.actor,
                     payload_json,
                     dt_to_iso(occurred_at),
+                    visibility,
+                    owner_role,
                 ),
             )
             seq = int(cur.lastrowid or 0)
@@ -107,6 +162,8 @@ class OutboxStore:
             event_type=entry.event_type,
             actor=entry.actor,
             payload=dict(entry.payload),
+            visibility=visibility,
+            owner_role=owner_role,
             occurred_at=occurred_at,
         )
 
@@ -116,17 +173,30 @@ class OutboxStore:
         *,
         after_seq: int = 0,
         limit: int = 100,
+        allowed_visibilities: tuple[str, ...] | None = None,
     ) -> list[OutboxEvent]:
         """List persisted outbox events strictly after `after_seq` in ascending order."""
+        clauses = ["run_id = ?", "seq > ?"]
+        params: list[Any] = [run_id, after_seq]
+        if allowed_visibilities is not None:
+            valid_vis = _validate_allowed_visibilities(allowed_visibilities)
+            if not valid_vis:
+                return []
+            placeholders = ",".join("?" for _ in valid_vis)
+            clauses.append(f"visibility IN ({placeholders})")
+            params.extend(valid_vis)
+        params.append(limit)
+        where = " AND ".join(clauses)
         rows = self._db.query_all(
-            """
-            SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json, occurred_at
+            f"""
+            SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json, occurred_at,
+                   visibility, owner_role
             FROM outbox
-            WHERE run_id = ? AND seq > ?
+            WHERE {where}
             ORDER BY seq ASC
             LIMIT ?
             """,
-            (run_id, after_seq, limit),
+            tuple(params),
         )
         return [_row_to_event(row) for row in rows]
 

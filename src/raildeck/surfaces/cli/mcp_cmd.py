@@ -7,6 +7,9 @@ import importlib
 from pathlib import Path
 from typing import Any
 
+_SESSION_ROLES = ("builder", "validator", "orchestrator", "adjudicator", "redteam")
+_AUTONOMY_LEVELS = ("read_only_recon", "supervised_writes", "auto_pilot")
+
 
 def _handle_mcp(args: argparse.Namespace) -> int:
     # Lazy dynamic import preserves Law 2 startup isolation across phases.
@@ -22,6 +25,8 @@ def _handle_mcp(args: argparse.Namespace) -> int:
                 db_path=args.db_path,
                 profile=args.profile,
                 families=args.families,
+                session_role=args.session_role,
+                default_autonomy=args.autonomy,
             )
         )
     return int(
@@ -30,6 +35,8 @@ def _handle_mcp(args: argparse.Namespace) -> int:
             db_path=args.db_path,
             profile=args.profile,
             families=args.families,
+            session_role=args.session_role,
+            default_autonomy=args.autonomy,
         )
     )
 
@@ -79,5 +86,17 @@ def register(subparsers: Any) -> None:
         "--families",
         default=None,
         help="Comma-separated MCP tool family allowlist.",
+    )
+    parser.add_argument(
+        "--session-role",
+        choices=_SESSION_ROLES,
+        default="builder",
+        help="Server-pinned MCP session role (default: builder).",
+    )
+    parser.add_argument(
+        "--autonomy",
+        choices=_AUTONOMY_LEVELS,
+        default="supervised_writes",
+        help="Default autonomy level when no persisted Run exists (default: supervised_writes).",
     )
     parser.set_defaults(handler=_handle_mcp)

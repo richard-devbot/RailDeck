@@ -7,6 +7,7 @@ from typing import Any
 
 from raildeck.contracts import (
     AgentRole,
+    AutonomyLevel,
     Run,
     Task,
     TaskState,
@@ -17,6 +18,12 @@ from raildeck.kernel.tasks import (
     InvalidTransitionError,
     RunNotFoundError,
     TaskStore,
+)
+from raildeck.surfaces.mcp._authz import (
+    assert_task_accessible,
+    check_builder_task_cancel,
+    check_builder_task_create,
+    redact_task_dict_for_role,
 )
 
 _STATE_TO_MCP_STATUS: dict[TaskState, str] = {
@@ -77,10 +84,17 @@ class McpTaskManager:
         db: KernelDatabase,
         task_store: TaskStore,
         workspace_root: str,
+        *,
+        default_autonomy: AutonomyLevel | str = AutonomyLevel.AUTO_PILOT,
     ) -> None:
         self._db = db
         self._tasks = task_store
         self._workspace_root = workspace_root
+        self._default_autonomy = (
+            default_autonomy
+            if isinstance(default_autonomy, AutonomyLevel)
+            else AutonomyLevel(str(default_autonomy).strip().lower())
+        )
 
     def _ensure_run(self, run_id: str, stage: str) -> Run:
         try:
@@ -91,16 +105,23 @@ class McpTaskManager:
                 workspace_root=self._workspace_root,
                 spec_digest=sha256_hex(f"{run_id}:{self._workspace_root}".encode()),
                 stage=stage,
+                autonomy_level=self._default_autonomy,
             )
             return self._tasks.create_run(run)
 
-    def create_task(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Handle tasks/create by creating a durable TaskStore task and returning its handle."""
+    def create_task(
+        self,
+        params: dict[str, Any],
+        *,
+        session_role: str = "builder",
+    ) -> dict[str, Any]:
+        """Handle tasks/create by creating a role-checked durable TaskStore task."""
         run_id = str(params.get("runId") or params.get("run_id") or f"run_{secrets.token_hex(6)}")
         stage = str(params.get("stage") or "build")
         title = str(params.get("title") or "MCP durable task")
         role_raw = str(params.get("role") or AgentRole.BUILDER.value)
         role = AgentRole(role_raw)
+        check_builder_task_create(session_role, role.value)
         task_id = str(
             params.get("taskId") or params.get("task_id") or f"tsk_{secrets.token_hex(8)}"
         )
@@ -120,9 +141,10 @@ class McpTaskManager:
         )
         return serialize_mcp_task(created)
 
-    def get_task(self, task_id: str) -> dict[str, Any]:
-        """Handle tasks/get by reading current TaskStore state and MCP status."""
+    def get_task(self, task_id: str, *, session_role: str = "builder") -> dict[str, Any]:
+        """Handle tasks/get enforcing role isolation on validator/adjudicator/redteam tasks."""
         task = self._tasks.get_task(task_id)
+        assert_task_accessible(session_role, task.role.value)
         return serialize_mcp_task(task)
 
     def list_tasks(
@@ -130,27 +152,41 @@ class McpTaskManager:
         run_id: str | None = None,
         *,
         state: str | None = None,
+        session_role: str = "builder",
     ) -> dict[str, Any]:
-        """Handle tasks/list for a specific run_id or across all persisted runs."""
+        """Handle tasks/list redacting restricted role titles for non-privileged callers."""
         parsed_state = TaskState(state) if state else None
         if run_id is not None:
             tasks = self._tasks.list_tasks(run_id, state=parsed_state)
-            return {"tasks": [serialize_mcp_task(task) for task in tasks]}
-        if parsed_state is None:
-            rows = self._db.query_all(
-                "SELECT task_id FROM tasks ORDER BY created_at ASC, task_id ASC"
-            )
         else:
-            rows = self._db.query_all(
-                "SELECT task_id FROM tasks WHERE state = ? ORDER BY created_at ASC, task_id ASC",
-                (parsed_state.value,),
-            )
-        tasks = [self._tasks.get_task(str(row["task_id"])) for row in rows]
-        return {"tasks": [serialize_mcp_task(task) for task in tasks]}
+            if parsed_state is None:
+                rows = self._db.query_all(
+                    "SELECT task_id FROM tasks ORDER BY created_at ASC, task_id ASC"
+                )
+            else:
+                rows = self._db.query_all(
+                    "SELECT task_id FROM tasks WHERE state = ? "
+                    "ORDER BY created_at ASC, task_id ASC",
+                    (parsed_state.value,),
+                )
+            tasks = [self._tasks.get_task(str(row["task_id"])) for row in rows]
+        return {
+            "tasks": [
+                redact_task_dict_for_role(session_role, serialize_mcp_task(task))
+                for task in tasks
+            ]
+        }
 
-    def cancel_task(self, task_id: str, *, reason: str = "cancelled via MCP") -> dict[str, Any]:
-        """Handle tasks/cancel by transitioning non-terminal TaskStore task to cancelled."""
+    def cancel_task(
+        self,
+        task_id: str,
+        *,
+        reason: str = "cancelled via MCP",
+        session_role: str = "builder",
+    ) -> dict[str, Any]:
+        """Handle tasks/cancel with builder cross-role protection."""
         task = self._tasks.get_task(task_id)
+        check_builder_task_cancel(session_role, task.role.value)
         if task.state is TaskState.CANCELLED:
             return serialize_mcp_task(task, status_message=reason)
         if task.state in _TERMINAL_STATES:

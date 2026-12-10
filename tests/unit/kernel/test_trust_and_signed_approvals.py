@@ -332,8 +332,8 @@ def test_legacy_v1_db_migrates_approval_sig_columns_preserving_schema_version_1(
     raw_conn.close()
 
     with KernelDatabase(db_path) as db:
-        assert SCHEMA_VERSION == 1
-        assert db.schema_version() == 1
+        assert SCHEMA_VERSION >= 2
+        assert db.schema_version() == SCHEMA_VERSION
         cols = {str(r[1]) for r in db.query_all("PRAGMA table_info(approvals)")}
         assert "operator_key_id" in cols
         assert "operator_sig_hex" in cols

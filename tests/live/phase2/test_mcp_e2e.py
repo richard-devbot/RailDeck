@@ -43,7 +43,9 @@ def _rdk_cmd(*args: str) -> list[str]:
 class _StdioMcpClient:
     """Real subprocess JSON-RPC 2.0 client over stdio pipes."""
 
-    def __init__(self, workspace: Path, *, profile: str = "hot-cold") -> None:
+    def __init__(
+        self, workspace: Path, *, profile: str = "hot-cold", autonomy: str = "auto_pilot"
+    ) -> None:
         cmd = _rdk_cmd(
             "mcp",
             "--transport",
@@ -52,6 +54,8 @@ class _StdioMcpClient:
             str(workspace),
             "--profile",
             profile,
+            "--autonomy",
+            autonomy,
         )
         self._proc = subprocess.Popen(
             cmd,

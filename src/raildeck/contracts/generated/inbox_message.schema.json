@@ -53,6 +53,11 @@
       "title": "Message Id",
       "type": "string"
     },
+    "owner_role": {
+      "default": "agent",
+      "title": "Owner Role",
+      "type": "string"
+    },
     "payload": {
       "additionalProperties": true,
       "title": "Payload",
@@ -71,6 +76,16 @@
     "sender": {
       "minLength": 1,
       "title": "Sender",
+      "type": "string"
+    },
+    "visibility": {
+      "default": "public",
+      "enum": [
+        "public",
+        "validator_only",
+        "human_only"
+      ],
+      "title": "Visibility",
       "type": "string"
     }
   },

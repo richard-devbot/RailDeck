@@ -98,7 +98,8 @@ def _route_federation_peers(hub: Any, _req: HttpRequest) -> HttpResponse:
 
 async def _route_a2a_rpc(hub: Any, req: HttpRequest) -> HttpResponse:
     # Defense-in-depth fail-closed approver verification on top of RouteTable auth_tier="approver".
-    if hub.auth.verify_request_approver(req.headers) is None:
+    approver = hub.auth.verify_request_approver(req.headers)
+    if approver is None:
         return json_response({"error": "Approver token required"}, status=403, headers=_NO_STORE)
     try:
         payload = req.json_body()
@@ -113,7 +114,8 @@ async def _route_a2a_rpc(hub: Any, req: HttpRequest) -> HttpResponse:
             headers=_NO_STORE,
         )
     dispatcher = _resolve_dispatcher(hub, req)
-    result = await dispatcher.handle_request(payload)
+    caller_actor = f"approver:{approver.principal_id}"
+    result = await dispatcher.handle_request(payload, caller_actor=caller_actor)
     return json_response(result, headers=_NO_STORE)
 
 

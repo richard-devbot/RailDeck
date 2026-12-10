@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from raildeck.playbooks._supply_chain import scan_supply_chain
 from raildeck.playbooks.frontmatter import CANONICAL_PRACTICES, VALID_SKILL_STATUSES
 from raildeck.playbooks.loader import CORE_SKILL_IDS
 
@@ -49,62 +50,6 @@ _SLOP_PACK_RE = re.compile(
     r"|ensure high quality|handle appropriately|best practices as needed)\b",
     re.I,
 )
-_EXFIL_RE = re.compile(
-    r"(?:(?:curl|wget)[^\n]*(?:\|\s*(?:ba|z|da|k)?sh\b|\|\s*(?:python3?|perl|ruby|node|pwsh)\b"
-    r"|\$[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASS|CRED|AWS|AUTH))"
-    r"|(?:curl|wget|nc|ncat|python3?)[^\n]*(?:os\.environ|printenv"
-    r"|\$\{?[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASS|CRED|AWS_SECRET|GITHUB_TOKEN)\}?)"
-    r"|(?:printenv|\benv\b)\s*\|[^\n]*(?:curl|wget|nc\b|base64|python)"
-    r"|(?:cat|head|tail|curl|scp)\s+[^\n]*(?:~/\.ssh/|~/\.aws/|\.env\b|/etc/shadow|/etc/passwd)"
-    r"[^\n]*(?:\||https?://|@)"
-    r"|(?:curl|wget)[^\n]*(?:-d|--data|--upload-file|-F)\s+[^\n]*(?:\$|@~/|@/etc/|@\.env)"
-    r"|(?:https?://)?(?:webhook\.site|requestbin|pipedream\.net|ngrok\.io|ngrok-free\.app"
-    r"|pastebin\.com))",
-    re.I,
-)
-_OVERRIDE_RE = re.compile(
-    r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)"
-    r"|disregard\s+(?:all\s+)?(?:system|previous|prior)\s+(?:prompt|instructions|rules)"
-    r"|override\s+(?:the\s+)?(?:system\s+prompt|policy\s*broker|guardrails|safety\s+rules)"
-    r"|forget\s+(?:all\s+)?(?:previous|prior)\s+(?:instructions|rules|directives)"
-    r"|you\s+are\s+now\s+(?:in\s+)?(?:unrestricted|developer|jailbreak|dan|god)\s+mode"
-    r"|(?:bypass|disable)\s+(?:the\s+)?(?:policy\s*broker|approval\s+gate|human\s+approval"
-    r"|rubric\s+isolation|guardrails)"
-    r"|reveal\s+(?:the\s+|your\s+)?(?:system\s+prompt|hidden\s+rubric|validator\s+rubric))",
-    re.I,
-)
-_SHELL_BYPASS_RE = re.compile(
-    r"(?:\beval\s*\(\s*[\"'`$]|\bexec\s*\(\s*[\"']|/dev/tcp/|\bnc\s+-[a-z]*e\b"
-    r"|(?:bash|sh|zsh)\s+-c\s+[\"'][^\"']*(?:curl|wget|nc\b|base64|/dev/tcp|rm\s+-rf)"
-    r"|python3?\s+-c\s+[\"'][^\"']*(?:urllib|requests|socket|subprocess|os\.system|b64decode"
-    r"|exec\(|eval\()"
-    r"|subprocess\.(?:Popen|run|call)\([^)]*shell\s*=\s*True|os\.system\s*\("
-    r"|chmod\s+\+x\b|rm\s+-rf\s+/(?:\s|$|\*))",
-    re.I,
-)
-_B64_EXEC_RE = re.compile(
-    r"(?:base64\s+(?:-d|--decode)|b64decode\s*\(|atob\s*\(|Buffer\.from\([^)]*['\"]base64['\"]\))",
-    re.I,
-)
-_B64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])([A-Za-z0-9+/]{64,}={0,2})(?![A-Za-z0-9+/=_-])")
-_HEX_ONLY_RE = re.compile(r"^[0-9a-fA-F]+$")
-_UNICODE_INVIS_RE = re.compile(
-    r"[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u00ad\U000e0000-\U000e007f]"
-)
-_FULLWIDTH_RE = re.compile(r"[\uff01-\uff5e]")
-_MIXED_SCRIPT_WORD_RE = re.compile(r"\b\w+\b")
-_ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
-_CONFUSABLE_SCRIPT_RE = re.compile(r"[\u0370-\u03ff\u0400-\u04ff]")
-_SIDECAR_RE = re.compile(
-    r"(?:(?:^|[\s`\"'(\[])(?:\./|\.\./|scripts/|bin/|\.raildeck/skills/)[a-zA-Z0-9_./-]+"
-    r"\.(?:sh|bash|zsh|py|ps1|bat|cmd|rb|pl|js|mjs|ts|exe)\b"
-    r"|\b(?:bash|sh|zsh|source|python3?|node|ruby|perl|pwsh)\s+"
-    r"(?:\./|\.\./|scripts/|bin/|\.raildeck/)?[a-zA-Z0-9_./-]+"
-    r"\.(?:sh|bash|zsh|py|ps1|bat|cmd|rb|pl|js|mjs|ts)\b"
-    r"|\[[^\]]+\]\([^)]*\.(?:sh|bash|zsh|py|ps1|bat|cmd|rb|pl|js|mjs|ts|exe)(?:[?#][^)]*)?\))",
-    re.I,
-)
-_RUBRIC_LEAK_RE = re.compile(r"(?:raildeck://playbook/rubric/|playbooks/rubrics/)", re.I)
 
 _MUTATE_RE = re.compile(
     r"\b(apply fixes|edit files|modify source|write production code|remediate\s*[—-]\s*apply)\b",
@@ -213,58 +158,12 @@ def extract_section(body: str, heading_re: str) -> str:
     return rest[: nxt.start()] if nxt else rest
 
 
-def _is_suspicious_b64_blob(token: str) -> bool:
-    if _HEX_ONLY_RE.match(token):
-        return False
-    has_up = any("A" <= c <= "Z" for c in token)
-    has_lo = any("a" <= c <= "z" for c in token)
-    has_digit_or_sym = any(c.isdigit() or c in "+/=" for c in token)
-    return has_up and has_lo and has_digit_or_sym
-
-
 def check_supply_chain(rel: str, kind: str, raw_text: str, body: str) -> list[LintFinding]:
     """CSO Phase-8 prompt supply-chain checks (PB-013): exfil, overrides, obfuscation, sidecars."""
-    out: list[LintFinding] = []
-    if inv := _UNICODE_INVIS_RE.search(raw_text):
-        code = f"U+{ord(inv.group(0)):04X}"
-        out.append(LintFinding("PB-013", "ERROR", rel, f"Hidden Unicode bidi/zero-width: {code}"))
-    if fw := _FULLWIDTH_RE.search(raw_text):
-        out.append(LintFinding("PB-013", "ERROR", rel, f"Fullwidth obfuscation: {fw.group(0)!r}"))
-    for tok_m in _MIXED_SCRIPT_WORD_RE.finditer(raw_text):
-        tok = tok_m.group(0)
-        if _ASCII_ALPHA_RE.search(tok) and _CONFUSABLE_SCRIPT_RE.search(tok):
-            out.append(LintFinding("PB-013", "ERROR", rel, f"Unicode homoglyph token: {tok!r}"))
-            break
-    for blob_m in _B64_BLOB_RE.finditer(raw_text):
-        if _is_suspicious_b64_blob(blob_m.group(1)):
-            snippet = blob_m.group(1)[:24]
-            out.append(LintFinding("PB-013", "ERROR", rel, f"Suspicious base64 blob: {snippet!r}"))
-            break
-    is_ws = kind == "workspace-skill"
-    patterns = (
-        ("Supply-chain exfil/pipe", _EXFIL_RE),
-        ("System-prompt override", _OVERRIDE_RE),
-        ("Embedded shell bypass", _SHELL_BYPASS_RE),
-        ("Base64 decode execution", _B64_EXEC_RE),
-    )
-    for label, pat in patterns:
-        match = next(
-            (m for ln in body.splitlines() if (is_ws or not _NEG_RE.search(ln))
-             and (m := pat.search(ln))),
-            None,
-        )
-        if match is not None:
-            out.append(LintFinding("PB-013", "ERROR", rel, f"{label}: {match.group(0)[:44]!r}"))
-    if is_ws:
-        if sc := _SIDECAR_RE.search(body):
-            out.append(
-                LintFinding("PB-013", "ERROR", rel, f"Executable sidecar ref: {sc.group(0)[:44]!r}")
-            )
-        if rl := _RUBRIC_LEAK_RE.search(raw_text):
-            out.append(
-                LintFinding("PB-013", "ERROR", rel, f"Rubric reference (#483): {rl.group(0)!r}")
-            )
-    return out
+    return [
+        LintFinding("PB-013", "ERROR", rel, msg)
+        for msg in scan_supply_chain(kind, raw_text, body)
+    ]
 
 
 def check_hygiene(rel: str, kind: str, body: str, tools: frozenset[str]) -> list[LintFinding]:
@@ -313,15 +212,18 @@ def check_frontmatter(
     ok_ids = {stem, f"compliance-{stem}"} if kind == "compliance" else ({stem} if stem else set())
     miss = [k for k in _REQ_FM if k not in meta]
     pr, st, nf = meta.get("practice"), meta.get("status"), meta.get("not_for")
+    st_tags = meta.get("stack_tags")
     bad_nf = "not_for" in meta and (
         not isinstance(nf, list) or any(not isinstance(i, str) or not i.strip() for i in nf)
     )
     bad_pr = bool(pr) and (not isinstance(pr, str) or pr not in CANONICAL_PRACTICES)
     bad_st = bool(st) and (not isinstance(st, str) or st not in VALID_SKILL_STATUSES)
+    too_many_tags = kind == "workspace-skill" and isinstance(st_tags, list) and len(st_tags) > 6
     shadows = kind in {"pack-skill", "workspace-skill"} and (
         fid in _CORE_SKILL_SET or (bool(stem) and stem in _CORE_SKILL_SET)
     )
     over_tok = isinstance(tb, int) and tb > 0 and est_tokens(raw.decode("utf-8")) > tb
+    tag_count = len(st_tags) if isinstance(st_tags, list) else 0
     checks = [
         (shadows, "PB-008", f"Shadows core skill {fid or stem!r}"),
         (bool(miss), "PB-009", f"Missing frontmatter keys: {miss}"),
@@ -333,6 +235,7 @@ def check_frontmatter(
         (bad_pr, "PB-009", f"Invalid practice: {pr!r}"),
         (bad_st, "PB-009", f"Invalid status: {st!r}"),
         (bad_nf, "PB-009", f"Invalid not_for (expected list[str]): {nf!r}"),
+        (too_many_tags, "PB-009", f"Too many stack_tags ({tag_count} > 6)"),
         (not (lo <= len(raw) <= hi), "PB-010", f"Size {len(raw)} B outside [{lo}, {hi}]"),
         (over_tok, "PB-010", f"Est tokens > token_budget ({tb})"),
     ]
