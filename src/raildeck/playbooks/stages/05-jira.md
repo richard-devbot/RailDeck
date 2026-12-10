@@ -59,34 +59,21 @@ Convert the `G2` plan into a strict `Epic -> User Story -> Task` hierarchy expor
 
 ## Output Contract
 
-Seal `jira_tickets.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "05-jira",
-  "schema_version": "2.1.0",
+  "stage_id": "05-jira", "schema_version": "2.1.0",
   "summary": {"text": "Generated 2 epics, 6 stories, 18 tasks (31 pts, 2 sprints, file_based).", "total_epics": 2, "total_stories": 6, "total_tasks": 18, "total_story_points": 31, "stories_per_sprint": {"1": 3, "2": 3}},
   "ticketing_mode": "file_based",
-  "epics": [{
-    "epic_id": "EPIC-001", "epic_name": "Invoice Validation", "description": "Dual-approval invoice checks", "module": "invoicing", "source": "pipeline_generated",
-    "user_stories": [{
-      "story_id": "US-001", "title": "As an accountant, I want invalid totals rejected so that payout errors are prevented", "description": "Line-item sum equality on POST /invoices",
-      "acceptance_criteria": ["GIVEN valid lines WHEN POST /invoices runs THEN 201 returns", "GIVEN mismatch WHEN POST /invoices runs THEN 422 returns", "GIVEN no auth WHEN POST /invoices runs THEN 401 returns"],
-      "story_points": 5, "priority": "High", "sprint": 1, "labels": ["backend"], "linked_requirements": ["FR-001"], "source": "pipeline_generated",
-      "tasks": [{"task_id": "T-001", "title": "Add total validator and 422 response", "assignee_role": "Backend Dev", "estimated_hours": 6, "type": "development", "depends_on": []}]
-    }]
-  }],
-  "exports": {"csv": "jira_import.csv", "markdown": "jira_tickets_readable.md", "report": "ticketing_report.md"},
-  "sync_report": {"mode": "Skip", "added": 0, "skipped_duplicates": 0, "existing_pulled": 0},
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE"
+  "epics": [{"epic_id": "EPIC-001", "epic_name": "Invoice Validation", "description": "Dual-approval invoice checks", "module": "invoicing", "source": "pipeline_generated", "user_stories": [{"story_id": "US-001", "title": "As an accountant, I want invalid totals rejected so that payout errors are prevented", "description": "Line-item sum equality on POST /invoices", "acceptance_criteria": ["GIVEN valid lines WHEN POST /invoices runs THEN 201 returns", "GIVEN mismatch WHEN POST /invoices runs THEN 422 returns", "GIVEN no auth WHEN POST /invoices runs THEN 401 returns"], "story_points": 5, "priority": "High", "sprint": 1, "labels": ["backend"], "linked_requirements": ["FR-001"], "source": "pipeline_generated", "tasks": [{"task_id": "T-001", "title": "Add total validator and 422 response", "assignee_role": "Backend Dev", "estimated_hours": 6, "type": "development", "depends_on": []}]}]}],
+  "exports": {"csv": "jira_import.csv", "markdown": "jira_tickets_readable.md", "report": "ticketing_report.md"}, "sync_report": {"mode": "Skip", "added": 0, "skipped_duplicates": 0, "existing_pulled": 0},
+  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE"
 }
 ```
 
 ## Stop & Escalation Conditions
 
 - **3-API-failure local fallback:** After **3 failed API calls** to a live tracker, STOP live retries, automatically fall back to sealed local files (`jira_tickets.json`, `jira_import.csv`, `jira_tickets_readable.md`), call `inbox_send(kind="escalation", ...)` reporting the API error, and return `DONE_WITH_CONCERNS`.
-- **3-strike rule:** After 3 failed attempts to fit in-scope `FR-*` items within sprint capacity, STOP and call `inbox_send(kind="escalation", ...)` reporting `STATUS`, `REASON`, `ATTEMPTED`, and `RECOMMENDATION`.
+- **3-strike rule:** After 3 failed attempts to fit in-scope `FR-*` items within sprint capacity, STOP and follow the shared escalation protocol in `raildeck://playbook/operating-standard` via `inbox_send(kind=\"escalation\", ...)`.
 - **`BLOCKED`:** `plan.json` or `requirements.json` is missing, or `G2` approval is absent.
 - **`NEEDS_CONTEXT`:** Plan lacks capacity/dependency data for sizing, or live sync mode (`Merge | Replace | Supplement | Skip`) requires choice via `inbox_send(kind="question", ...)`.
 

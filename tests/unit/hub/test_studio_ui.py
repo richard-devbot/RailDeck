@@ -393,9 +393,13 @@ def test_approve_form_fields_revision_sync_and_wrapped_hub_attestation() -> None
     assert 'id="approve-secret"' in html_out
     assert 'name="secret"' in html_out
     assert 'type="password"' in html_out
-    # 2. wireSteer updates root.dataset.revision on success and reports ERR on !r.ok.
-    assert "root.dataset.revision=String(o.revision)" in html_out
-    assert "if(!r.ok){appendEvent({seq:'ERR '+r.status" in html_out
+    # 2. External /static/deck-boot.js syncs root.dataset.revision and reports ERR on !res.ok.
+    from raildeck.surfaces.hub.ui.tokens import build_deck_js
+
+    deck_boot_src = build_deck_js()
+    assert '<script type="module" src="/static/deck-boot.js"></script>' in html_out
+    assert "root.dataset.revision = String(out.revision)" in deck_boot_src
+    assert "ERR ${res.status}" in deck_boot_src
     # 3. Wrapped HubServer._load_attestations entry renders verified status & nested tiers.
     assert 'data-run-id="run-wrapped-7"' in html_out
     assert 'data-verified="true"' in html_out
@@ -427,11 +431,12 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
     assert "run-demo-002" in html_out
     assert 'id="header-autonomy"' in html_out
 
-    # Light/Dark theme toggle persisted in sessionStorage only.
+    # Light/Dark theme toggle persisted in sessionStorage only (wired via external ui-behaviors.js).
     assert 'id="theme-toggle"' in html_out
     assert 'data-theme-toggle="true"' in html_out
     assert "html[data-theme='light']" in html_out
-    assert "rdk_theme" in html_out
+    assert 'src="/static/ui-behaviors.js"' in html_out
+    assert 'src="/static/deck-boot.js"' in html_out
     assert "localStorage" not in html_out
     assert "@keyframes" not in html_out
 
@@ -447,11 +452,17 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
     for legacy_id in ("proof-subway", "health-dials", "command-inspector", "runs-panel"):
         assert f'id="{legacy_id}"' not in html_out
 
-    # Keyboard shortcuts guarded against typing in form controls.
-    assert "['INPUT','TEXTAREA','SELECT']" in html_out
-    assert "e.key==='/'" in html_out
-    assert "e.key==='p'" in html_out
-    assert "e.key==='t'" in html_out
+    # Keyboard shortcuts guarded against typing in form controls (in external JS, zero inline JS).
+    from pathlib import Path
+
+    static_dir = Path(__file__).resolve().parents[3] / "src/raildeck/surfaces/hub/static"
+    ui_beh_src = (static_dir / "ui-behaviors.js").read_text(encoding="utf-8")
+    deck_boot_src = (static_dir / "deck-boot.js").read_text(encoding="utf-8")
+    assert '"rdk_theme"' in ui_beh_src
+    assert '["INPUT", "TEXTAREA", "SELECT"]' in ui_beh_src
+    assert 'sc.register("/",' in ui_beh_src
+    assert 'sc.register("t",' in ui_beh_src
+    assert 'ev.key === "p"' in deck_boot_src
     assert 'href="/workspace"' in html_out
     assert 'src="/static/live-studio.js"' in html_out
     assert len(html_out.encode("utf-8")) < 60_000
@@ -663,7 +674,11 @@ async def test_static_assets_route_serving_security_headers_and_traversal_reject
         deck_resp = await hub.handle_http_request(HttpRequest("GET", "/", hdrs))
         assert deck_resp.status_code == 200
         csp = deck_resp.headers.get("Content-Security-Policy", "")
-        assert "script-src 'self' 'unsafe-inline'" in csp
+        script_src = next(
+            (p.strip() for p in csp.split(";") if p.strip().startswith("script-src ")), ""
+        )
+        assert script_src == "script-src 'self'"
+        assert "'unsafe-inline'" not in script_src
 
         live_resp = await hub.handle_http_request(
             HttpRequest("GET", "/static/live-studio.js", hdrs)
@@ -679,7 +694,7 @@ async def test_static_assets_route_serving_security_headers_and_traversal_reject
         assert "computeDensityModel" in live_src
         assert "/api/decisions" in live_src and "/api/drift" in live_src
         assert 'f.category || f.kind || "drift"' in live_src
-        assert "res.status === 401 || res.status === 403" in live_src
+        assert "wireDorForm" not in live_src
 
         sb_resp = await hub.handle_http_request(HttpRequest("GET", "/static/sandbox.js", hdrs))
         assert sb_resp.status_code == 200

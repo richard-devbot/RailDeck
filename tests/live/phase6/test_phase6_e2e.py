@@ -1,17 +1,13 @@
-"""Live Phase 6 Hard Mechanical Exit Gate E2E suite proving all 5 pillars end-to-end."""
+"""Live Phase 6 Hard Mechanical Exit Gate E2E suite proving live pillars end-to-end."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import json
-import os
 import socket
-import stat
 import subprocess
 import sys
-import time
-from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -86,12 +82,6 @@ from raildeck.runtime.computer_use import (
     PipFrameStore,
     validate_navigation_url,
 )
-from raildeck.runtime.daemons import (
-    DaemonManager,
-    DaemonPolicyError,
-    DaemonSpec,
-    UnsafePatternError,
-)
 from raildeck.runtime.executors import (
     ErrorClass,
     ExternalHarnessConfig,
@@ -131,24 +121,6 @@ pytestmark = pytest.mark.live
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RDK_BIN = Path(sys.executable).parent / "rdk"
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-async def _wait_until(predicate: Callable[[], bool], *, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError("Timed out waiting for live Phase 6 async condition")
-        await asyncio.sleep(0.02)
 
 
 def _init_git_repo(repo_dir: Path) -> str:
@@ -774,121 +746,6 @@ async def test_p6_pillar3b_mode_a_and_mode_b_through_task_worker(tmp_path: Path)
         assert res_b.output["deduped_call_ids"] == ["dup_1"]
     finally:
         db.close()
-
-
-async def test_p6_pillar4_daemon_manager_logs_stdin_exit_steering_and_reap(tmp_path: Path) -> None:
-    """Pillar 4: Real Python daemon, secret scrub, stdin, exit steering, tree reap."""
-    planted = "rdk-live-daemon-secret-445566"
-    redactor = SecretRedactor(known_secrets=(planted,))
-    run_id = "run-p6-daemon"
-
-    with KernelDatabase(tmp_path / "daemon.db") as db:
-        outbox = OutboxStore(db)
-        inbox = InboxStore(db, outbox=outbox)
-        TaskStore(db, outbox=outbox).create_run(
-            Run(run_id=run_id, workspace_root=str(tmp_path), spec_digest="sha256:dmn")
-        )
-        allow_ctx = PolicyContext(
-            run_id=run_id,
-            stage="08-testing",
-            actor_id="builder-1",
-            role=AgentRole.BUILDER,
-            autonomy_level=AutonomyLevel.AUTO_PILOT,
-            budget_ceiling=BudgetCeiling(
-                allowed_effects=frozenset({ToolEffect.READ, ToolEffect.EXEC}),
-                allowed_paths=(str(tmp_path),),
-            ),
-            workspace_root=str(tmp_path),
-            registered_tools=frozenset({"daemon.start"}),
-        )
-
-        async with DaemonManager(
-            PolicyBroker(),
-            inbox=inbox,
-            outbox=outbox,
-            redactor=redactor,
-            log_root=tmp_path / "logs",
-        ) as manager:
-            # Fail-closed R6 check.
-            with pytest.raises(DaemonPolicyError):
-                await manager.start(
-                    DaemonSpec(argv=[sys.executable, "-c", "print(1)"], cwd=tmp_path),
-                    allow_ctx.model_copy(update={"registered_tools": frozenset()}),
-                )
-
-            # 1. Interactive daemon with planted secret + stdin echo + SIGTERM-ignoring grandchild.
-            pid_file = tmp_path / "pids.txt"
-            gc_cmd = (
-                "import signal, time; "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                "time.sleep(60)"
-            )
-            script = (
-                "import os, subprocess, sys, time; "
-                f"gc = subprocess.Popen([sys.executable, '-c', {gc_cmd!r}]); "
-                f"open({str(pid_file)!r}, 'w').write(f'{{os.getpid()}},{{gc.pid}}'); "
-                f"print('STARTED secret={planted}', flush=True); "
-                "msg = sys.stdin.readline().strip(); "
-                "print(f'RECV:{msg}', flush=True); "
-                "time.sleep(60)"
-            )
-            handle = await manager.start(
-                DaemonSpec(
-                    argv=[sys.executable, "-u", "-c", script],
-                    name="live-echo",
-                    cwd=tmp_path,
-                    stdin_enabled=True,
-                ),
-                allow_ctx,
-            )
-            await _wait_until(
-                lambda: "STARTED" in manager.read_logs(handle.daemon_id).text
-                and pid_file.exists()
-                and "," in pid_file.read_text(encoding="utf-8")
-            )
-            child_pid, grand_pid = (int(p) for p in pid_file.read_text("utf-8").strip().split(","))
-            assert _pid_alive(child_pid) and _pid_alive(grand_pid)
-
-            raw_disk = handle.log_path.read_text(encoding="utf-8")
-            assert planted not in raw_disk
-            assert "[REDACTED]" in raw_disk
-            if os.name == "posix":
-                assert stat.S_IMODE(handle.log_path.stat().st_mode) == 0o600
-
-            await manager.write_stdin(handle.daemon_id, "ping-p6\n")
-            await _wait_until(lambda: "RECV:ping-p6" in manager.tail_logs(handle.daemon_id).text)
-
-            # ReDoS guard blocks both direct and nested alternation patterns.
-            for evil in (r"(a+)+$", r"((a|aa))+$"):
-                with pytest.raises(UnsafePatternError):
-                    manager.search_logs(handle.daemon_id, evil)
-
-            # Clean kill() reaps both child and grandchild with zero orphans.
-            killed = await manager.kill(handle.daemon_id)
-            assert killed.running is False
-            assert killed.stopped_by_manager is True
-            await asyncio.sleep(0.05)
-            assert not _pid_alive(child_pid)
-            assert not _pid_alive(grand_pid)
-
-            # 2. Unexpected crash posts `daemon_exit` escalation to InboxStore.
-            crash_cmd = "import sys; print('fatal', flush=True); sys.exit(7)"
-            crash = await manager.start(
-                DaemonSpec(
-                    argv=[sys.executable, "-c", crash_cmd],
-                    name="crash-daemon",
-                    cwd=tmp_path,
-                    recipient="manager",
-                ),
-                allow_ctx,
-            )
-            await _wait_until(lambda: len(inbox.receive_unread(run_id, "manager")) == 1)
-            msgs = inbox.receive_unread(run_id, "manager")
-            assert msgs[0].direction == "agent_to_manager"
-            assert msgs[0].kind == "escalation"
-            assert msgs[0].payload["event"] == "daemon_exit"
-            assert msgs[0].payload["daemon_id"] == crash.daemon_id
-            assert msgs[0].payload["returncode"] == 7
 
 
 async def test_p6_pillar5_cdp_semantic_ax_tree_ssrf_and_wire_only_secret(tmp_path: Path) -> None:

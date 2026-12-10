@@ -22,21 +22,15 @@ Independently verify `test_report.json` against raw sealed test stdout and works
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.08-testing` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `test_report.json` and 100% of `commands_run[]` stdout/stderr blobs.
-3. `get_evidence` / `inspect_evidence_view` — read raw test logs, `test_report.json`, and `12.initial` `SEC-TEST-*` specs.
-4. `list_attempts` — detect repeated test-suite weakening or skipped-test churn across retries.
-5. `breaker_status` — confirm no test-loop circuit breaker tripped silently before a claimed green report.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.08-testing`, `verify_evidence` — verify `test_report.json` and 100% of `commands_run[]` stdout/stderr blobs, and `get_evidence`/`inspect_evidence_view` — read raw test logs, `test_report.json`, and `12.initial` `SEC-TEST-*` specs). Stage-specific checks:
+- `list_attempts` — detect repeated test-suite weakening or skipped-test churn across retries.
+- `breaker_status` — confirm no test-loop circuit breaker tripped silently before a claimed green report.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "08-testing"`, `test_files[]`, `test_levels`, `results`, `commands_run[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]` and `commands_run[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `test_real_execution` | Raw stdout in `get_evidence` proves `collected > 0`, `exit_code == 0`, exact match with `results.passed`, zero `|| true` or filter-to-zero tricks. Unrun suites are `UNAVAILABLE`, NEVER `PASS`. | `CRITICAL` |
 | `test_zero_failures` | `results.failed == 0`, `results.errors == 0`, and `git diff` shows zero deleted pre-existing tests or new skip markers. | `CRITICAL` |
 | `test_five_level_taxonomy` | All 5 levels (`unit`, `integration`, `component_interface`, `system`, `acceptance`) report executed counts or `SKIPPED`/`UNAVAILABLE` with concrete `reason`. | `HIGH` |
@@ -60,17 +54,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required suite yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; unresolvable test-env blocker -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; unresolvable test-env blocker -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "08-testing",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/08-testing",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["test_real_execution: raw stdout in ev_<64-hex> shows collected=0 via -k filter"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "08-testing", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/08-testing",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["test_real_execution: raw stdout in ev_<64-hex> shows collected=0 via -k filter"], "evidence_refs": ["ev_<64-hex>"]}
 ```

@@ -17,6 +17,9 @@ _V11_STATIC_ASSETS: frozenset[str] = frozenset(
         "trust-ops-panel.js",
         "os-drawer.js",
         "charts-live.js",
+        "deck-boot.js",
+        "timeline-panel.js",
+        "pip-panel.js",
     }
 )
 ROUTE_STATIC_ASSETS: frozenset[str] = ALLOWED_STATIC_ASSETS | _V11_STATIC_ASSETS

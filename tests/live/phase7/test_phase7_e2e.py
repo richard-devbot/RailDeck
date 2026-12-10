@@ -859,7 +859,7 @@ async def test_phase7_pillar4_studio2d_islands_wcag_and_studio3d_v3_e2e(
             HttpRequest("GET", "/", hdrs, query={"run_id": [run_id]})
         )
         assert deck_resp.status_code == 200
-        assert "script-src 'self' 'unsafe-inline'" in deck_resp.headers["Content-Security-Policy"]
+        assert "script-src 'self';" in deck_resp.headers["Content-Security-Policy"]
         html_doc = deck_resp.body.decode("utf-8")
         assert '<script>alert("xss")</script>' not in html_doc
         assert html_doc.index('id="semantic-studio"') < html_doc.index('id="plot-gate-rail"')

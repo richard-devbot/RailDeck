@@ -12,6 +12,19 @@ from typing import Any, Literal
 
 AuthTier = Literal["public", "read", "approver"]
 
+STRICT_HTML_SECURITY_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
+        "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
 _STATUS_TEXT: dict[int, str] = {
     200: "OK",
     201: "Created",

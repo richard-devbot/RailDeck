@@ -56,31 +56,21 @@ Extract goals, stakeholders, constraints, decisions, and ambiguities from raw me
 
 ## Output Contract
 
-Seal `transcript.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "01-transcript",
-  "schema_version": "2.1.0",
-  "summary": "Extracted 5 goals, 3 stakeholders, 2 explicit decisions, and 1 open ambiguity from operator brief (vertical: fintech).",
-  "project_name": "LedgerPay Portal",
-  "domain": "B2B invoice settlement",
-  "domain_vertical": "fintech",
-  "purpose": "Reconcile vendor invoices and approve payouts under dual control.",
-  "goals": [{"id": "G-01", "statement": "Validate invoice line-item totals before payout", "priority": "high", "source_ref": "brief:L12-L15"}],
-  "stakeholders": [{"name": "Finance Controller", "role": "Product Owner", "authority": "G1"}],
+  "stage_id": "01-transcript", "schema_version": "2.1.0", "summary": "Extracted 5 goals, 3 stakeholders, 2 explicit decisions, and 1 open ambiguity from operator brief (vertical: fintech).", "project_name": "LedgerPay Portal",
+  "domain": "B2B invoice settlement", "domain_vertical": "fintech", "purpose": "Reconcile vendor invoices and approve payouts under dual control.",
+  "goals": [{"id": "G-01", "statement": "Validate invoice line-item totals before payout", "priority": "high", "source_ref": "brief:L12-L15"}], "stakeholders": [{"name": "Finance Controller", "role": "Product Owner", "authority": "G1"}],
   "constraints": {"timeline": "Q3 (10 weeks)", "budget": null, "tech": ["Python 3.12", "PostgreSQL"], "regulatory": ["SOC2", "PCI-DSS"], "integrations": ["SAML IdP"]},
   "decisions_made": [{"statement": "Payouts above $10,000 require dual approval", "source_ref": "brief:L28"}],
-  "open_questions": [{"id": "OQ-01", "question": "What p95 latency SLA applies to batch invoice upload?", "impact": "performance", "decision_queue_id": "dq_01"}],
-  "baseline_context": {"adopted": false, "scan_summary": null},
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE_WITH_CONCERNS"
+  "open_questions": [{"id": "OQ-01", "question": "What p95 latency SLA applies to batch invoice upload?", "impact": "performance", "decision_queue_id": "dq_01"}], "baseline_context": {"adopted": false, "scan_summary": null},
+  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE_WITH_CONCERNS"
 }
 ```
 
 ## Stop & Escalation Conditions
 
-- **3-strike rule:** After 3 failed attempts to extract a coherent structure from contradictory or malformed input, STOP and call `inbox_send(kind="escalation", ...)` reporting `STATUS`, `REASON`, `ATTEMPTED`, and `RECOMMENDATION`.
+- **3-strike rule:** After 3 failed attempts to extract a coherent structure from contradictory or malformed input, STOP and follow the shared escalation protocol in `raildeck://playbook/operating-standard` via `inbox_send(kind=\"escalation\", ...)`.
 - **`BLOCKED`:** Sealed `00-environment` artifact is missing or unreadable, or input cannot be parsed.
 - **`NEEDS_CONTEXT`:** No operator brief or transcript was supplied, or contradictions block extracting core goals without clarification; queue ONE targeted request via `inbox_send(kind="question", ...)`.
 

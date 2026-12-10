@@ -21,7 +21,10 @@ function node(tag, attrs = {}, ...children) {
   return el;
 }
 
-const getRunId = () => document.body?.dataset?.runId || "";
+const getRunId = () => {
+  const r = (document.body?.dataset?.runId || "").trim();
+  return r && r !== "none" ? r : "";
+};
 
 function withRun(base, extra = {}) {
   const qs = new URLSearchParams();

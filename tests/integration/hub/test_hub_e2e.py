@@ -434,9 +434,15 @@ async def test_hub_no_501_semantic_dom_xss_freeze_and_approve_form(tmp_path: Pat
         assert "<img src=x" not in html_doc
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_doc
 
-        # Client JS updates revision on success and avoids fake ack on HTTP error.
-        assert "root.dataset.revision=" in html_doc
-        assert "ERR " in html_doc
+        # External deck-boot.js updates revision on success and avoids fake ack on HTTP error.
+        assert '<script type="module" src="/static/deck-boot.js"></script>' in html_doc
+        deck_js_resp = await hub.handle_http_request(
+            HttpRequest("GET", "/static/deck-boot.js", hdrs)
+        )
+        assert deck_js_resp.status_code == 200
+        deck_js = deck_js_resp.body.decode("utf-8")
+        assert "root.dataset.revision =" in deck_js
+        assert "ERR " in deck_js
 
         # No-Fake-Activity freeze when disconnected.
         proj_off, _ = build_projection(hub.db, run_id, connected=False)
@@ -550,9 +556,15 @@ async def test_hub_optional_studio3d_cutaway_integration(
         parser.feed(html_doc)
         assert parser.index_of_id("semantic-studio") < parser.index_of_tag("canvas")
         assert f'"/ws/events?run_id={run_id}"' in html_doc
-        assert 'getContext("webgl2"' in html_doc
-        assert "render2DIsometric" in html_doc
-        assert "function cullLabels(" in html_doc
+        assert '<script defer src="/api/studio3d/client/fallback.js"></script>' in html_doc
+        fb_resp = await hub.handle_http_request(
+            HttpRequest("GET", "/api/studio3d/client/fallback.js", hdrs)
+        )
+        assert fb_resp.status_code == 200
+        fb_js = fb_resp.body.decode("utf-8")
+        assert 'getContext("webgl2"' in fb_js
+        assert "render2DIsometric" in fb_js
+        assert "function cullLabels(" in fb_js
         assert "http://" not in html_doc and "https://" not in html_doc
         assert "DISCONNECTED — STUDIO FROZEN" in html_doc
 

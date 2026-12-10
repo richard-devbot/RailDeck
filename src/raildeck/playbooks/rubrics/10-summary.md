@@ -22,21 +22,15 @@ Independently audit `summary.json` and `PROJECT_SUMMARY.md` against the real exe
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.10-summary` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `summary.json`, `PROJECT_SUMMARY.md`, and referenced upstream stage artifacts.
-3. `get_evidence` / `inspect_evidence_view` — load `summary.json`, `PROJECT_SUMMARY.md`, `06-architecture`, `07-code`, `08-testing`, `09-deployment`.
-4. `list_outbox_events`, `list_attempts`, and `breaker_status` — count every `FAIL`, `BLOCKED`, retry, and breaker event for `real_failure_count`.
-5. `budget_summary` — cross-check cost/token telemetry against ledger data (or honest `null` with `reason`).
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.10-summary`, `verify_evidence` — verify `summary.json`, `PROJECT_SUMMARY.md`, and referenced upstream stage artifacts, and `get_evidence`/`inspect_evidence_view` — load `summary.json`, `PROJECT_SUMMARY.md`, `06-architecture`, `07-code`, `08-testing`, `09-deployment`). Stage-specific checks:
+- `list_outbox_events`, `list_attempts`, and `breaker_status` — count every `FAIL`, `BLOCKED`, retry, and breaker event for `real_failure_count`.
+- `budget_summary` — cross-check cost/token telemetry against ledger data (or honest `null` with `reason`).
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `summary.json` + `PROJECT_SUMMARY.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "10-summary"`, `built`, `architecture_decisions[]`, `open_risks[]`, `defect_analysis`, `next_steps[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `sum_commands_accurate` | Local run, test, deploy, and rollback commands in `PROJECT_SUMMARY.md` byte-match verified commands in `07-code`, `08-testing`, and `09-deployment`. | `HIGH` |
 | `sum_adr_fidelity` | `architecture_decisions[]` and reversal triggers agree with `06-architecture` (`system_design.json`). | `HIGH` |
 | `sum_defect_grounding` | Reconcile `defect_analysis.defects[]` against `list_outbox_events` and `list_attempts`; assert `len(defects) >= real_failure_count` and every entry cites a real ledger event. | `HIGH` |
@@ -59,17 +53,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; >3 missing upstream contracts -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; >3 missing upstream contracts -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "10-summary",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/10-summary",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["sum_defect_grounding: defects length=1 < real_failure_count=3 in list_attempts"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "10-summary", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/10-summary",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["sum_defect_grounding: defects length=1 < real_failure_count=3 in list_attempts"], "evidence_refs": ["ev_<64-hex>"]}
 ```

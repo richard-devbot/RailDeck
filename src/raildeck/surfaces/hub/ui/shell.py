@@ -150,8 +150,10 @@ def _fallback_os_summary(
         dict(p) if isinstance(p, Mapping) else {"gate_id": str(p), "reason": "Pending human review"}
         for p in pend_items
     ]
+    run_id = str(projection.get("run_id") or "")
+    has_run = bool(run_id and run_id != "none")
     return {
-        "run_id": str(projection.get("run_id") or "") or None,
+        "run_id": run_id if has_run else None,
         "needs_decision": {
             "pending_gates": pend_gates, "blocking_dor": [], "escalations": [],
             "proposed_skills": [], "total_count": len(pend_gates) + open_dor,
@@ -159,7 +161,7 @@ def _fallback_os_summary(
         "guardrails": {
             "cedar_rules_count": 0, "breaker_tripped": breaker, "sod_clean": True,
             "drift_findings_count": drift_n, "blast_radius": peak_blast_radius(projection),
-            "governance_packs": [], "armed_count": 8,
+            "governance_packs": [], "armed_count": 4 if has_run else 0,
         },
         "alerts": [],
         "charts": {"gate_rail": {"stages": stages, "gates": gates}},
@@ -259,9 +261,13 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
         extra={
             "runs": runs, "has_studio3d": has_studio3d, "csrf_hint": csrf_hint,
             "os_summary": os_summary, "approvals": approvals, "attestations": attestations,
-            "extra_scripts": ("/static/live-studio.js", "/static/charts-live.js"),
+            "extra_scripts": (
+                "/static/deck-boot.js",
+                "/static/live-studio.js",
+                "/static/charts-live.js",
+            ),
             "extra_css": _DECK_V11_CSS,
-            "include_deck_js": True,
+            "include_deck_js": False,
             "inline_boot_json": {
                 "run_id": run_id,
                 "last_outbox_seq": int(projection.get("last_outbox_seq", 0) or 0),

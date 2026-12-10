@@ -699,7 +699,13 @@ async def test_phase4_e2e_upgraded_web_ui_studio3d_and_cli_cold_start(tmp_path: 
         assert 'id="desk-inspector"' in s3d_html
         assert 'data-camera-mode="top-down"' in s3d_html
         assert 'id="studio3d-reset-view"' in s3d_html
-        assert "pointerdown" in s3d_html and "wheel" in s3d_html
+        assert '<script defer src="/api/studio3d/client/fallback.js"></script>' in s3d_html
+        fb_resp = await hub.handle_http_request(
+            HttpRequest("GET", "/api/studio3d/client/fallback.js", read_hdrs)
+        )
+        assert fb_resp.status_code == 200 and {b"pointerdown", b"wheel"}.issubset(
+            {t for t in (b"pointerdown", b"wheel") if t in fb_resp.body}
+        )
         assert s3d_html.index('id="semantic-studio"') < s3d_html.index("<canvas")
         assert '<script>alert("xss")</script>' not in s3d_html
 

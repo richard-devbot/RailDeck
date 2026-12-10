@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import json
 import secrets
 import sqlite3
 from decimal import Decimal
@@ -30,8 +28,13 @@ from raildeck.kernel.tasks import (
     TaskNotFoundError,
     TaskStore,
 )
-from raildeck.surfaces.hub.projection import load_attestations, resolve_latest_run_id
+from raildeck.surfaces.hub.projection import derive_chronological_pending_gates, load_attestations
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, json_response
+from raildeck.surfaces.hub.routes._agents_trace import (
+    _route_agents_trace,
+    honest_cost,
+    resolve_target_run,
+)
 from raildeck.surfaces.hub.ui.stage_meta import GATE_BY_ID, resolve_stage_info, stage_to_dict
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -67,17 +70,6 @@ def _safe_scalar(db: KernelDatabase, sql: str, params: tuple[Any, ...] = ()) -> 
     except sqlite3.OperationalError:
         return 0
     return 0 if row is None or row[0] is None else int(row[0])
-
-
-def _honest_cost(priced: Decimal | None, has_unpriced: bool) -> str:
-    return "unpriced" if priced is None else (f"${priced:.4f} (+unpriced)" if has_unpriced else f"${priced:.4f}")  # noqa: E501
-
-
-def _resolve_target_run(db: KernelDatabase, requested: str | None) -> tuple[str | None, bool]:
-    if requested and requested.strip():
-        rid = requested.strip()
-        return (rid, db.query_one("SELECT 1 FROM runs WHERE run_id = ?", (rid,)) is None)
-    return resolve_latest_run_id(db), False
 
 
 def _has_sod_conflict(approvals: list[Approval]) -> bool:
@@ -126,14 +118,15 @@ def read_metering_summary(db: KernelDatabase, run_id: str | None) -> dict[str, A
     for r in rows:
         in_t, out_t = in_t + int(r["input_tokens"]), out_t + int(r["output_tokens"])
         c = db_to_decimal(r["cost_usd"])
-        if c is None:
-            u_n += 1
-        else:
-            p_n, total_c = p_n + 1, (c if total_c is None else total_c + c)
+        u_n, p_n, total_c = (
+            (u_n + 1, p_n, total_c)
+            if c is None
+            else (u_n, p_n + 1, c if total_c is None else total_c + c)
+        )
     return {
         "initialized": True, "total_events": p_n + u_n, "priced_events": p_n,
         "unpriced_events": u_n, "priced_cost_usd": None if total_c is None else str(total_c),
-        "cost_display": _honest_cost(total_c, u_n > 0), "total_input_tokens": in_t,
+        "cost_display": honest_cost(total_c, u_n > 0), "total_input_tokens": in_t,
         "total_output_tokens": out_t, "trigger_immutable": True,
         "high_water_utc": None if hw is None else str(hw["high_water_utc"]),
     }
@@ -191,27 +184,24 @@ def collect_pending_gates(db: KernelDatabase, run_id: str) -> list[dict[str, Any
     """Collect pending human gates from outbox events, `input_required`, & active gate tasks."""
     store = TaskStore(db)
     run, tasks = store.get_run(run_id), store.list_tasks(run_id)
-    resolved = {a.gate_id for a in ApprovalStore(db).list_approvals(run_id)}
+    approvals = ApprovalStore(db).list_approvals(run_id)
+    events = OutboxStore(db).list_events(run_id, after_seq=0, limit=5_000)
     facts = {
         "run_id": run.run_id, "revision": run.revision, "stage": run.stage,
         "spec_digest": run.spec_digest, "isolation_tier": run.isolation_tier.value,
         "autonomy_level": run.autonomy_level.value,
     }
     pending: dict[str, dict[str, Any]] = {}
-    for ev in OutboxStore(db).list_events(run_id, after_seq=0, limit=5_000):
-        gate = ev.payload.get("gate_id")
-        if not isinstance(gate, str) or not gate:
-            continue
-        if ev.event_type == "approval.input_required":
-            if not _is_gate_resolved(gate, resolved) and gate not in pending:
-                pending[gate] = _gate_entry(gate, facts, {
-                    "reason": ev.payload.get("reason") or "", "task_id": ev.task_id,
-                    "artifact_digest": ev.payload.get("artifact_digest") or run.spec_digest,
-                    "requested_by": ev.actor, "requested_at": ev.occurred_at.isoformat(),
-                    "source": "outbox_event",
-                })
-        elif ev.event_type == "approval.recorded":
-            pending.pop(gate, None)
+    for item in derive_chronological_pending_gates(events, approvals):
+        gid = str(item["gate_id"])
+        pending[gid] = _gate_entry(gid, facts, {
+            "stage_id": item["stage"] or "", "reason": item["reason"], "task_id": item["task_id"],
+            "artifact_digest": item["artifact_digest"] or run.spec_digest,
+            "requested_by": item["actor"], "requested_at": item["occurred_at_iso"],
+            "source": "outbox_event",
+        })
+    latest_dec = {a.gate_id: a.decision for a in approvals}
+    resolved = {g for g, d in latest_dec.items() if d == "approved" and g not in pending}
     for t in tasks:
         si = resolve_stage_info(t.stage, t.role.value)
         if t.state is TaskState.INPUT_REQUIRED:
@@ -258,151 +248,6 @@ def _route_runs(hub: Any, _req: HttpRequest) -> HttpResponse:
     return json_response({"count": len(items), "latest_run_id": latest, "runs": items}, headers=_NO_STORE)  # noqa: E501
 
 
-def _attempt_dict(row: sqlite3.Row) -> dict[str, Any]:
-    cost, in_t, out_t = db_to_decimal(row["cost_usd"]), int(row["input_tokens"]), int(row["output_tokens"])  # noqa: E501
-    return {
-        "attempt_id": str(row["attempt_id"]), "fencing_epoch": int(row["fencing_epoch"]),
-        "infra_retry_count": int(row["infra_retry_count"]),
-        "content_attempt_count": int(row["content_attempt_count"]),
-        "agent_exec_ms": int(row["agent_exec_ms"]), "human_wait_ms": int(row["human_wait_ms"]),
-        "input_tokens": in_t, "output_tokens": out_t, "total_tokens": in_t + out_t,
-        "cost_usd": None if cost is None else str(cost),
-        "cost_display": "unpriced" if cost is None else f"${cost:.4f}",
-        "verdict": None if row["verdict"] is None else str(row["verdict"]),
-        "failure_signature": row["failure_signature"],
-        "started_at": str(row["started_at"]), "finished_at": row["finished_at"],
-    }
-
-
-def _agg_budget(rows: list[sqlite3.Row]) -> dict[str, Any]:
-    priced: Decimal | None = None
-    unp = in_t = out_t = ex_ms = wt_ms = 0
-    for row in rows:
-        c = db_to_decimal(row["cost_usd"])
-        unp, priced = (unp + 1, priced) if c is None else (unp, c if priced is None else priced + c)
-        in_t, out_t = in_t + int(row["input_tokens"]), out_t + int(row["output_tokens"])
-        ex_ms, wt_ms = ex_ms + int(row["agent_exec_ms"]), wt_ms + int(row["human_wait_ms"])
-    return {
-        "priced_cost_usd": None if priced is None else str(priced),
-        "cost_display": _honest_cost(priced, unp > 0), "has_unpriced": unp > 0,
-        "unpriced_entries": unp, "input_tokens": in_t, "output_tokens": out_t,
-        "total_tokens": in_t + out_t, "agent_exec_ms": ex_ms, "human_wait_ms": wt_ms,
-        "entry_count": len(rows),
-    }
-
-
-def _load_task_evidence(
-    db: KernelDatabase, run_id: str
-) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
-    rows = db.query_all(
-        "SELECT evidence_id, sha256_hex, byte_length, kind, metadata_json, created_at "
-        "FROM evidence_index WHERE run_id = ? ORDER BY created_at DESC LIMIT 200", (run_id,),
-    )
-    by_task: dict[str, list[dict[str, Any]]] = {}
-    run_ev: list[dict[str, Any]] = []
-    for row in rows:
-        meta: Any = {}
-        with contextlib.suppress(ValueError):
-            meta = json.loads(str(row["metadata_json"]))
-        entry = {"evidence_id": str(row["evidence_id"]), "sha256_hex": str(row["sha256_hex"]), "byte_length": int(row["byte_length"]), "kind": str(row["kind"]), "created_at": str(row["created_at"])}  # noqa: E501
-        tid = meta.get("task_id") if isinstance(meta, dict) else None
-        (by_task.setdefault(tid, []) if isinstance(tid, str) and tid else run_ev).append(entry)
-    return by_task, run_ev
-
-
-def _task_events_and_whispers(
-    db: KernelDatabase, rid: str, tid: str, redactor: SecretRedactor
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    evt_rows = db.query_all(
-        "SELECT seq, event_id, event_type, actor, payload_json, occurred_at FROM outbox "
-        "WHERE run_id = ? AND task_id = ? ORDER BY seq DESC LIMIT 15", (rid, tid),
-    )
-    events: list[dict[str, Any]] = []
-    for ev in reversed(evt_rows):
-        pl: Any = {}
-        with contextlib.suppress(ValueError):
-            pl = json.loads(str(ev["payload_json"]))
-        clean_pl, _ = redactor.redact_data(pl)
-        events.append({"seq": int(ev["seq"]), "event_id": str(ev["event_id"]), "event_type": str(ev["event_type"]), "actor": str(ev["actor"]), "payload": clean_pl, "occurred_at": str(ev["occurred_at"])})  # noqa: E501
-    msg_rows = db.query_all(
-        "SELECT message_id, sender, recipient, direction, kind, body, created_at, acked_at "
-        "FROM inbox WHERE run_id=? AND (recipient=? OR sender=?) ORDER BY created_at ASC LIMIT 20",
-        (rid, tid, tid),
-    )
-    whispers = [{"message_id": str(m["message_id"]), "sender": str(m["sender"]), "recipient": str(m["recipient"]), "direction": str(m["direction"]), "kind": str(m["kind"]), "body": redactor.redact(str(m["body"])), "created_at": str(m["created_at"]), "acked_at": m["acked_at"]} for m in msg_rows]  # noqa: E501
-    return events, whispers
-
-
-def _build_trace_item(
-    db: KernelDatabase, tr: sqlite3.Row,
-    ev_by_task: dict[str, list[dict[str, Any]]], redactor: SecretRedactor,
-) -> dict[str, Any]:
-    tid, rid = str(tr["task_id"]), str(tr["run_id"])
-    atts = [_attempt_dict(a) for a in db.query_all(
-        "SELECT * FROM attempts WHERE task_id = ? ORDER BY started_at ASC, rowid ASC", (tid,)
-    )]
-    buds = db.query_all("SELECT * FROM budget_entries WHERE run_id=? AND task_id=?", (rid, tid))
-    events, whispers = _task_events_and_whispers(db, rid, tid, redactor)
-    si = resolve_stage_info(str(tr["stage"]), str(tr["role"]))
-    return {
-        "task_id": tid, "run_id": rid, "stage": str(tr["stage"]), "stage_title": si.title,
-        "persona": si.persona, "mission_id": si.mission_id, "role": str(tr["role"]),
-        "title": str(tr["title"]), "state": str(tr["state"]),
-        "depends_on": json.loads(str(tr["depends_on_json"])), "lease_owner": tr["lease_owner"],
-        "fencing_epoch": int(tr["fencing_epoch"]), "revision": int(tr["revision"]),
-        "max_content_attempts": int(tr["max_content_attempts"]),
-        "max_infra_retries": int(tr["max_infra_retries"]), "created_at": str(tr["created_at"]),
-        "updated_at": str(tr["updated_at"]), "attempts": atts, "attempt_count": len(atts),
-        "latest_verdict": atts[-1]["verdict"] if atts else None, "budget": _agg_budget(buds),
-        "outbox_events": events, "whispers": whispers, "evidence": ev_by_task.get(tid, []),
-    }
-
-
-def _summarize_trace(items: list[dict[str, Any]]) -> dict[str, Any]:
-    priced: Decimal | None = None
-    unp = in_t = out_t = ex_ms = wt_ms = att_n = 0
-    verdicts: dict[str, int] = {}
-    for it in items:
-        att_n += int(it["attempt_count"])
-        for a in it["attempts"]:
-            if isinstance(a.get("verdict"), str) and a["verdict"]:
-                verdicts[a["verdict"]] = verdicts.get(a["verdict"], 0) + 1
-        b = it["budget"]
-        if b["priced_cost_usd"] is not None:
-            val = Decimal(str(b["priced_cost_usd"]))
-            priced = val if priced is None else priced + val
-        unp, in_t, out_t = unp + int(b["unpriced_entries"]), in_t + int(b["input_tokens"]), out_t + int(b["output_tokens"])  # noqa: E501
-        ex_ms, wt_ms = ex_ms + int(b["agent_exec_ms"]), wt_ms + int(b["human_wait_ms"])
-    return {
-        "task_count": len(items), "attempt_count": att_n, "total_input_tokens": in_t,
-        "total_output_tokens": out_t, "total_tokens": in_t + out_t,
-        "priced_cost_usd": None if priced is None else str(priced), "unpriced_entries": unp,
-        "cost_display": _honest_cost(priced, unp > 0), "agent_exec_ms": ex_ms,
-        "human_wait_ms": wt_ms, "verdict_counts": verdicts,
-    }
-
-
-def _route_agents_trace(hub: Any, req: HttpRequest) -> HttpResponse:
-    run_id, missing = _resolve_target_run(hub.db, req.query_one("run_id"))
-    if missing:
-        return json_response({"error": f"Run not found: {run_id}"}, status=404)
-    st_f, rl_f = (req.query_one("stage") or "").strip() or None, (req.query_one("role") or "").strip() or None  # noqa: E501
-    if run_id is None:
-        return json_response({"run_id": None, "filters": {"stage": st_f, "role": rl_f}, "summary": _summarize_trace([]), "agents": [], "run_evidence": []}, headers=_NO_STORE)  # noqa: E501
-    clauses, params = ["run_id = ?"], [run_id]
-    if st_f:
-        clauses.append("stage = ?")
-        params.append(st_f)
-    if rl_f:
-        clauses.append("role = ?")
-        params.append(rl_f)
-    sql = f"SELECT * FROM tasks WHERE {' AND '.join(clauses)} ORDER BY created_at ASC, task_id ASC"
-    ev_by_task, run_ev = _load_task_evidence(hub.db, run_id)
-    redactor = SecretRedactor()
-    agents = [_build_trace_item(hub.db, r, ev_by_task, redactor) for r in hub.db.query_all(sql, tuple(params))]  # noqa: E501
-    return json_response({"run_id": run_id, "filters": {"stage": st_f, "role": rl_f}, "summary": _summarize_trace(agents), "agents": agents, "run_evidence": run_ev}, headers=_NO_STORE)  # noqa: E501
-
-
 def _empty_overview(atts: int, verified: int, okf_c: tuple[int, int]) -> dict[str, Any]:
     return {
         "run_id": None,
@@ -423,7 +268,7 @@ def _empty_overview(atts: int, verified: int, okf_c: tuple[int, int]) -> dict[st
 
 
 def _route_metrics_overview(hub: Any, req: HttpRequest) -> HttpResponse:
-    run_id, missing = _resolve_target_run(hub.db, req.query_one("run_id"))
+    run_id, missing = resolve_target_run(hub.db, req.query_one("run_id"))
     if missing:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
     atts = load_attestations(hub.workspace_root)
@@ -487,7 +332,7 @@ def _inbox_dict(m: InboxMessage, redactor: SecretRedactor) -> dict[str, Any]:
 
 
 def _route_inbox_list(hub: Any, req: HttpRequest) -> HttpResponse:
-    run_id, missing = _resolve_target_run(hub.db, req.query_one("run_id"))
+    run_id, missing = resolve_target_run(hub.db, req.query_one("run_id"))
     if missing:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
     if run_id is None:
@@ -495,11 +340,8 @@ def _route_inbox_list(hub: Any, req: HttpRequest) -> HttpResponse:
     direction = (req.query_one("direction") or "").strip() or None
     only_unacked = (req.query_one("only_unacked") or "").strip().lower() in _TRUE_TOKENS
     redactor = SecretRedactor()
-    items = [
-        _inbox_dict(m, redactor)
-        for m in InboxStore(hub.db).list_messages(run_id, direction=direction)
-        if not (only_unacked and m.acked_at is not None)
-    ]
+    msgs = InboxStore(hub.db).list_messages(run_id, direction=direction)
+    items = [_inbox_dict(m, redactor) for m in msgs if not (only_unacked and m.acked_at is not None)]  # noqa: E501
     esc = [m for m in items if m["direction"] == "agent_to_manager" and not m["acked"]]
     wh = [m for m in items if m["direction"] == "manager_to_agent"]
     return json_response({

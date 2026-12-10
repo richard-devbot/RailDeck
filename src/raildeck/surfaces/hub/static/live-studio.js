@@ -9,7 +9,6 @@ const FEED_CAP = 80;
 const DENSITY_MIN_BUCKET_PX = 26;
 const DENSITY_MIN_BUCKETS = 6;
 const DENSITY_MAX_BUCKETS = 16;
-const APPROVE_KEY = "rdk_approve_token";
 const GATE_STATES = new Set(["locked", "pending", "unlocked", "rejected"]);
 const STATE_BEACON = {
   running: ["Working", "var(--cy,#38bdf8)"], leased: ["Working", "var(--cy,#38bdf8)"],
@@ -254,33 +253,13 @@ function wireDeskInspector(runId) {
   });
 }
 
-function wireDorForm(runId, csrfHint) {
-  const form = $("dor-answer-form");
-  if (!form || form.dataset.wired) return;
-  form.dataset.wired = "1";
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form), headers = { "Content-Type": "application/json" }, tok = sessionStorage.getItem(APPROVE_KEY);
-    if (tok) headers["X-Raildeck-Approve-Token"] = tok;
-    if (csrfHint) headers["X-Raildeck-CSRF"] = csrfHint;
-    const res = await fetch("/api/decisions/answer", {
-      method: "POST", headers,
-      body: JSON.stringify({ run_id: runId, question_id: String(fd.get("question_id") || ""), answer: String(fd.get("answer") || "") }),
-    });
-    if (res.status === 401 || res.status === 403) {
-      if (res.status === 403) sessionStorage.removeItem(APPROVE_KEY);
-      $("approver-modal")?.showModal();
-      return;
-    }
-    if (res.ok) { form.reset(); refreshOps(runId); refreshOverview(runId); }
-  });
-}
-
 export function initLiveStudio() {
   const root = $("raildeck-app");
   if (!root || window.__RDK_LIVE_STUDIO__) return;
   window.__RDK_LIVE_STUDIO__ = true;
-  const runId = root.dataset.runId || "", feedState = { events: [], selectedBucket: null };
+  const rawRid = (root.dataset.runId || "").trim();
+  const runId = rawRid && rawRid !== "none" ? rawRid : "";
+  const feedState = { events: [], selectedBucket: null };
   let lastBeat = Date.now(), ws = null, frozen = root.dataset.frozen === "true", syncTimer = null;
   const setFrozen = (isFrozen, why) => {
     frozen = Boolean(isFrozen);
@@ -302,7 +281,8 @@ export function initLiveStudio() {
   const connect = () => {
     if (typeof WebSocket === "undefined") { setFrozen(true, "no-ws"); return; }
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    try { ws = new WebSocket(`${proto}//${location.host}/ws/events?run_id=${encodeURIComponent(runId)}`); }
+    const wsUrl = runId ? `${proto}//${location.host}/ws/events?run_id=${encodeURIComponent(runId)}` : `${proto}//${location.host}/ws/events`;
+    try { ws = new WebSocket(wsUrl); }
     catch (_) { setFrozen(true, "offline"); return; }
     ws.onopen = () => { lastBeat = Date.now(); setFrozen(false, ""); syncProjection(); };
     ws.onmessage = (ev) => {
@@ -319,7 +299,6 @@ export function initLiveStudio() {
     ws.onerror = () => setFrozen(true, "error");
     ws.onclose = () => { setFrozen(true, "closed"); setTimeout(connect, RECONNECT_MS); };
   };
-  wireDorForm(runId, root.dataset.csrfHint || "");
   wireDeskInspector(runId);
   setInterval(() => { if (ws?.readyState === 1 && Date.now() - lastBeat > HEARTBEAT_STALE_MS) setFrozen(true, "stale"); }, 5000);
   connect();

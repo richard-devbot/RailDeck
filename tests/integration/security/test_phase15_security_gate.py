@@ -69,7 +69,7 @@ from raildeck.surfaces.hub.routes import HttpRequest
 from raildeck.surfaces.hub.server import HubServer
 from raildeck.surfaces.mcp.server import RaildeckMcpServer, StreamableHttpApp
 
-pytestmark = pytest.mark.live
+pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 

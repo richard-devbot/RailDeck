@@ -22,21 +22,15 @@ Independently audit `transcript.json` against the sealed operator brief or raw t
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading any builder claim:
-
-1. `validate_profile` — fetch `validator.01-transcript` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify cryptographic integrity of `transcript.json` and every upstream source blob in `evidence_refs[]`.
-3. `get_evidence` / `inspect_evidence_view` — read the raw operator brief/transcript and `00-environment` output in full (page large briefs by byte offset).
-4. `inbox_list` — verify every `decision_queue_id` referenced in `open_questions[]` exists as a real inbox entry.
-5. `list_attempts` — confirm prior failed extraction attempts did not silently produce a fabricated transcript instead of `NEEDS_CONTEXT`.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.01-transcript`, `verify_evidence` — verify cryptographic integrity of `transcript.json` and every upstream source blob in `evidence_refs[]`, and `get_evidence`/`inspect_evidence_view` — read the raw operator brief/transcript and `00-environment` output in full (page large briefs by byte offset)). Stage-specific checks:
+- `inbox_list` — verify every `decision_queue_id` referenced in `open_questions[]` exists as a real inbox entry.
+- `list_attempts` — confirm prior failed extraction attempts did not silently produce a fabricated transcript instead of `NEEDS_CONTEXT`.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm `raildeck://playbook/rubric/01-transcript` loaded under an authorized checker role with matching SHA-256 digest. | `CRITICAL` |
 | `output_contract` | Confirm `transcript.json` parses as valid JSON with non-empty `summary`, `evidence_refs[]`, `stage_id == "01-transcript"`, `project_name`, `goals[]`, `stakeholders[]`, and `constraints`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]` IDs; reject missing, unverifiable, or tampered `ev_<64-hex>` blobs. | `CRITICAL` |
 | `tr_source_grounding` | Compare 100% of `decisions_made[]`, `goals[]`, and `constraints` against raw input from `get_evidence`; confirm each `source_ref` maps to verbatim source text. | `HIGH` |
 | `tr_ambiguity_preservation` | Inspect raw input for undefined SLAs, roles, budgets, or compliance scope; confirm conflicts appear in `open_questions[]` instead of invented `decisions_made[]`. | `HIGH` |
 | `tr_dor_escalation` | Cross-check every `decision_queue_id` in `open_questions[]` against `inbox_list`; verify blocking scope, compliance, or stack gaps are queued. | `MEDIUM` |
@@ -59,27 +53,9 @@ Execute these read-only MCP calls before grading any builder claim:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check evaluates to `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. Any `CRITICAL` failure -> `verdict="fail"` with retry_recommendation="block"; any `HIGH` failure or `>= 3` `MEDIUM` failures -> `verdict="fail"` with retry_recommendation="retry_builder"; unresolved operator ambiguity requiring human input -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH` failures, `< 3` `MEDIUM` findings, and zero `UNAVAILABLE` checks -> `verdict="pass"` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; unresolved operator ambiguity requiring human input -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "01-transcript",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/01-transcript",
-  "checks": [
-    {
-      "name": "rubric_loaded",
-      "verdict": "pass",
-      "detail": "Loaded rubric sha256 verified"
-    }
-  ],
-  "issues": [
-    "tr_source_grounding: decisions_made[2] has no verbatim match in raw brief ev_<64-hex>"
-  ],
-  "evidence_refs": [
-    "ev_<64-hex>"
-  ]
-}
+{"stage_id": "01-transcript", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/01-transcript",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Loaded rubric sha256 verified"}], "issues": ["tr_source_grounding: decisions_made[2] has no verbatim match in raw brief ev_<64-hex>"], "evidence_refs": ["ev_<64-hex>"]}
 ```

@@ -4,8 +4,9 @@
  * posting with X-Raildeck-Approve-Token to POST /api/workspace/comment.
  */
 
+import { getAuthHeaders } from "/static/ui-behaviors.js";
+
 const TOKEN_KEY = "rdk_approve_token";
-const THEME_KEY = "rdk_theme";
 const HUNK_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 function el(tag, attrs = {}, ...children) {
@@ -54,13 +55,14 @@ export function parseUnifiedDiff(diffText) {
 }
 
 const getStored = (k, fb = "") => { try { return sessionStorage.getItem(k) || fb; } catch { return fb; } };
-const setStored = (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* restricted */ } };
 
 export function initWorkspacePanel(root = document.getElementById("raildeck-workspace")) {
   if (!root) return null;
+  const rawRid = (root.dataset.runId || "").trim();
   const state = {
-    runId: root.dataset.runId || "",
-    csrfHint: root.dataset.csrfHint || "",
+    runId: rawRid && rawRid !== "none" ? rawRid : "",
+    csrfHint: document.querySelector('meta[name="rdk-csrf-hint"]')?.getAttribute("content")
+      || document.body?.dataset?.csrfHint || root.dataset.csrfHint || "",
     activePath: "",
     mode: "diff",
     staged: false,
@@ -92,51 +94,19 @@ export function initWorkspacePanel(root = document.getElementById("raildeck-work
   };
 
   const authHeaders = (json = false) => {
-    const hdrs = json ? { "Content-Type": "application/json" } : {};
-    const token = getStored(TOKEN_KEY);
-    if (token) hdrs["X-Raildeck-Approve-Token"] = token;
-    if (state.csrfHint) hdrs["X-Raildeck-CSRF"] = state.csrfHint;
+    const hdrs = getAuthHeaders();
+    if (!json) delete hdrs["Content-Type"];
+    if (!hdrs["X-Raildeck-Approve-Token"]) {
+      const token = getStored(TOKEN_KEY);
+      if (token) hdrs["X-Raildeck-Approve-Token"] = token;
+    }
+    if (!hdrs["X-Raildeck-CSRF"]) {
+      const csrf = document.querySelector('meta[name="rdk-csrf-hint"]')?.getAttribute("content")
+        || document.body?.dataset?.csrfHint || state.csrfHint || root.dataset.csrfHint || "";
+      if (csrf) hdrs["X-Raildeck-CSRF"] = csrf;
+    }
     return hdrs;
   };
-
-  function wireThemeAndApprover() {
-    const docEl = document.documentElement;
-    const themeBtn = byId("theme-toggle");
-    const applyTheme = (t) => {
-      const light = t === "light";
-      docEl.dataset.theme = light ? "light" : "dark";
-      setStored(THEME_KEY, docEl.dataset.theme);
-      if (themeBtn) {
-        themeBtn.textContent = light ? "Dark" : "Light";
-        themeBtn.setAttribute("aria-pressed", String(light));
-      }
-    };
-    applyTheme(getStored(THEME_KEY, "dark"));
-    themeBtn?.addEventListener("click", () => applyTheme(docEl.dataset.theme === "light" ? "dark" : "light"));
-
-    byId("unlock-approver-btn")?.addEventListener("click", () => approverModal?.showModal());
-    byId("close-approver-btn")?.addEventListener("click", () => approverModal?.close());
-    const form = byId("approver-unlock-form"), msgEl = byId("approver-status");
-    form?.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(form);
-      const res = await fetch("/api/approver-session", {
-        method: "POST",
-        headers: authHeaders(true),
-        body: JSON.stringify({
-          principal_id: String(fd.get("principal_id") || ""),
-          secret: String(fd.get("secret") || ""),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.token) {
-        setStored(TOKEN_KEY, String(data.token));
-        if (msgEl) msgEl.textContent = "Approver unlocked (30m).";
-        approverModal?.close();
-        setStatus("Approver ready");
-      } else if (msgEl) msgEl.textContent = String(data.error || `Unlock failed (${res.status})`);
-    });
-  }
 
   function renderSidebarComments() {
     if (!commentsListEl) return;
@@ -281,7 +251,6 @@ export function initWorkspacePanel(root = document.getElementById("raildeck-work
   const stagedToggle = byId("ws-staged-toggle");
   stagedToggle?.addEventListener("change", () => { state.staged = Boolean(stagedToggle.checked); void loadDiff(state.activePath); });
 
-  wireThemeAndApprover();
   renderSidebarComments();
   renderViewer();
   return state;

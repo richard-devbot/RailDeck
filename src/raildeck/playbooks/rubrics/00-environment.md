@@ -22,21 +22,15 @@ Independently verify `environment_report.json` before `G0` opens. Confirm `rubri
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading any builder claim:
-
-1. `validate_profile` — fetch `validator.00-environment` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify cryptographic integrity of every `ev_<64-hex>` ID listed in `evidence_refs[]`.
-3. `get_evidence` / `inspect_evidence_view` — pull `environment_report.json` and raw stdout blobs from probe commands (page over-budget blobs by byte offset).
-4. `inbox_list` — inspect queued `setup_needs[]` decisions and confirm stage-gated routing without over-blocking `01-transcript`.
-5. `run_summary` — confirm run mode provenance (`greenfield`, `brownfield`, or `feature`) and adoption baseline metadata.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.00-environment`, `verify_evidence` — verify cryptographic integrity of every `ev_<64-hex>` ID listed in `evidence_refs[]`, and `get_evidence`/`inspect_evidence_view` — pull `environment_report.json` and raw stdout blobs from probe commands (page over-budget blobs by byte offset)). Stage-specific checks:
+- `inbox_list` — inspect queued `setup_needs[]` decisions and confirm stage-gated routing without over-blocking `01-transcript`.
+- `run_summary` — confirm run mode provenance (`greenfield`, `brownfield`, or `feature`) and adoption baseline metadata.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm `raildeck://playbook/rubric/00-environment` loaded under an authorized checker role with matching SHA-256 digest. | `CRITICAL` |
 | `output_contract` | Confirm `environment_report.json` parses as valid JSON with non-empty `summary`, `evidence_refs[]`, `stage_id == "00-environment"`, and boolean `pipeline_ready`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]` IDs; reject missing, malformed, or tampered `ev_<64-hex>` blobs. | `CRITICAL` |
 | `env_real_versions` | For 100% of tools marked `available: true`, confirm the reported version string appears verbatim in sealed probe stdout retrieved via `get_evidence`. | `HIGH` |
 | `env_no_secret_leak` | Regex-scan the entire `environment_report.json` (`env_vars`, `fallbacks`, `user_preferences`, `run_mode_evidence`) for raw credentials or tokens; allow presence booleans only. | `CRITICAL` |
 | `env_run_mode_evidenced` | Confirm `run_mode` is `greenfield`, `brownfield`, or `feature`, `run_mode_evidence[]` is non-empty, and `git.head_sha` equals host `git rev-parse HEAD`. | `HIGH` |
@@ -60,27 +54,9 @@ Execute these read-only MCP calls before grading any builder claim:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check evaluates to `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. Any `CRITICAL` failure -> `verdict="fail"` with retry_recommendation="block"; any `HIGH` failure or `>= 3` `MEDIUM` failures -> `verdict="fail"` with retry_recommendation="retry_builder"; ambiguous operator environment policy -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH` failures, `< 3` `MEDIUM` findings, and zero `UNAVAILABLE` checks -> `verdict="pass"` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; ambiguous operator environment policy -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "00-environment",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/00-environment",
-  "checks": [
-    {
-      "name": "rubric_loaded",
-      "verdict": "pass",
-      "detail": "Loaded rubric sha256 verified"
-    }
-  ],
-  "issues": [
-    "env_real_versions: python version 3.12.0 absent from ev_<64-hex> stdout"
-  ],
-  "evidence_refs": [
-    "ev_<64-hex>"
-  ]
-}
+{"stage_id": "00-environment", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/00-environment",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Loaded rubric sha256 verified"}], "issues": ["env_real_versions: python version 3.12.0 absent from ev_<64-hex> stdout"], "evidence_refs": ["ev_<64-hex>"]}
 ```

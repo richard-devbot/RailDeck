@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any
 
 from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
@@ -33,74 +34,9 @@ TIMELINE_EXTRA_CSS = "".join(
     )
 )
 
-TIMELINE_JS = "".join(
-    (
-        "(function(){const bootEl=document.getElementById('rdk-timeline-boot');",
-        "if(!bootEl)return;let boot={};try{boot=JSON.parse(bootEl.textContent||'{}');}catch(_e){}",
-        "const nodes=Array.isArray(boot.checkpoints)?boot.checkpoints:[];",
-        "const runId=String(boot.run_id||''),csrfHint=String(boot.csrf_hint||'');",
-        "const scrubber=document.getElementById('timeline-scrubber');",
-        "const readout=document.getElementById('scrubber-readout');",
-        "const cpInput=document.getElementById('fork-checkpoint-id');",
-        "const filesEl=document.getElementById('timeline-files');",
-        "const diffsEl=document.getElementById('timeline-diffs');",
-        "const metaEl=document.getElementById('selected-checkpoint-meta');",
-        "const forkForm=document.getElementById('timeline-fork-form');",
-        "const forkStatus=document.getElementById('fork-status');",
-        "const TOKEN_KEY='rdk_approve_token';",
-        "function authHeaders(){const h={'Content-Type':'application/json'};",
-        "const t=window.sessionStorage.getItem(TOKEN_KEY)||'';",
-        "if(t)h['X-Raildeck-Approve-Token']=t;if(csrfHint)h['X-Raildeck-CSRF']=csrfHint;",
-        "return h;}",
-        "function renderDetails(insp){if(!insp||!insp.node)return;const n=insp.node;",
-        "if(cpInput)cpInput.value=String(n.checkpoint_id||'');",
-        "if(readout)readout.textContent='Step '+n.step_seq+' — '+String(n.label||n.checkpoint_id);",
-        "if(metaEl){metaEl.textContent='';const pill=document.createElement('span');",
-        "pill.className=insp.verified?'pill pill-ok':'pill pill-critical';",
-        "pill.textContent=insp.verified?'SHA-256 Verified':'Integrity Mismatch';",
-        "const dig=document.createElement('span');dig.className='pill mono';",
-        "dig.textContent=String(n.tree_digest||'');",
-        "const st=document.createElement('span');st.className='pill pill-tier';",
-        "st.textContent=String(n.strategy||'');metaEl.append(pill,dig,st);}",
-        "if(filesEl){filesEl.textContent='';(insp.files||[]).forEach(function(f){",
-        "const li=document.createElement('li');li.className='file-item mono';",
-        "li.textContent=String(f);filesEl.appendChild(li);});}",
-        "if(diffsEl){diffsEl.textContent='';const ds=insp.diffs||[];",
-        "if(!ds.length){const p=document.createElement('p');p.className='muted';",
-        "p.textContent='No file changes from parent checkpoint.';diffsEl.appendChild(p);return;}",
-        "ds.forEach(function(d){const art=document.createElement('article');",
-        "art.className='diff-card';const top=document.createElement('div');",
-        "top.className='receipt-top';const nm=document.createElement('strong');",
-        "nm.className='mono';nm.textContent=String(d.path||'');",
-        "const b=document.createElement('span');b.className='pill pill-tier';",
-        "b.textContent=String(d.status||'');top.append(nm,b);",
-        "const pre=document.createElement('pre');pre.className='diff-block mono';",
-        "pre.textContent=String(d.unified_diff||'');art.append(top,pre);",
-        "diffsEl.appendChild(art);});}}",
-        "async function selectIdx(idx){const node=nodes[idx];if(!node)return;",
-        "if(scrubber)scrubber.value=String(idx);",
-        "document.querySelectorAll('.step-chip').forEach(function(btn){",
-        "btn.dataset.selected=btn.dataset.stepIndex===String(idx)?'true':'false';});",
-        "const u='/api/timeline?run_id='+encodeURIComponent(runId)+'&checkpoint_id='+",
-        "encodeURIComponent(String(node.checkpoint_id||''));",
-        "const r=await fetch(u,{headers:authHeaders()});",
-        "if(!r.ok)return;const data=await r.json().catch(function(){return null;});",
-        "if(data&&data.selected)renderDetails(data.selected);}",
-        "if(scrubber)scrubber.addEventListener('input',function(){",
-        "selectIdx(Number(scrubber.value||'0'));});",
-        "document.querySelectorAll('.step-chip').forEach(function(btn){",
-        "btn.addEventListener('click',function(){",
-        "selectIdx(Number(btn.dataset.stepIndex||'0'));});});",
-        "if(forkForm)forkForm.addEventListener('submit',async function(ev){",
-        "ev.preventDefault();const fd=new FormData(forkForm);const payload={};",
-        "fd.forEach(function(v,k){payload[k]=String(v);});",
-        "const r=await fetch('/api/timeline/fork',{method:'POST',headers:authHeaders(),",
-        "body:JSON.stringify(payload)});const d=await r.json().catch(function(){return {};});",
-        "if(forkStatus)forkStatus.textContent=r.ok&&d.fork?",
-        "'Forked '+d.fork.new_run_id+' at '+d.fork.fork_workspace_dir:",
-        "'Fork failed ('+r.status+'): '+String(d.error||'unknown error');});})();",
-    )
-)
+TIMELINE_JS = (
+    Path(__file__).resolve().parent.parent / "static" / "timeline-panel.js"
+).read_text(encoding="utf-8")
 
 
 def _to_dict(obj: Any) -> dict[str, Any]:
@@ -362,13 +298,13 @@ def render_timeline_html(
         run_id=run_id,
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
         csrf_hint=csrf_hint,
+        extra_scripts=("/static/timeline-panel.js",),
         extra_css=TIMELINE_EXTRA_CSS,
     )
     return render_chrome_page(
         cfg,
         content,
         el("script", {"id": "rdk-timeline-boot", "type": "application/json"}, RawSvg(boot_json)),
-        el("script", None, RawSvg(TIMELINE_JS)),
     )
 
 

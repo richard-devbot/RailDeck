@@ -236,7 +236,8 @@ function renderTable(ctx) {
 export function initAgentsPanel() {
   if (!$("agents-trace-table") || window.__rdkAgentsWired) return;
   window.__rdkAgentsWired = true;
-  const runId = document.body?.dataset?.runId || "";
+  const rawRid = (document.body?.dataset?.runId || "").trim();
+  const runId = rawRid && rawRid !== "none" ? rawRid : "";
   const ctx = {
     runId, agents: [], expanded: new Set(), filters: { q: "", role: "", stage: "", state: "" },
     async refresh() {

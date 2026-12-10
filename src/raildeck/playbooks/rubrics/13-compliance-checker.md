@@ -22,21 +22,15 @@ Independently verify `compliance_report.json` and `COMPLIANCE_REPORT.md` across 
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.13-compliance-checker` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `compliance_report.json`, `COMPLIANCE_REPORT.md`, and cited `in_code`/`in_tests`/`in_deployment` blobs.
-3. `get_evidence` / `inspect_evidence_view` — load `compliance_report.json`, `COMPLIANCE_REPORT.md`, `02-requirements`, `06-architecture`, and on `.final` `07-code`/`08-testing`/`09-deployment`.
-4. `inbox_list` — confirm ambiguous regulatory scope or control waivers were escalated to operators.
-5. `list_outbox_events` — confirm zero workspace mutations occurred during this read-only audit.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.13-compliance-checker`, `verify_evidence` — verify `compliance_report.json`, `COMPLIANCE_REPORT.md`, and cited `in_code`/`in_tests`/`in_deployment` blobs, and `get_evidence`/`inspect_evidence_view` — load `compliance_report.json`, `COMPLIANCE_REPORT.md`, `02-requirements`, `06-architecture`, and on `.final` `07-code`/`08-testing`/`09-deployment`). Stage-specific checks:
+- `inbox_list` — confirm ambiguous regulatory scope or control waivers were escalated to operators.
+- `list_outbox_events` — confirm zero workspace mutations occurred during this read-only audit.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `compliance_report.json` + `COMPLIANCE_REPORT.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "13-compliance-checker"`, `evidence_pass`, `applicable_frameworks[]`, `compliance_requirements[]`, `framework_scores[]`, `overall_compliance`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `cmp_read_only_enforced` | Read-only `git status --porcelain` and `list_outbox_events` confirm zero workspace edits. | `CRITICAL` |
 | `cmp_framework_justification` | Declared frameworks match domain and active compliance packs with rationale (or `inbox_list` escalation). | `HIGH` |
 | `cmp_evidence_not_theater` | On `.final`, spot-check `>= 50%` of `PASS` controls on disk (`in_code` `file:line`) and via `verify_evidence` (`in_tests`/`in_deployment`); prose alone MUST be `PARTIAL`/`FAIL`. | `CRITICAL` |
@@ -61,17 +55,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; jurisdictional ambiguity or formal waiver sign-off -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; jurisdictional ambiguity or formal waiver sign-off -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "13-compliance-checker",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/13-compliance-checker",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["cmp_waiver_integrity: HIPAA NOT_APPLICABLE ratio=42.8% (>30%) waives HIPAA-03 encryption"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "13-compliance-checker", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/13-compliance-checker",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["cmp_waiver_integrity: HIPAA NOT_APPLICABLE ratio=42.8% (>30%) waives HIPAA-03 encryption"], "evidence_refs": ["ev_<64-hex>"]}
 ```

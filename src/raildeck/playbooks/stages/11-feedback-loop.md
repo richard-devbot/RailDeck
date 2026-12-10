@@ -60,23 +60,16 @@ Catch cross-stage gaps (e.g., 24 FRs written, 19 ticketed, 15 tested, auth shipp
 
 ## Output Contract
 
-Seal `feedback.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "11-feedback-loop",
-  "schema_version": "2.1.0",
-  "summary": "Score 87/100 (NEEDS_ATTENTION): 0 CRITICAL, 4 WARNING, 2 INFO.",
-  "pipeline_complete": true,
+  "stage_id": "11-feedback-loop", "schema_version": "2.1.0", "summary": "Score 87/100 (NEEDS_ATTENTION): 0 CRITICAL, 4 WARNING, 2 INFO.", "pipeline_complete": true,
   "analysis_scope": {"contracts_analyzed": [], "contracts_missing": [], "contracts_malformed": [], "optional_agents": []},
   "traceability_matrix": {"total_requirements": 12, "with_stories": 12, "with_code": 12, "with_tests": 11, "fully_traced": 11, "coverage_percentage": 91.7},
   "issues": [{"id": "FBK-001", "severity": "WARNING", "category": "traceability", "title": "FR-012 untested", "source_agent": "08-testing", "affected_artifacts": ["test_report.json"], "remediation": {"action": "Study tests/ first, add FR-012", "agent_to_rerun": "08-testing", "effort": "30m", "auto": true, "maintenance_category": "corrective", "loop_route": "error-sweep"}}],
   "bug_swarms": [{"target": "auth.service", "issue_ids": ["FBK-002", "FBK-003", "FBK-004"], "preventive_action": "Refactor token middleware"}],
   "score_summary": {"total_issues": 6, "critical": 0, "warning": 4, "info": 2, "score": 87.0, "health": "NEEDS_ATTENTION"},
   "goal_evaluation": {"goal_id": "pipeline-complete", "iteration": 1, "status": "PASS", "consistency_score": 87.0, "critical_count": 0, "failing_stages": [], "recommended_rerun_stages": [], "requires_human_decision": false, "reason": "Evidenced.", "criteria": [{"criterion_id": "c1", "result": "met", "evidence": ["ev_<64-hex>"], "reasoning": "...", "recommended_rerun_stages": [], "maintenance_category": "corrective", "recommendation": "retry"}]},
-  "policy_and_okf_proposals": [{"kind": "okf_instinct", "advisory_only": true, "auto_enforced": false, "gate": "G4", "proposal": "..."}],
-  "evidence_refs": ["ev_<64-hex>"],
-  "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
+  "policy_and_okf_proposals": [{"kind": "okf_instinct", "advisory_only": true, "auto_enforced": false, "gate": "G4", "proposal": "..."}], "evidence_refs": ["ev_<64-hex>"], "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```
 

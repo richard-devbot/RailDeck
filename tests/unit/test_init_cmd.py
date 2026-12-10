@@ -72,8 +72,12 @@ def test_init_auto_detects_greenfield_and_is_idempotent(
     assert first["skills_action"] == "created"
     assert first["archaeology"] is None
     assert first["setup"]["status"] == "skipped"
-    assert first["next_commands"][:2] == ["rdk doctor --deep", "rdk deck"]
-    assert len(first["next_commands"]) == 3
+    assert first["next_commands"][:3] == [
+        "rdk setup --all-detected --with-hooks",
+        "rdk doctor --deep",
+        "rdk deck",
+    ]
+    assert len(first["next_commands"]) == 4
 
     cfg_path = tmp_path / ".raildeck" / "config.yaml"
     assert cfg_path.is_file()
@@ -101,6 +105,11 @@ def test_init_auto_detects_brownfield_from_manifest_and_runs_archaeology(
 
     assert rc == 0
     assert payload["mode"] == "brownfield"
+    assert payload["next_commands"][:3] == [
+        "rdk setup --all-detected --with-hooks",
+        "rdk doctor --deep",
+        "rdk deck",
+    ]
     assert payload["detection"]["has_manifest"] is True
     assert payload["detection"]["has_source"] is True
     arch = payload["archaeology"]
@@ -153,6 +162,12 @@ def test_init_explicit_legacy_mode_and_mode_update_preserves_created_at(
         second = json.loads(capsys.readouterr().out)
 
     assert second["mode"] == "legacy"
+    assert second["next_commands"] == [
+        "rdk setup --all-detected --with-hooks",
+        "rdk doctor --deep",
+        "rdk deck",
+        "rdk adopt . --json",
+    ]
     assert second["config_action"] == "updated"
     assert second["created_at"] == first["created_at"]
     assert isinstance(second["archaeology"], dict)
@@ -227,6 +242,7 @@ def test_init_explicit_harness_runs_apply_setup_when_not_skipped(
     assert rc == 0
     assert payload["setup"]["status"] == "applied"
     assert payload["detected_harnesses"] == ["claude-code"]
+    assert payload["next_commands"][:2] == ["rdk doctor --deep", "rdk deck"]
     apply_mock.assert_called_once()
 
 

@@ -48,14 +48,9 @@ Design a boring, operable architecture (`system_design.json` + `HLD.md`) that `0
 
 ## Output Contract
 
-Seal `system_design.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "06-architecture",
-  "schema_version": "2.1.0",
-  "summary": "Modular monolith (Python 3.12/FastAPI + Postgres 16) with SAML auth, 1 service, 1 contract, 1 ADR.",
-  "pattern": "modular_monolith",
+  "stage_id": "06-architecture", "schema_version": "2.1.0", "summary": "Modular monolith (Python 3.12/FastAPI + Postgres 16) with SAML auth, 1 service, 1 contract, 1 ADR.", "pattern": "modular_monolith",
   "tech_stack": {"backend": "Python 3.12/FastAPI", "frontend": "React 18", "database": "PostgreSQL 16", "cache": "Redis 7", "infra": "Docker+GHA"},
   "services": [{"name": "invoice-api", "responsibility": "Validate/persist invoices", "api_type": "REST", "dependencies": ["postgres"], "failure_isolation": "503+Retry-After"}],
   "database": {"engine": "postgresql", "tables": [{"name": "invoices", "pk": "id UUID", "indexes": ["idx_invoices_tenant"], "encryption": "AES-256"}]},
@@ -65,10 +60,7 @@ Seal `system_design.json` via `store_evidence`:
   "deployment_topology": {"environments": ["local", "staging", "prod"], "scaling": "Stateless replicas", "observability": "JSON+OTel"},
   "migration_and_rollback": {"tool": "alembic", "strategy": "Expand-contract", "rollback": "alembic downgrade -1 + flag off"},
   "decisions": [{"id": "ADR-001", "decision": "PostgreSQL 16 over MongoDB 7", "rationale": "ACID ledger integrity", "alternatives_considered": ["MongoDB 7"], "why_rejected": "Multi-doc txn overhead", "reversal_trigger": "Payload > 500 GB or > 10k writes/sec"}],
-  "requirement_mapping": {"FR-001": ["invoice-api:POST /v1/invoices", "table:invoices"]},
-  "critical_failure_gaps": [],
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE"
+  "requirement_mapping": {"FR-001": ["invoice-api:POST /v1/invoices", "table:invoices"]}, "critical_failure_gaps": [], "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE"
 }
 ```
 

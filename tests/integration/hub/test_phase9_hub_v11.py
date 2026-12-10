@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 STUDIO3D_SRC = REPO_ROOT / "packages" / "studio3d" / "src"
 REFS_GLB_DIR = REPO_ROOT.parent / "refs" / "SDLC-rstack" / "src" / "observability" / "dashboard" / "ui" / "studio3d" / "models"  # noqa: E501
 
-pytestmark = pytest.mark.live
+pytestmark = pytest.mark.integration
 
 _ALL_10_PAGES: tuple[str, ...] = (
     "/studio3d",

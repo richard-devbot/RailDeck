@@ -44,8 +44,14 @@ export function createHudInspector({ scene, sceneCtrl, onReplayEvent = () => {} 
   let fetchToken = 0;
   let replayTimer = 0;
 
-  const runQ = () => (scene.run_id && scene.run_id !== 'none' && scene.run_id !== 'unknown-run'
-    ? `?run_id=${encodeURIComponent(scene.run_id)}` : '');
+  const validRunId = () => {
+    const r = String(scene.run_id || '').trim();
+    return r && r !== 'none' && r !== 'unknown-run' ? r : '';
+  };
+  const runQ = () => {
+    const rid = validRunId();
+    return rid ? `?run_id=${encodeURIComponent(rid)}` : '';
+  };
 
   function authHeaders() {
     const h = { 'Content-Type': 'application/json' };
@@ -87,9 +93,12 @@ export function createHudInspector({ scene, sceneCtrl, onReplayEvent = () => {} 
     }
     $('glb-status-pill')?.addEventListener('click', () => openAttributionsModal());
 
-    // Wire shared OS Topbar pills to open #rdk-os-drawer cleanly.
+    // Wire shared OS Topbar pills to open #rdk-os-drawer only when os-drawer.js is absent.
     document.querySelectorAll('[data-open-os-drawer]').forEach((btn) => {
-      btn.addEventListener('click', () => openOsDrawer({ section: btn.dataset.openOsDrawer || 'decisions' }));
+      btn.addEventListener('click', () => {
+        if (window.__rdkOsDrawer) return;
+        openOsDrawer({ section: btn.dataset.openOsDrawer || 'decisions' });
+      });
     });
   }
 
@@ -202,6 +211,11 @@ export function createHudInspector({ scene, sceneCtrl, onReplayEvent = () => {} 
   }
 
   async function postSteer(endpoint, payload, statusEl) {
+    const rid = validRunId();
+    if (!rid) {
+      statusEl.textContent = 'No active run to steer.';
+      return false;
+    }
     statusEl.textContent = 'Sending...';
     try {
       const res = await fetch(endpoint, {
@@ -209,15 +223,18 @@ export function createHudInspector({ scene, sceneCtrl, onReplayEvent = () => {} 
         credentials: 'same-origin',
         headers: authHeaders(),
         body: JSON.stringify({
-          run_id: scene.run_id,
+          run_id: rid,
           command_id: `s3d-${Date.now()}`,
-          expected_revision: Number(scene.revision || 0),
+          expected_revision: Number(document.body?.dataset?.revision || scene.revision || 0),
           ...payload,
         }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok) {
-        if (body.revision != null) scene.revision = Number(body.revision);
+        if (body.revision != null) {
+          scene.revision = Number(body.revision);
+          if (document.body) document.body.dataset.revision = String(body.revision);
+        }
         statusEl.textContent = `OK (seq #${body.seq ?? 'ack'})`;
         return true;
       }

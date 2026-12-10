@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 
 from raildeck.surfaces.setup.clients import (
     ClientSpec,
@@ -233,8 +234,8 @@ def _compute_client_plan(
 ) -> tuple[ClientActionResult, str | None]:
     pre_sha = _sha256_bytes(raw_bytes)
     effective_format = resolve_config_format(client, target)
-    text = raw_bytes.decode("utf-8") if raw_bytes is not None else None
     try:
+        text = raw_bytes.decode("utf-8") if raw_bytes is not None else None
         parsed = parse_config(text, effective_format) if text is not None else {}
     except (ConfigFormatError, UnicodeDecodeError) as exc:
         return _status_result(client, target, ("error", f"invalid_config: {exc}"), pre_sha), None
@@ -327,6 +328,79 @@ def _write_dual_backups(target: Path, raw_bytes: bytes, digest: str) -> tuple[Pa
     return backup_path, recovery_path
 
 
+def _check_target_kind(client: ClientSpec, target: Path) -> ClientActionResult | None:
+    if target.is_symlink():
+        return _status_result(client, target, ("error", "symlink_refused"), None)
+    if target.is_dir():
+        return _status_result(client, target, ("error", "target_is_directory"), None)
+    return None
+
+
+def _plan_single_client(
+    client: ClientSpec,
+    target: Path,
+    options: SetupOptions,
+) -> ClientActionResult:
+    try:
+        early = _check_target_kind(client, target)
+        if early is not None:
+            return early
+        raw_bytes = target.read_bytes() if target.exists() else None
+    except OSError as exc:
+        return _status_result(client, target, ("error", f"io_error: {exc}"), None)
+    return _compute_client_plan(client, target, raw_bytes, options)[0]
+
+
+def _apply_under_lock(
+    client: ClientSpec,
+    target: Path,
+    options: SetupOptions,
+    baseline_sha: str | None,
+) -> ClientActionResult:
+    early = _check_target_kind(client, target)
+    if early is not None:
+        return early
+    cur_bytes = target.read_bytes() if target.exists() else None
+    cur_sha = _sha256_bytes(cur_bytes)
+    if cur_sha != baseline_sha:
+        return _status_result(client, target, ("conflict", "conflict"), cur_sha)
+
+    plan_result, updated_text = _compute_client_plan(client, target, cur_bytes, options)
+    if not plan_result.ok or updated_text is None or plan_result.action == "unchanged":
+        return plan_result
+
+    payload = updated_text.encode("utf-8")
+    backup_str = recovery_str = None
+    if cur_bytes is not None and cur_sha is not None:
+        b_path, r_path = _write_dual_backups(target, cur_bytes, cur_sha)
+        backup_str, recovery_str = str(b_path), str(r_path)
+        os.replace(_write_temp_synced(target.parent, payload), target)
+    else:
+        try:
+            _atomic_create_exclusive(target, payload)
+        except FileExistsError:
+            return _status_result(client, target, ("conflict", "conflict"), cur_sha)
+
+    return ClientActionResult(
+        client=client.name,
+        display_name=client.display_name,
+        config_path=str(target),
+        config_format=plan_result.config_format,
+        server_key=client.server_key,
+        action=plan_result.action,
+        applied=True,
+        ok=True,
+        reason="applied",
+        catalog_profile=plan_result.catalog_profile,
+        enforcement_tier=client.enforcement_tier,
+        pre_read_sha256=cur_sha,
+        post_write_sha256=_sha256_bytes(payload),
+        backup_path=backup_str,
+        recovery_path=recovery_str,
+        planned_entry=plan_result.planned_entry,
+    )
+
+
 def _apply_single_client(
     client: ClientSpec,
     target: Path,
@@ -334,51 +408,23 @@ def _apply_single_client(
     expected_info: tuple[bool, str | None],
 ) -> ClientActionResult:
     has_expected, expected_sha = expected_info
-    pre_bytes = target.read_bytes() if target.exists() else None
-    baseline_sha = expected_sha if has_expected else _sha256_bytes(pre_bytes)
+    pre_sha: str | None = None
+    try:
+        early = _check_target_kind(client, target)
+        if early is not None:
+            return early
+        pre_bytes = target.read_bytes() if target.exists() else None
+        pre_sha = _sha256_bytes(pre_bytes)
+        baseline_sha = expected_sha if has_expected else pre_sha
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = target.with_name(f"{target.name}.rdk.lock")
-    with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
-        cur_bytes = target.read_bytes() if target.exists() else None
-        cur_sha = _sha256_bytes(cur_bytes)
-        if cur_sha != baseline_sha:
-            return _status_result(client, target, ("conflict", "conflict"), cur_sha)
-
-        plan_result, updated_text = _compute_client_plan(client, target, cur_bytes, options)
-        if not plan_result.ok or updated_text is None or plan_result.action == "unchanged":
-            return plan_result
-
-        payload = updated_text.encode("utf-8")
-        backup_str = recovery_str = None
-        if cur_bytes is not None and cur_sha is not None:
-            b_path, r_path = _write_dual_backups(target, cur_bytes, cur_sha)
-            backup_str, recovery_str = str(b_path), str(r_path)
-            os.replace(_write_temp_synced(target.parent, payload), target)
-        else:
-            try:
-                _atomic_create_exclusive(target, payload)
-            except FileExistsError:
-                return _status_result(client, target, ("conflict", "conflict"), cur_sha)
-
-        return ClientActionResult(
-            client=client.name,
-            display_name=client.display_name,
-            config_path=str(target),
-            config_format=plan_result.config_format,
-            server_key=client.server_key,
-            action=plan_result.action,
-            applied=True,
-            ok=True,
-            reason="applied",
-            catalog_profile=plan_result.catalog_profile,
-            enforcement_tier=client.enforcement_tier,
-            pre_read_sha256=cur_sha,
-            post_write_sha256=_sha256_bytes(payload),
-            backup_path=backup_str,
-            recovery_path=recovery_str,
-            planned_entry=plan_result.planned_entry,
-        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = target.with_name(f"{target.name}.rdk.lock")
+        with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
+            return _apply_under_lock(client, target, options, baseline_sha)
+    except FileLockTimeout as exc:
+        return _status_result(client, target, ("error", f"lock_timeout: {exc}"), pre_sha)
+    except OSError as exc:
+        return _status_result(client, target, ("error", f"io_error: {exc}"), pre_sha)
 
 
 def _normalize_clients(clients: Sequence[str | ClientSpec]) -> list[ClientSpec]:
@@ -405,12 +451,7 @@ def plan_setup(
     opts = options or SetupOptions()
     normalized = _normalize_clients(clients)
     results = [
-        _compute_client_plan(
-            client,
-            target := _target_path(client, opts, config_overrides),
-            target.read_bytes() if target.exists() else None,
-            opts,
-        )[0]
+        _plan_single_client(client, _target_path(client, opts, config_overrides), opts)
         for client in normalized
     ]
     hook_results = (

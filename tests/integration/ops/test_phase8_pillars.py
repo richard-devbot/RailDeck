@@ -44,7 +44,7 @@ from raildeck.surfaces.cli import app as cli_app
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-pytestmark = pytest.mark.live
+pytestmark = pytest.mark.integration
 
 
 def _write_json(path: Path, payload: Any) -> None:

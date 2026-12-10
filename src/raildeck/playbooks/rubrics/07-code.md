@@ -22,21 +22,15 @@ Independently verify `code_report.json` and workspace git diff without mutating 
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.07-code` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `code_report.json`, builder `verification_runs[]`, and upstream `04-planning`/`06-architecture`/`12.initial`.
-3. `get_evidence` / `inspect_evidence_view` — load `code_report.json`, `plan.json` (`writable_paths`), `system_design.json`, and `12.initial` `SEC-REQ-*`.
-4. `list_attempts` and `list_outbox_events` — audit retries and confirm zero unapproved `G-action` side effects.
-5. `check_policy` — verify workspace write-path guardrails before checking `git diff --name-only`.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.07-code`, `verify_evidence` — verify `code_report.json`, builder `verification_runs[]`, and upstream `04-planning`/`06-architecture`/`12.initial`, and `get_evidence`/`inspect_evidence_view` — load `code_report.json`, `plan.json` (`writable_paths`), `system_design.json`, and `12.initial` `SEC-REQ-*`). Stage-specific checks:
+- `list_attempts` and `list_outbox_events` — audit retries and confirm zero unapproved `G-action` side effects.
+- `check_policy` — verify workspace write-path guardrails before checking `git diff --name-only`.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "07-code"`, `files_created[]`, `files_modified[]`, `verification_runs[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]` and `verification_runs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `code_artifact_and_diff` | Read-only `git diff --name-only` and `git status --porcelain` assert 100% of changed files sit in `writable_paths` AND match `files_created[]`/`files_modified[]`. | `CRITICAL` |
 | `code_no_stubs_or_todos` | Grep diff additions for `TODO: implement`, `NotImplementedError`, empty `pass` handlers, or newly added `# type: ignore`, `# noqa`, `@ts-ignore`, `eslint-disable`. | `HIGH` |
 | `code_design_alignment` | Modules, routes, models, and stack match `06-architecture`; deviations justified in `deviations_from_design[]` without breaking contracts. | `HIGH` |
@@ -60,17 +54,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; ambiguous contract deviation -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; ambiguous contract deviation -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "07-code",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/07-code",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["code_artifact_and_diff: src/config.py modified in git diff but absent from writable_paths"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "07-code", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/07-code",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["code_artifact_and_diff: src/config.py modified in git diff but absent from writable_paths"], "evidence_refs": ["ev_<64-hex>"]}
 ```

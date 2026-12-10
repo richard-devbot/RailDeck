@@ -66,11 +66,51 @@ def main() -> int:
             f"entries={init_data['archaeology']['indexed_entries']}"
         )
 
-        # 2. Validate workspace skill template (.raildeck/skills/legacy-monolith-strangler.md)
+        # 2. Validate, lint, import, and list workspace skill template
         skill_path = ws / ".raildeck" / "skills" / "legacy-monolith-strangler.md"
         assert skill_path.is_file()
         _verify_workspace_skill(skill_path)
-        print("[PASS] 2/3 Workspace skill template validated (3-tier frontmatter <= 4 KiB)")
+
+        lint_data = _run_json(
+            [*rdk, "skill", "lint", str(skill_path), "--workspace-skill", "--json"], ws
+        )
+        assert lint_data["ok"] is True
+        assert lint_data["error_count"] == 0
+
+        import_data = _run_json(
+            [
+                *rdk,
+                "skill",
+                "import",
+                str(skill_path),
+                "--workspace",
+                str(ws),
+                "--practice",
+                "architecture-design",
+                "--skill-id",
+                "legacy-monolith-strangler",
+                "--json",
+            ],
+            ws,
+        )
+        assert import_data["ok"] is True
+        imported_skill = import_data["skill"]
+        assert isinstance(imported_skill, dict)
+        assert imported_skill["skill_id"] == "legacy-monolith-strangler"
+        assert imported_skill["status"] == "proposed"
+
+        list_data = _run_json([*rdk, "skill", "list", "--workspace", str(ws), "--json"], ws)
+        assert list_data["ok"] is True
+        listed = list_data["skills"]
+        assert isinstance(listed, list)
+        matched = [
+            s
+            for s in listed
+            if isinstance(s, dict) and s.get("skill_id") == "legacy-monolith-strangler"
+        ]
+        assert len(matched) == 1
+        assert matched[0]["status"] == "proposed"
+        print("[PASS] 2/3 Workspace skill linted, imported (proposed/T1), and listed")
 
         # 3. Run characterization test lock & legacy-vs-modern parity suite
         parity = subprocess.run(

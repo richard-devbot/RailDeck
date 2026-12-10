@@ -65,29 +65,13 @@ Tests asserting only `status_code == 200` without verifying state invariants or 
 
 ## Output Contract
 
-Seal `test_report.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "08-testing",
-  "schema_version": "2.1.0",
-  "summary": "49 passed, 0 failed across 5 levels; 78.4% statements; all 9 security checks passed.",
-  "source": "pipeline",
-  "executed": true,
+  "stage_id": "08-testing", "schema_version": "2.1.0", "summary": "49 passed, 0 failed across 5 levels; 78.4% statements; all 9 security checks passed.", "source": "pipeline", "executed": true,
   "test_files": ["tests/unit/auth.test.py", "tests/integration/api.test.py"],
-  "test_levels": {
-    "unit": {"technique": "white-box", "tests": 28, "status": "PASS"},
-    "integration": {"technique": "gray-box", "tests": 9, "status": "PASS"},
-    "component_interface": {"technique": "gray-box", "tests": 4, "status": "PASS"},
-    "system": {"technique": "black-box", "tests": 3, "status": "PASS"},
-    "acceptance": {"technique": "black-box", "tests": 5, "status": "PASS", "requirements_covered": ["FR-001"]}
-  },
-  "security_tests": ["sqli:PASS", "xss:PASS", "jwt_tamper:PASS", "idor:PASS", "SEC-TEST-001:PASS"],
-  "coverage": {"statements": 78.4, "branches": 65.0, "functions": 82.1},
-  "results": {"passed": 49, "failed": 0, "skipped": 0, "errors": 0},
-  "baseline": {"executed": true, "command": "pytest -q", "results": {"passed": 42, "failed": 0, "skipped": 0}},
-  "commands_run": [{"command": "pytest -v --cov", "exit_code": 0, "evidence_id": "ev_<64-hex>"}],
-  "evidence_refs": ["ev_<64-hex>"],
+  "test_levels": {"unit": {"technique": "white-box", "tests": 28, "status": "PASS"}, "integration": {"technique": "gray-box", "tests": 9, "status": "PASS"}, "component_interface": {"technique": "gray-box", "tests": 4, "status": "PASS"}, "system": {"technique": "black-box", "tests": 3, "status": "PASS"}, "acceptance": {"technique": "black-box", "tests": 5, "status": "PASS", "requirements_covered": ["FR-001"]}},
+  "security_tests": ["sqli:PASS", "xss:PASS", "jwt_tamper:PASS", "idor:PASS", "SEC-TEST-001:PASS"], "coverage": {"statements": 78.4, "branches": 65.0, "functions": 82.1}, "results": {"passed": 49, "failed": 0, "skipped": 0, "errors": 0},
+  "baseline": {"executed": true, "command": "pytest -q", "results": {"passed": 42, "failed": 0, "skipped": 0}}, "commands_run": [{"command": "pytest -v --cov", "exit_code": 0, "evidence_id": "ev_<64-hex>"}], "evidence_refs": ["ev_<64-hex>"],
   "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
-from collections.abc import Mapping, Sequence
-from datetime import datetime
+import json
+import sqlite3
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -14,7 +17,7 @@ OFFICE_MINI_UI_URI = "ui://raildeck/office-mini"
 GATE_REVIEW_UI_URI = "ui://raildeck/gate-review"
 MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
 APP_UI_VERSION = "2.1.0"
-HUMAN_ONLY_NOTICE = "Approvals require Tier-2 principal auth in Raildeck Hub or CLI: rdk hub"
+HUMAN_ONLY_NOTICE = "Approvals require Tier-2 principal auth in Raildeck Hub or CLI: rdk deck"
 STRICT_APP_CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -39,6 +42,14 @@ _GATE_CARD_CSS = (
     ".notice{margin:0;padding:10px 12px;border-radius:8px;background:#172554;"
     "border:1px solid #1d4ed8;color:#dbeafe;font-size:13px}"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _GateCardData:
+    run_id: str | None
+    pending_gates: Sequence[Mapping[str, Any]]
+    approvals: Sequence[Mapping[str, Any]]
+    focused_gate_id: str | None = None
 
 
 def list_mcp_app_resources() -> list[dict[str, Any]]:
@@ -122,6 +133,42 @@ def _render_approvals_html(approvals: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def _render_gate_card_html(workspace_root: Path, data: _GateCardData) -> str:
+    run_display = _esc(data.run_id) if data.run_id else "No active run"
+    ws_display = _esc(workspace_root.name or str(workspace_root))
+    focus_attr = ""
+    focus_banner = ""
+    if data.focused_gate_id:
+        esc_focus = _esc(data.focused_gate_id)
+        focus_attr = f' data-highlighted-gate="{esc_focus}"'
+        if not data.pending_gates and not data.approvals:
+            focus_banner = (
+                f'<p class="muted">No persisted gate record matches \'{esc_focus}\'.</p>'
+            )
+        else:
+            focus_banner = (
+                f'<p class="muted">Focused gate: <span class="mono">{esc_focus}</span></p>'
+            )
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<meta http-equiv="Content-Security-Policy" content="{STRICT_APP_CSP}">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>Raildeck Gate Review</title><style>{_GATE_CARD_CSS}</style></head><body>"
+        f'<section class="gate-card" data-raildeck-sep="SEP-1865"{focus_attr}>'
+        '<div class="gate-head"><h1>Raildeck Gate Review</h1>'
+        '<span class="badge badge-warn">Human-Only Governance</span></div>'
+        f"{focus_banner}"
+        f"<dl><dt>Active Run</dt><dd>{run_display}</dd>"
+        f"<dt>Workspace</dt><dd>{ws_display}</dd>"
+        f"<dt>Pending Gates</dt><dd>{len(data.pending_gates)}</dd>"
+        f"<dt>Recorded Approvals</dt><dd>{len(data.approvals)}</dd></dl>"
+        f"<div><h2>Pending Gates</h2>{_render_pending_gates_html(data.pending_gates)}</div>"
+        f"<div><h2>Recorded Approvals</h2>{_render_approvals_html(data.approvals)}</div>"
+        f'<p class="notice">{_esc(HUMAN_ONLY_NOTICE)}</p>'
+        "</section></body></html>"
+    )
+
+
 def render_gate_review_html(
     *,
     workspace_root: Path,
@@ -130,174 +177,164 @@ def render_gate_review_html(
     approvals: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """Render an escaped, zero-CDN SEP-1865 Gate Review HTML card."""
-    run_display = _esc(run_id) if run_id else "No active run"
-    ws_display = _esc(workspace_root.name or str(workspace_root))
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        f'<meta http-equiv="Content-Security-Policy" content="{STRICT_APP_CSP}">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>Raildeck Gate Review</title><style>{_GATE_CARD_CSS}</style></head><body>"
-        '<section class="gate-card" data-raildeck-sep="SEP-1865">'
-        '<div class="gate-head"><h1>Raildeck Gate Review</h1>'
-        '<span class="badge badge-warn">Human-Only Governance</span></div>'
-        f"<dl><dt>Active Run</dt><dd>{run_display}</dd>"
-        f"<dt>Workspace</dt><dd>{ws_display}</dd>"
-        f"<dt>Pending Gates</dt><dd>{len(pending_gates)}</dd>"
-        f"<dt>Recorded Approvals</dt><dd>{len(approvals)}</dd></dl>"
-        f"<div><h2>Pending Gates</h2>{_render_pending_gates_html(pending_gates)}</div>"
-        f"<div><h2>Recorded Approvals</h2>{_render_approvals_html(approvals)}</div>"
-        f'<p class="notice">{_esc(HUMAN_ONLY_NOTICE)}</p>'
-        "</section></body></html>"
+    return _render_gate_card_html(
+        workspace_root, _GateCardData(run_id, pending_gates, approvals)
     )
 
 
-def _collect_pending_from_outbox(
-    runtime: Any,
-    run_id: str,
-    resolved_gates: set[str],
-    default_stage: str,
-) -> list[dict[str, Any]]:
-    outbox = getattr(runtime, "_outbox", None)
-    if outbox is None:
-        return []
-    pending: dict[str, dict[str, Any]] = {}
-    for event in outbox.list_events(run_id, after_seq=0, limit=10_000):
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, Mapping):
-            continue
-        gate_id = payload.get("gate_id")
-        if not isinstance(gate_id, str) or not gate_id:
-            continue
-        ev_type = str(getattr(event, "event_type", ""))
-        if ev_type == "approval.input_required" and gate_id not in resolved_gates:
-            occurred = getattr(event, "occurred_at", None)
-            ts = occurred.isoformat() if isinstance(occurred, datetime) else str(occurred or "")
-            pending[gate_id] = {
-                "gate_id": gate_id,
-                "stage": str(payload.get("stage") or default_stage),
-                "status": "pending",
-                "timestamp": ts,
-            }
-        elif ev_type == "approval.recorded":
-            pending.pop(gate_id, None)
-    return list(pending.values())
-
-
-def _collect_runtime_gate_state(
-    runtime: Any,
-    *,
-    requested_run_id: str | None = None,
-) -> tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]:
+def _has_existing_db(runtime: Any) -> tuple[bool, Path | None]:
+    if getattr(runtime, "is_initialized", False) and getattr(runtime, "_db", None) is not None:
+        return True, getattr(runtime, "_db_path", None)
     db_path = getattr(runtime, "_db_path", None)
-    has_db = bool(getattr(runtime, "is_initialized", False)) or (
-        isinstance(db_path, Path) and db_path.is_file()
+    if isinstance(db_path, Path) and db_path.is_file() and not db_path.is_symlink():
+        return True, db_path
+    return False, db_path if isinstance(db_path, Path) else None
+
+
+def _query_gate_state_from_db(
+    query_one: Callable[..., Any],
+    query_all: Callable[..., Any],
+    requested_run_id: str | None,
+) -> tuple[str | None, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    if requested_run_id:
+        run_row = query_one("SELECT run_id, stage FROM runs WHERE run_id = ?", (requested_run_id,))
+        if run_row is None:
+            raise KeyError(f"Run not found: {requested_run_id}")
+    else:
+        run_row = query_one("SELECT run_id, stage FROM runs ORDER BY updated_at DESC, rowid DESC LIMIT 1")  # noqa: E501
+        if run_row is None:
+            return None, "", [], []
+    run_id, default_stage = str(run_row["run_id"]), str(run_row["stage"] or "")
+    apr_rows = query_all(
+        "SELECT approval_id, run_id, gate_id, principal_id, role, artifact_digest, "
+        "decision, reason, created_at, expires_at FROM approvals "
+        "WHERE run_id = ? ORDER BY created_at ASC, rowid ASC", (run_id,),
     )
-    if not has_db:
-        return requested_run_id, [], []
-    runtime.ensure()
-    run_id = runtime._resolve_run_id(requested_run_id)
-    if run_id is None:
-        return None, [], []
-    default_stage = ""
-    tasks_store = getattr(runtime, "_tasks", None)
-    if tasks_store is not None:
-        try:
-            default_stage = str(getattr(tasks_store.get_run(run_id), "stage", "") or "")
-        except Exception:  # noqa: BLE001
-            default_stage = ""
-    raw_approvals = runtime._approvals.list_approvals(run_id)
     approvals = [
-        {**a.model_dump(mode="json"), "stage": default_stage or a.role} for a in raw_approvals
+        {
+            "approval_id": str(r["approval_id"]), "run_id": str(r["run_id"]),
+            "gate_id": str(r["gate_id"]), "principal_id": str(r["principal_id"]),
+            "role": str(r["role"]), "stage": default_stage or str(r["role"] or "—"),
+            "artifact_digest": str(r["artifact_digest"]), "decision": str(r["decision"]),
+            "reason": str(r["reason"]), "created_at": str(r["created_at"]),
+            "expires_at": str(r["expires_at"]),
+        }
+        for r in apr_rows
     ]
-    resolved_gates = {str(item.get("gate_id") or "") for item in approvals}
-    pending = _collect_pending_from_outbox(runtime, run_id, resolved_gates, default_stage)
-    return run_id, pending, approvals
+    evt_rows = query_all(
+        "SELECT seq, task_id, event_type, actor, payload_json, occurred_at FROM outbox "
+        "WHERE run_id = ? ORDER BY seq ASC LIMIT 10000", (run_id,),
+    )
+    events: list[dict[str, Any]] = []
+    for r in evt_rows:
+        try:
+            payload = json.loads(str(r["payload_json"]))
+        except ValueError:
+            payload = {}
+        events.append({
+            "seq": int(r["seq"]), "task_id": r["task_id"], "event_type": str(r["event_type"]),
+            "actor": str(r["actor"]), "payload": payload if isinstance(payload, dict) else {},
+            "occurred_at": str(r["occurred_at"]),
+        })
+    proj_mod = importlib.import_module("raildeck.surfaces.hub.projection")
+    pending = [
+        {
+            "gate_id": str(item["gate_id"]), "status": "pending",
+            "stage": str(item["stage"] or default_stage or "review"),
+            "timestamp": str(item["occurred_at_iso"] or "—"),
+        }
+        for item in proj_mod.derive_chronological_pending_gates(events, approvals)
+    ]
+    return run_id, default_stage, pending, approvals
+
+
+def _read_only_gate_state(
+    runtime: Any, requested_run_id: str | None,
+) -> tuple[str | None, str, list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Read gate review state strictly read-only without ever calling `runtime.ensure()`."""
+    if getattr(runtime, "is_initialized", False) and getattr(runtime, "_db", None) is not None:
+        db = runtime._db
+        rid, stg, pend, aprs = _query_gate_state_from_db(
+            db.query_one, db.query_all, requested_run_id
+        )
+        return rid, stg, pend, aprs, True
+    has_db, db_path = _has_existing_db(runtime)
+    if not has_db or db_path is None:
+        if requested_run_id:
+            raise KeyError(f"Run not found: {requested_run_id}")
+        return None, "", [], [], False
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rid, stg, pend, aprs = _query_gate_state_from_db(
+            lambda sql, params=(): conn.execute(sql, params).fetchone(),
+            lambda sql, params=(): conn.execute(sql, params).fetchall(),
+            requested_run_id,
+        )
+        return rid, stg, pend, aprs, True
+    except sqlite3.OperationalError:
+        if requested_run_id:
+            raise KeyError(f"Run not found: {requested_run_id}") from None
+        return None, "", [], [], False
+    finally:
+        conn.close()
+
+
+def _compute_gate_etag(
+    run_id: str | None, stage: str,
+    pending: Sequence[Mapping[str, Any]], approvals: Sequence[Mapping[str, Any]],
+) -> str:
+    raw = json.dumps(
+        {"run_id": run_id, "stage": stage, "pending": list(pending), "approvals": list(approvals)},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return f'"{hashlib.sha256(raw).hexdigest()}"'
+
+
+def _query_param(query: Mapping[str, list[str]], key: str) -> str | None:
+    vals = query.get(key)
+    return vals[0].strip() if vals and vals[0].strip() else None
 
 
 def build_gate_review_resource(
-    runtime: Any,
-    *,
-    uri: str = GATE_REVIEW_UI_URI,
-    run_id: str | None = None,
+    runtime: Any, *, uri: str = GATE_REVIEW_UI_URI,
+    run_id: str | None = None, include_ui_meta: bool = False,
 ) -> dict[str, Any]:
-    """Build a live SEP-1865 Gate Review MCP resource envelope from runtime SQLite state."""
-    resolved_run_id, pending_gates, approvals = _collect_runtime_gate_state(
-        runtime, requested_run_id=run_id
-    )
-    ws_root = Path(getattr(runtime, "workspace_root", Path.cwd()))
-    html_doc = render_gate_review_html(
-        workspace_root=ws_root,
-        run_id=resolved_run_id,
-        pending_gates=pending_gates,
-        approvals=approvals,
-    )
-    meta = {
-        "sep": "SEP-1865",
-        "version": APP_UI_VERSION,
-        "humanOnly": True,
-        "pendingCount": len(pending_gates),
-        "approvalCount": len(approvals),
-    }
-    return {
-        "contents": [{"uri": uri, "mimeType": MCP_APP_MIME_TYPE, "text": html_doc, "_meta": meta}]
-    }
-
-
-def _render_projected_gate_review(
-    uri: str,
-    runtime: Any,
-    projection: Mapping[str, Any],
-    etag: str,
-) -> dict[str, Any]:
+    """Build a strictly read-only SEP-1865 Gate Review MCP resource from persisted state."""
     query = parse_qs(urlsplit(uri).query, keep_blank_values=False)
-    gate_id = query["gate_id"][0] if "gate_id" in query else None
-    is_empty = bool(projection.get("empty"))
-    resolved_run_id = None if is_empty else str(projection.get("run_id") or "") or None
-    stage = str(projection.get("stage") or "")
-    proj_mod = importlib.import_module("raildeck.surfaces.hub.projection")
-    approvals = (
-        [
-            {**item, "stage": item.get("stage") or stage or item.get("role") or "—"}
-            for item in proj_mod.list_approvals_summary(runtime._db, resolved_run_id)
-        ]
-        if resolved_run_id
-        else []
+    effective_run = run_id if run_id is not None else _query_param(query, "run_id")
+    gate_filter = _query_param(query, "gate_id")
+    resolved_run, stage, all_pending, all_approvals, _ = _read_only_gate_state(
+        runtime, effective_run
     )
-    pending_ids = [str(g) for g in (projection.get("pending_approvals") or []) if g]
-    approved_ids = {str(a.get("gate_id") or "") for a in approvals}
-    if gate_id and gate_id not in pending_ids and gate_id not in approved_ids:
-        pending_ids.insert(0, gate_id)
-    pending_gates = [
-        {"gate_id": gid, "stage": stage or "review", "status": "pending"} for gid in pending_ids
-    ]
+    if gate_filter is not None:
+        pending_gates = [g for g in all_pending if g.get("gate_id") == gate_filter]
+        approvals = [a for a in all_approvals if a.get("gate_id") == gate_filter]
+    else:
+        pending_gates, approvals = all_pending, all_approvals
+
     ws_root = Path(getattr(runtime, "workspace_root", Path.cwd()))
-    html_doc = render_gate_review_html(
-        workspace_root=ws_root,
-        run_id=resolved_run_id,
-        pending_gates=pending_gates,
-        approvals=approvals,
+    html_doc = _render_gate_card_html(
+        ws_root, _GateCardData(resolved_run, pending_gates, approvals, gate_filter)
     )
-    meta = {
-        "sep": "SEP-1865",
-        "version": APP_UI_VERSION,
-        "humanOnly": True,
-        "pendingCount": len(pending_gates),
-        "approvalCount": len(approvals),
-        "etag": etag,
-        "projectionSchema": "StudioProjection",
-        "ui": {"csp": STRICT_APP_CSP},
+    meta: dict[str, Any] = {
+        "sep": "SEP-1865", "version": APP_UI_VERSION, "humanOnly": True,
+        "pendingCount": len(pending_gates), "approvalCount": len(approvals),
     }
+    if gate_filter is not None:
+        meta["focusedGateId"] = gate_filter
+    if include_ui_meta:
+        meta.update(
+            etag=_compute_gate_etag(resolved_run, stage, pending_gates, approvals),
+            projectionSchema="StudioProjection",
+            ui={"csp": STRICT_APP_CSP},
+        )
     return {
         "contents": [{"uri": uri, "mimeType": MCP_APP_MIME_TYPE, "text": html_doc, "_meta": meta}]
     }
 
 
-def read_mcp_app_resource(
-    uri: str,
-    runtime: Any,
-    *,
-    hub_url: str = "",
-) -> dict[str, Any]:
+def read_mcp_app_resource(uri: str, runtime: Any, *, hub_url: str = "") -> dict[str, Any]:
     """Render a sandboxed SEP-1865 `ui://raildeck/*` card from live SQLite projection."""
     parsed = urlsplit(uri)
     if parsed.scheme != "ui" or parsed.netloc != "raildeck":
@@ -305,39 +342,33 @@ def read_mcp_app_resource(
     kind = _UI_KINDS.get(parsed.path)
     if kind is None:
         raise KeyError(f"Unknown Raildeck MCP app URI: {uri}")
-
-    query = parse_qs(parsed.query, keep_blank_values=False)
-    run_id = query["run_id"][0] if "run_id" in query else None
-
-    runtime.ensure()
-    proj_mod = importlib.import_module("raildeck.surfaces.hub.projection")
-    tasks_mod = importlib.import_module("raildeck.kernel.tasks")
-    try:
-        projection, etag = proj_mod.build_projection(runtime._db, run_id, connected=True)
-    except tasks_mod.RunNotFoundError as exc:
-        raise KeyError(str(exc)) from exc
-
     if kind == "gate-review":
-        return _render_projected_gate_review(uri, runtime, projection, etag)
+        return build_gate_review_resource(runtime, uri=uri, include_ui_meta=True)
+
+    run_id = _query_param(parse_qs(parsed.query, keep_blank_values=False), "run_id")
+    proj_mod = importlib.import_module("raildeck.surfaces.hub.projection")
+    has_db, _ = _has_existing_db(runtime)
+    if not has_db:
+        if run_id is not None:
+            raise KeyError(f"Run not found: {run_id}")
+        projection, etag = proj_mod._empty_projection(connected=True)
+    else:
+        runtime.ensure()
+        tasks_mod = importlib.import_module("raildeck.kernel.tasks")
+        try:
+            projection, etag = proj_mod.build_projection(runtime._db, run_id, connected=True)
+        except tasks_mod.RunNotFoundError as exc:
+            raise KeyError(str(exc)) from exc
 
     ui_mod = importlib.import_module("raildeck.surfaces.hub.ui")
-    html_str = str(
-        ui_mod.render_mcp_app_card(kind, projection=projection, gate=None, hub_url=hub_url)
-    )
+    html_str = str(ui_mod.render_mcp_app_card(kind, projection=projection, gate=None, hub_url=hub_url))  # noqa: E501
     meta = {
-        "sep": "SEP-1865",
-        "humanOnly": True,
-        "etag": etag,
-        "projectionSchema": "StudioProjection",
-        "ui": {"csp": STRICT_APP_CSP},
+        "sep": "SEP-1865", "humanOnly": True, "etag": etag,
+        "projectionSchema": "StudioProjection", "ui": {"csp": STRICT_APP_CSP},
     }
     return {
-        "contents": [
-            {
-                "uri": uri,
-                "mimeType": MCP_APP_MIME_TYPE,
-                "text": _ensure_csp_meta(html_str),
-                "_meta": meta,
-            }
-        ]
+        "contents": [{
+            "uri": uri, "mimeType": MCP_APP_MIME_TYPE,
+            "text": _ensure_csp_meta(html_str), "_meta": meta,
+        }]
     }

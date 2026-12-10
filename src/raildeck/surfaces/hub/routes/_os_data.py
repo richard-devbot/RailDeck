@@ -18,7 +18,7 @@ from raildeck.kernel.inbox import InboxStore
 from raildeck.kernel.outbox import OutboxStore
 from raildeck.kernel.tasks import TaskStore
 from raildeck.kernel.workspace_skills import WorkspaceSkillStore
-from raildeck.profiles.loader import load_governance_packs
+from raildeck.profiles.loader import load_business_flex_profiles, load_governance_packs
 from raildeck.surfaces.hub.routes.live_metrics import (
     collect_pending_gates,
     read_okf_counts,
@@ -306,14 +306,98 @@ def _compute_blast_radius(tasks: list[Task], events: list[OutboxEvent]) -> str:
     return best
 
 
-def _empty_os_data(packs: list[dict[str, Any]], cedar: int, skills: list[dict[str, Any]]) -> dict[str, Any]:  # noqa: E501
+def _strip_yaml_scalar(raw: str) -> str:
+    val = raw.split("#", 1)[0].strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+        return val[1:-1].strip()
+    return val
+
+
+def _parse_inline_yaml_list(raw: str) -> set[str]:
+    inner = raw.split("#", 1)[0].strip()
+    if not (inner.startswith("[") and inner.endswith("]")):
+        return set()
     return {
+        item
+        for part in inner[1:-1].split(",")
+        if (item := _strip_yaml_scalar(part))
+    }
+
+
+def _read_workspace_enforced_packs(workspace_root: Path) -> set[str]:
+    """Read explicitly enforced governance packs from `<workspace>/.raildeck/config.yaml`."""
+    cfg_path = workspace_root / ".raildeck" / "config.yaml"
+    if cfg_path.is_symlink() or not cfg_path.is_file():
+        return set()
+    try:
+        lines = cfg_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    profile_name = ""
+    enforced: set[str] = set()
+    in_pack_list = False
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if in_pack_list and stripped.startswith("- "):
+            item = _strip_yaml_scalar(stripped[2:])
+            if item:
+                enforced.add(item)
+            continue
+        in_pack_list = False
+        if ":" not in stripped:
+            continue
+        key, val = (p.strip() for p in stripped.split(":", 1))
+        if key == "profile":
+            profile_name = _strip_yaml_scalar(val)
+        elif key in {"governance_packs", "enabled_packs"}:
+            inline = _parse_inline_yaml_list(val)
+            enforced.update(inline)
+            in_pack_list = not inline and not _strip_yaml_scalar(val)
+    if profile_name:
+        profiles = load_business_flex_profiles().get("profiles", {})
+        prof = profiles.get(profile_name) if isinstance(profiles, Mapping) else None
+        if isinstance(prof, Mapping):
+            enforced.update(str(p) for p in prof.get("default_packs", ()) if str(p))
+    return enforced
+
+
+def _count_active_hook_controls(state_dir: Path, events: list[OutboxEvent]) -> int:
+    """Return 1 iff workspace-scoped hook controls are present or observed in outbox events."""
+    has_files = (state_dir / "hook_dedup.sqlite3").is_file() or (state_dir / "hooks.json").is_file()
+    if has_files or any(ev.event_type.startswith("hook.") for ev in events):
+        return 1
+    return 0
+
+
+def _build_armed_breakdown(
+    kernel_controls: int, active_hooks: int, packs: list[dict[str, Any]], cedar: int
+) -> tuple[int, dict[str, int]]:
+    enforced_packs = sum(1 for p in packs if bool(p.get("enforced")))
+    cedar_ctrl = int(cedar > 0)
+    breakdown = {
+        "kernel_run_controls": kernel_controls,
+        "active_hooks": active_hooks,
+        "enforced_packs": enforced_packs,
+        "cedar_guardrails": cedar_ctrl,
+    }
+    return sum(breakdown.values()), breakdown
+
+
+def _empty_os_data(
+    packs: list[dict[str, Any]], cedar: int, skills: list[dict[str, Any]], state_dir: Path
+) -> dict[str, Any]:
+    active_hooks = _count_active_hook_controls(state_dir, [])
+    armed_count, breakdown = _build_armed_breakdown(0, active_hooks, packs, cedar)
+    return {
+        "revision": 0,
         "needs_decision": {"pending_gates": [], "blocking_dor": [], "escalations": [],
                            "proposed_skills": skills, "total_count": len(skills)},
         "guardrails": {"cedar_rules_count": cedar, "breaker_tripped": False, "budget_ceiling": None,
                        "token_utilization_pct": None, "sod_clean": True, "sod_conflicts": [],
                        "drift_findings_count": 0, "blast_radius": "none", "governance_packs": packs,
-                       "armed_count": 4 + len(packs) + int(cedar > 0)},
+                       "armed_count": armed_count, "armed_breakdown": breakdown},
         "alerts": [],
         "charts": {
             "stage_velocity": [], "gate_rail": build_gate_rail([], [], []),
@@ -328,12 +412,22 @@ def _empty_os_data(packs: list[dict[str, Any]], cedar: int, skills: list[dict[st
 
 def assemble_run_os_data(hub: Any, run_id: str | None) -> dict[str, Any]:
     """Assemble needs_decision, guardrails, alerts, and 4 chart datasets for `run_id`."""
-    packs = [{"pack_id": k, "title": str(v.get("title", k)), "enforced": True}
-             for k, v in sorted(load_governance_packs()["packs"].items())]
-    _, cedar = read_okf_counts(state_dir_for(hub))
+    ws_root = Path(hub.workspace_root).resolve()
+    state_dir = state_dir_for(hub)
+    enforced_ids = _read_workspace_enforced_packs(ws_root)
+    packs = [
+        {
+            "pack_id": k,
+            "title": str(v.get("title", k)),
+            "enforced": k in enforced_ids,
+            "status": "enforced" if k in enforced_ids else "available",
+        }
+        for k, v in sorted(load_governance_packs()["packs"].items())
+    ]
+    _, cedar = read_okf_counts(state_dir)
     skills = list_workspace_skills(hub, status="proposed")
     if run_id is None:
-        return _empty_os_data(packs, cedar, skills)
+        return _empty_os_data(packs, cedar, skills, state_dir)
     run, tasks = TaskStore(hub.db).get_run(run_id), TaskStore(hub.db).list_tasks(run_id)
     events = OutboxStore(hub.db).list_events(run_id, after_seq=0, limit=5_000)
     approvals, pending = ApprovalStore(hub.db).list_approvals(run_id), collect_pending_gates(hub.db, run_id)  # noqa: E501
@@ -354,8 +448,15 @@ def assemble_run_os_data(hub: Any, run_id: str | None) -> dict[str, Any]:
     breaker = any(
         ev.event_type == "breaker.tripped" or bool(ev.payload.get("breaker_tripped")) for ev in events  # noqa: E501
     ) or any(t.state is TaskState.FAILED for t in tasks)
+    has_ceiling = any(
+        ceiling.get(k) is not None for k in ("max_tokens", "max_cost_usd", "max_agent_exec_ms")
+    )
+    armed_count, breakdown = _build_armed_breakdown(
+        int(has_ceiling) + 3, _count_active_hook_controls(state_dir, events), packs, cedar
+    )
     stage_map = {t.task_id: normalize_stage_id(t.stage, t.role.value) for t in tasks}
     return {
+        "revision": int(run.revision),
         "needs_decision": {"pending_gates": pending, "blocking_dor": dor, "escalations": escs,
                            "proposed_skills": skills,
                            "total_count": len(pending) + len(dor) + len(escs) + len(skills)},
@@ -364,7 +465,8 @@ def assemble_run_os_data(hub: Any, run_id: str | None) -> dict[str, Any]:
                        "sod_clean": not sod_conf, "sod_conflicts": sod_conf,
                        "drift_findings_count": int(drift.get("finding_count", 0)),
                        "blast_radius": _compute_blast_radius(tasks, events),
-                       "governance_packs": packs, "armed_count": 4 + len(packs) + int(cedar > 0)},
+                       "governance_packs": packs, "armed_count": armed_count,
+                       "armed_breakdown": breakdown},
         "alerts": collect_high_signal_alerts(events, stage_map),
         "charts": {"stage_velocity": build_stage_velocity(hub.db, run_id),
                    "token_burn": build_token_burn(hub.db, run_id, ceiling),

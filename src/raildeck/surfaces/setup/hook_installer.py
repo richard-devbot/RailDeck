@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 
 from raildeck.surfaces.hooks.manifests import (
     SUPPORTED_HOOK_HARNESSES,
@@ -186,10 +187,13 @@ def _validate_target(
     target = resolve_hooks_path(spec, home=home)
     if target is None:
         return None, _unsupported_result(spec)
-    if target.is_symlink():
-        return None, _error_result(spec, target, "symlink_refused")
-    if target.is_dir():
-        return None, _error_result(spec, target, "target_is_directory")
+    try:
+        if target.is_symlink():
+            return None, _error_result(spec, target, "symlink_refused")
+        if target.is_dir():
+            return None, _error_result(spec, target, "target_is_directory")
+    except OSError as exc:
+        return None, _error_result(spec, target, f"io_error: {exc}")
     return target, None
 
 
@@ -254,7 +258,10 @@ def plan_hook_setup(
     target, early = _validate_target(spec, home)
     if early is not None or target is None:
         return early or _unsupported_result(spec)
-    raw_bytes = target.read_bytes() if target.exists() else None
+    try:
+        raw_bytes = target.read_bytes() if target.exists() else None
+    except OSError as exc:
+        return _error_result(spec, target, f"io_error: {exc}")
     result, _ = _compute_hook_plan(spec, target, raw_bytes, hook_binary)
     return result
 
@@ -270,27 +277,32 @@ def apply_hook_setup(
     if early is not None or target is None:
         return early or _unsupported_result(spec)
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = target.with_name(f"{target.name}.rdk.lock")
-    with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
-        if target.is_symlink():
-            return _error_result(spec, target, "symlink_refused")
-        if target.is_dir():
-            return _error_result(spec, target, "target_is_directory")
-        cur_bytes = target.read_bytes() if target.exists() else None
-        plan_result, rendered = _compute_hook_plan(spec, target, cur_bytes, hook_binary)
-        if not plan_result.ok or rendered is None or plan_result.action == "unchanged":
-            return plan_result
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = target.with_name(f"{target.name}.rdk.lock")
+        with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
+            if target.is_symlink():
+                return _error_result(spec, target, "symlink_refused")
+            if target.is_dir():
+                return _error_result(spec, target, "target_is_directory")
+            cur_bytes = target.read_bytes() if target.exists() else None
+            plan_result, rendered = _compute_hook_plan(spec, target, cur_bytes, hook_binary)
+            if not plan_result.ok or rendered is None or plan_result.action == "unchanged":
+                return plan_result
 
-        backup_str: str | None = None
-        if cur_bytes is not None:
-            backup_path = target.with_name(f"{target.name}.bak")
-            if backup_path.is_symlink():
-                return _error_result(spec, target, "backup_symlink_refused")
-            _atomic_write_bytes(backup_path, cur_bytes)
-            backup_str = str(backup_path)
-        _atomic_write_bytes(target, rendered)
-        return replace(plan_result, applied=True, reason="applied", backup_path=backup_str)
+            backup_str: str | None = None
+            if cur_bytes is not None:
+                backup_path = target.with_name(f"{target.name}.bak")
+                if backup_path.is_symlink():
+                    return _error_result(spec, target, "backup_symlink_refused")
+                _atomic_write_bytes(backup_path, cur_bytes)
+                backup_str = str(backup_path)
+            _atomic_write_bytes(target, rendered)
+            return replace(plan_result, applied=True, reason="applied", backup_path=backup_str)
+    except FileLockTimeout as exc:
+        return _error_result(spec, target, f"lock_timeout: {exc}")
+    except OSError as exc:
+        return _error_result(spec, target, f"io_error: {exc}")
 
 
 def _extract_event_maps(harness: str, data: Mapping[str, Any]) -> list[Mapping[str, Any]]:

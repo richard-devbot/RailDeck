@@ -63,30 +63,16 @@ An estimate without stated assumptions is fiction. Teams blow budgets picking Ku
 
 ## Output Contract
 
-Seal `cost_estimate.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "14-cost-estimation",
-  "schema_version": "2.1.0",
-  "summary": "Prod $420/mo expected ($280-$710); GCP cheapest across dev/staging/prod.",
-  "evidence_pass": "initial|final",
+  "stage_id": "14-cost-estimation", "schema_version": "2.1.0", "summary": "Prod $420/mo expected ($280-$710); GCP cheapest across dev/staging/prod.", "evidence_pass": "initial|final",
   "usage_profile": {"mau": 1000, "peak_concurrent": 100, "annual_growth_pct": 50, "storage_gb": 50, "media_uploads": false, "avg_upload_mb": 5, "req_per_user_day": 50, "peak_multiplier": 2, "compliance_tier": "soc2", "compliance_buffer_pct": 10, "availability_sla": "99.9%"},
   "uncertainty_range": {"low_monthly": 280.0, "expected_monthly": 420.0, "high_monthly": 710.0, "top_swing_drivers": ["egress", "db_ha"]},
   "host_measured_utilization": {"source": "budget_summary", "run_cost_usd": null, "total_tokens": null, "reason": "No billed ledger entries"},
-  "cost_estimates": {
-    "aws": {"dev": {"m": 85.0}, "staging": {"m": 210.0}, "prod": {"m": 450.0}, "total_all_environments": {"monthly": 745.0, "annual": 8940.0, "annual_1yr": 6258.0, "annual_3yr": 4470.0}},
-    "azure": {"dev": {"m": 90.0}, "staging": {"m": 220.0}, "prod": {"m": 465.0}, "total_all_environments": {"monthly": 775.0, "annual": 9300.0, "annual_1yr": 6510.0, "annual_3yr": 4650.0}},
-    "gcp": {"dev": {"m": 75.0}, "staging": {"m": 195.0}, "prod": {"m": 420.0}, "total_all_environments": {"monthly": 690.0, "annual": 8280.0, "annual_1yr": 5796.0, "annual_3yr": 4140.0}}
-  },
-  "cheapest_provider": {"name": "gcp", "monthly_prod": 420.0, "annual_all": 8280.0},
-  "cost_optimization": [{"strategy": "Spot/Preemptible", "savings_pct": 75, "monthly_saved": 60.0, "effort": "LOW"}],
-  "budget_caps": [{"env": "prod", "monthly_cap_usd": 600.0, "alerts_pct": [50, 80, 100]}],
-  "projections": {"year_1": 8280.0, "year_2": 11520.0, "year_3": 16080.0},
-  "assumptions": ["Published on-demand list pricing; excludes tax/support"],
-  "disclaimer": "Estimates reflect published list rates and stated usage profile.",
-  "evidence_refs": ["ev_<64-hex>"],
-  "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
+  "cost_estimates": {"aws": {"dev": {"m": 85.0}, "staging": {"m": 210.0}, "prod": {"m": 450.0}, "total_all_environments": {"monthly": 745.0, "annual": 8940.0, "annual_1yr": 6258.0, "annual_3yr": 4470.0}}, "azure": {"dev": {"m": 90.0}, "staging": {"m": 220.0}, "prod": {"m": 465.0}, "total_all_environments": {"monthly": 775.0, "annual": 9300.0, "annual_1yr": 6510.0, "annual_3yr": 4650.0}}, "gcp": {"dev": {"m": 75.0}, "staging": {"m": 195.0}, "prod": {"m": 420.0}, "total_all_environments": {"monthly": 690.0, "annual": 8280.0, "annual_1yr": 5796.0, "annual_3yr": 4140.0}}},
+  "cheapest_provider": {"name": "gcp", "monthly_prod": 420.0, "annual_all": 8280.0}, "cost_optimization": [{"strategy": "Spot/Preemptible", "savings_pct": 75, "monthly_saved": 60.0, "effort": "LOW"}],
+  "budget_caps": [{"env": "prod", "monthly_cap_usd": 600.0, "alerts_pct": [50, 80, 100]}], "projections": {"year_1": 8280.0, "year_2": 11520.0, "year_3": 16080.0}, "assumptions": ["Published on-demand list pricing; excludes tax/support"],
+  "disclaimer": "Estimates reflect published list rates and stated usage profile.", "evidence_refs": ["ev_<64-hex>"], "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```
 

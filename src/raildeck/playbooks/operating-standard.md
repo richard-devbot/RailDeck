@@ -120,3 +120,9 @@ Bad work costs more than stopping early. **STOP and escalate** when: (a) 3 attem
   "recommendation": "Concrete next action or bounded options for the human owner."
 }
 ```
+
+### Shared Validator Forensic & Verdict Protocol
+
+Every `#483` rubric (`playbooks/rubrics/`) enforces:
+1. **Setup:** Run `validate_profile`, `verify_evidence` on 100% of `evidence_refs[]` (`evidence_integrity`), `get_evidence`/`inspect_evidence_view`, and SHA-256 check (`rubric_loaded`).
+2. **Verdicts:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. Unrun/errored required checks -> `UNAVAILABLE` (`block`); `CRITICAL` -> `fail` (`block`); `HIGH` or `>=3 MEDIUM` -> `fail` (`retry_builder`); ambiguity -> `ask_user`; clean -> `pass` (`none`).

@@ -22,21 +22,15 @@ Independently verify `documentation.json`, `spec-anchor.md`, `BRD.md`, `FRD.md`,
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.03-documentation` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `documentation.json`, generated Markdown blobs, and upstream `02-requirements`.
-3. `get_evidence` / `inspect_evidence_view` — read `documentation.json`, `requirements.json`, and `spec-anchor.md`.
-4. `list_outbox_events` — verify zero unapproved Confluence, Notion, SharePoint, or external publish calls.
-5. `check_policy` — verify declared documentation write paths and scope boundaries.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.03-documentation`, `verify_evidence` — verify `documentation.json`, generated Markdown blobs, and upstream `02-requirements`, and `get_evidence`/`inspect_evidence_view` — read `documentation.json`, `requirements.json`, and `spec-anchor.md`). Stage-specific checks:
+- `list_outbox_events` — verify zero unapproved Confluence, Notion, SharePoint, or external publish calls.
+- `check_policy` — verify declared documentation write paths and scope boundaries.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "03-documentation"`, doc inventory, requirement counts, `estimated_complexity`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `doc_spec_anchor` | `spec-anchor.md` exists, stays `<= 250` tokens (`<= 1,000` bytes), and matches `02-requirements` top FRs, stack, and non-goals. | `HIGH` |
 | `doc_id_traceability` | Extract `FR-*`/`NFR-*` from `FRD.md` and `documentation.json`; assert `symmetric_difference == 0` against `requirements.json`. | `HIGH` |
 | `doc_deliverable_quality` | `BRD.md` (summary, KPIs, scope, risks), `FRD.md` (roles, module FRs, traceability), and `SOW.md` (testable deliverables, Raildeck gate change-control) contain zero stubs. | `HIGH` |
@@ -59,17 +53,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; unresolved SOW scope disputes -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; unresolved SOW scope disputes -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "03-documentation",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/03-documentation",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["doc_id_traceability: FR-007 missing from FRD.md; symmetric_difference size=1"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "03-documentation", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/03-documentation",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["doc_id_traceability: FR-007 missing from FRD.md; symmetric_difference size=1"], "evidence_refs": ["ev_<64-hex>"]}
 ```

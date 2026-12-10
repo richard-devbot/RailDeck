@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from raildeck.runtime.workspace.disk import WorkspaceEntry, WorkspaceTree
 from raildeck.runtime.workspace.review import DiffComment
@@ -193,13 +193,35 @@ def _render_comments_panel(comments: list[dict[str, Any]]) -> Node:
     )
 
 
+class _WorkspaceRenderKwargs(TypedDict, total=False):
+    diff_text: str
+    comments: Sequence[DiffComment | Mapping[str, Any]]
+    csrf_hint: str
+
+
+def _unpack_workspace_args(
+    rest: tuple[Any, ...], kwargs: Mapping[str, Any]
+) -> tuple[str, Sequence[DiffComment | Mapping[str, Any]], str]:
+    if len(rest) > 2:
+        raise TypeError(
+            f"render_workspace_html takes at most 4 positional arguments, got {2 + len(rest)}"
+        )
+    diff_text = str(rest[0]) if len(rest) >= 1 else str(kwargs.get("diff_text", ""))
+    comments: Sequence[DiffComment | Mapping[str, Any]] = (
+        rest[1] if len(rest) >= 2 else kwargs.get("comments", ())
+    )
+    csrf_hint = str(kwargs.get("csrf_hint", ""))
+    return diff_text, comments, csrf_hint
+
+
 def render_workspace_html(
     run_id: str,
     tree: WorkspaceTree | Mapping[str, Any] | Sequence[WorkspaceEntry | Mapping[str, Any]],
-    diff_text: str,
-    comments: Sequence[DiffComment | Mapping[str, Any]],
+    *rest: Any,
+    **kwargs: Unpack[_WorkspaceRenderKwargs],
 ) -> str:
     """Render the XSS-escaped HTML5 Workspace Files / Git Diff / Inline Review view."""
+    diff_text, comments, csrf_hint = _unpack_workspace_args(rest, kwargs)
     entries = _normalize_entries(tree)
     comment_dicts = _normalize_comments(comments)
     boot_json = safe_json_for_script(
@@ -235,7 +257,12 @@ def render_workspace_html(
     )
     workspace_root = el(
         "div",
-        {"id": "raildeck-workspace", "class_": "ws-layout", "data-run-id": run_id},
+        {
+            "id": "raildeck-workspace",
+            "class_": "ws-layout",
+            "data-run-id": run_id,
+            "data-csrf-hint": csrf_hint,
+        },
         _render_tree_panel(entries),
         center,
         _render_comments_panel(comment_dicts),
@@ -258,6 +285,7 @@ def render_workspace_html(
         title=f"Workspace — {run_id}" if run_id else "Workspace",
         run_id=run_id,
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
+        csrf_hint=csrf_hint,
         extra_scripts=("/static/workspace-panel.js",),
         extra_css=_WORKSPACE_EXTRA_CSS,
         wide_main=True,

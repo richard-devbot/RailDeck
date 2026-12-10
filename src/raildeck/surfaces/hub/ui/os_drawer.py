@@ -199,7 +199,16 @@ def _render_guardrails_section(guardrails: Mapping[str, Any]) -> Node:
            el("span", {"class_": f"pill sev-{blast} t-xs"}, blast_lbl)),
     ]
     pack_chips = [
-        el("span", {"class_": "pill pill-tier t-xs"}, str(p.get("title") or p.get("pack_id") or ""))
+        el(
+            "span",
+            {
+                "class_": "pill pill-ok t-xs" if bool(p.get("enforced")) else "pill t-xs muted",
+                "data-pack-id": str(p.get("pack_id") or ""),
+                "data-pack-status": "enforced" if bool(p.get("enforced")) else "available",
+            },
+            str(p.get("title") or p.get("pack_id") or "")
+            + ("" if bool(p.get("enforced")) else " (available)"),
+        )
         for p in packs
     ]
     return el(

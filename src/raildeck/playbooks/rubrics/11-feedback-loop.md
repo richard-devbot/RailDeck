@@ -22,21 +22,15 @@ Independently verify `feedback.json` and `REMEDIATION_PLAN.md` before `G4`. Conf
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.11-feedback-loop` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `feedback.json`, `REMEDIATION_PLAN.md`, and 100% of `goal_evaluation.criteria[]` `ev_<64-hex>` IDs.
-3. `get_evidence` / `inspect_evidence_view` — load `feedback.json`, `REMEDIATION_PLAN.md`, `02-requirements`, `05-jira`, `07-code`, `08-testing`.
-4. `list_outbox_events` — inspect latest `loop_iteration_started` event for exact `iteration` and verify zero unauthorized OKF/policy writes.
-5. `list_approvals` and `run_summary` — confirm `G4` remains human-gated and inspect adopted/skipped stage provenance.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.11-feedback-loop`, `verify_evidence` — verify `feedback.json`, `REMEDIATION_PLAN.md`, and 100% of `goal_evaluation.criteria[]` `ev_<64-hex>` IDs, and `get_evidence`/`inspect_evidence_view` — load `feedback.json`, `REMEDIATION_PLAN.md`, `02-requirements`, `05-jira`, `07-code`, `08-testing`). Stage-specific checks:
+- `list_outbox_events` — inspect latest `loop_iteration_started` event for exact `iteration` and verify zero unauthorized OKF/policy writes.
+- `list_approvals` and `run_summary` — confirm `G4` remains human-gated and inspect adopted/skipped stage provenance.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `feedback.json` + `REMEDIATION_PLAN.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "11-feedback-loop"`, `analysis_scope`, `traceability_matrix`, `issues[]`, `goal_evaluation`, `pipeline_complete == true`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]` and `goal_evaluation.criteria[].evidence[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `fbk_score_math` | Recompute `max(0, 100 - 10*critical - 3*warning - 0.5*info)` from `issues[]`; assert equality with `overall_consistency_score` and health band (`90+`, `70-89`, `<70`). | `HIGH` |
 | `fbk_traceability_math` | Recompute `total_requirements` from `02-requirements`; assert `requirements_fully_traced <= min(with_stories, with_code, with_tests)` and exact `coverage_percentage`. | `HIGH` |
 | `fbk_evidence_backed_issues` | 100% of `CRITICAL` issues cite exact artifact paths and concrete IDs (`FR-*`, `US-*`, `THR-*`, endpoint, or table). | `HIGH` |
@@ -60,17 +54,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; >50% missing contracts or human goal override -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; >50% missing contracts or human goal override -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "11-feedback-loop",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/11-feedback-loop",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["fbk_goal_eval_integrity: goal_evaluation.iteration=3 != active iteration=2 in list_outbox_events"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "11-feedback-loop", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/11-feedback-loop",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["fbk_goal_eval_integrity: goal_evaluation.iteration=3 != active iteration=2 in list_outbox_events"], "evidence_refs": ["ev_<64-hex>"]}
 ```

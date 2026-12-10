@@ -67,24 +67,14 @@ Every deployment must be reversible in under 5 minutes. Dockerfiles without `.do
 
 ## Output Contract
 
-Seal `deployment_report.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "09-deployment",
-  "schema_version": "2.1.0",
-  "summary": "Staged release executed under G3 SoD; rollout, health, and rollback receipts sealed.",
-  "files_created": ["Dockerfile", ".dockerignore", "docker-compose.yml", ".env.example", "deploy.sh"],
-  "files_refined": [".github/workflows/ci.yml"],
-  "environments": ["local", "staging", "production"],
-  "cutover": {"strategy": "staged", "options_considered": ["staged", "gradual", "incremental", "parallel", "big-bang"], "rationale": "Staging exists; rehearse then promote exact digest.", "point_of_no_return": "none — tested rollback"},
-  "deploy_command": "./deploy.sh --env prod --digest sha256:...",
-  "health_check": {"command": "curl -fsS --max-time 10 https://app/health", "timeout_s": 30, "result": "PASS", "evidence_id": "ev_<64-hex>"},
+  "stage_id": "09-deployment", "schema_version": "2.1.0", "summary": "Staged release executed under G3 SoD; rollout, health, and rollback receipts sealed.",
+  "files_created": ["Dockerfile", ".dockerignore", "docker-compose.yml", ".env.example", "deploy.sh"], "files_refined": [".github/workflows/ci.yml"], "environments": ["local", "staging", "production"],
+  "cutover": {"strategy": "staged", "options_considered": ["staged", "gradual", "incremental", "parallel", "big-bang"], "rationale": "Staging exists; rehearse then promote exact digest.", "point_of_no_return": "none \u2014 tested rollback"},
+  "deploy_command": "./deploy.sh --env prod --digest sha256:...", "health_check": {"command": "curl -fsS --max-time 10 https://app/health", "timeout_s": 30, "result": "PASS", "evidence_id": "ev_<64-hex>"},
   "rollback": {"command": "./deploy.sh --rollback --to-prev", "tested": true, "rto_minutes": 3, "evidence_id": "ev_<64-hex>"},
-  "receipts": {"rollout_evidence_id": "ev_<64-hex>", "health_evidence_id": "ev_<64-hex>", "rollback_evidence_id": "ev_<64-hex>"},
-  "g3_approval_id": "apr_...",
-  "evidence_refs": ["ev_<64-hex>"],
-  "status": "PASS|DONE_WITH_CONCERNS|FAIL|BLOCKED"
+  "receipts": {"rollout_evidence_id": "ev_<64-hex>", "health_evidence_id": "ev_<64-hex>", "rollback_evidence_id": "ev_<64-hex>"}, "g3_approval_id": "apr_...", "evidence_refs": ["ev_<64-hex>"], "status": "PASS|DONE_WITH_CONCERNS|FAIL|BLOCKED"
 }
 ```
 

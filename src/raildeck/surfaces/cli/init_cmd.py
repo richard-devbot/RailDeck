@@ -209,26 +209,31 @@ def _run_archaeology(workspace: Path, mode: str) -> dict[str, Any] | None:
 
 def _next_commands(
     mode: str,
-    harnesses: list[str],
     skip_setup: bool,
     setup_reason: str = "",
+    *,
+    dry_run: bool = False,
 ) -> list[str]:
     if mode == "greenfield":
-        third = "rdk run start --objective 'Build initial feature' --express --mode dry-run"
+        run_cmd = "rdk run start --objective 'Build initial feature' --express --mode dry-run"
     elif mode == "legacy":
-        third = "rdk adopt . --json"
-    elif skip_setup and harnesses:
-        third = f"rdk setup --client {harnesses[0]} --dry-run"
+        run_cmd = "rdk adopt . --json"
     else:
-        third = "rdk run start --objective 'Implement scoped feature PR' --express --mode dry-run"
-    if setup_reason == "no_harnesses_detected":
+        run_cmd = "rdk run start --objective 'Implement scoped feature PR' --express --mode dry-run"
+
+    needs_setup = (
+        skip_setup
+        or dry_run
+        or setup_reason in {"skip_setup", "no_harnesses_detected", "setup_error"}
+    )
+    if needs_setup:
         return [
-            "rdk setup --client <harness> --with-hooks",
+            "rdk setup --all-detected --with-hooks",
             "rdk doctor --deep",
             "rdk deck",
-            third,
+            run_cmd,
         ]
-    return ["rdk doctor --deep", "rdk deck", third]
+    return ["rdk doctor --deep", "rdk deck", run_cmd]
 
 
 def _print_text_summary(payload: dict[str, Any]) -> None:
@@ -291,7 +296,10 @@ def _handle_init(args: argparse.Namespace) -> int:
         "ok": ok, "dry_run": bool(args.dry_run), **config, "detection": signals,
         **fs_result, "archaeology": archaeology, "setup": setup_result,
         "next_commands": _next_commands(
-            mode, detected_harnesses, bool(args.skip_setup), str(setup_result.get("reason", ""))
+            mode,
+            bool(args.skip_setup),
+            str(setup_result.get("reason", "")),
+            dry_run=bool(args.dry_run),
         ),
     }
     if as_json:

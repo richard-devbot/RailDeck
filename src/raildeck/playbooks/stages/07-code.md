@@ -56,25 +56,15 @@ Ship real, running production code implementing `06-architecture` and `12-securi
 
 ## Output Contract
 
-Seal `code_report.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "07-code",
-  "schema_version": "2.1.0",
-  "summary": "Built invoice models, storage, service, FastAPI routes, SAML auth, and /health; lint, typecheck, and smoke tests green.",
-  "files_created": ["src/db/models.py", "src/routes/invoices.py", "src/main.py"],
-  "files_modified": ["pyproject.toml"],
-  "tech_stack": {"backend": "Python 3.12 / FastAPI", "database": "PostgreSQL 16"},
-  "entry_point": "src/main.py",
-  "start_command": "uvicorn src.main:app --host 127.0.0.1 --port 8000",
-  "test_command": "pytest -q",
+  "stage_id": "07-code", "schema_version": "2.1.0", "summary": "Built invoice models, storage, service, FastAPI routes, SAML auth, and /health; lint, typecheck, and smoke tests green.",
+  "files_created": ["src/db/models.py", "src/routes/invoices.py", "src/main.py"], "files_modified": ["pyproject.toml"], "tech_stack": {"backend": "Python 3.12 / FastAPI", "database": "PostgreSQL 16"}, "entry_point": "src/main.py",
+  "start_command": "uvicorn src.main:app --host 127.0.0.1 --port 8000", "test_command": "pytest -q",
   "health_probe": {"url": "http://127.0.0.1:8000/health", "http_status": 200, "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001"},
   "security_controls_implemented": [{"sec_req_id": "SEC-REQ-001", "control": "Verify SAML signature and tenant_id scope", "location": "src/auth/saml.py:42"}],
-  "verification_runs": [{"command": "pytest -q", "exit_code": 0, "status": "PASS", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002"}],
-  "deviations_from_design": [],
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000001", "ev_0000000000000000000000000000000000000000000000000000000000000002"],
-  "status": "DONE"
+  "verification_runs": [{"command": "pytest -q", "exit_code": 0, "status": "PASS", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002"}], "deviations_from_design": [],
+  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000001", "ev_0000000000000000000000000000000000000000000000000000000000000002"], "status": "DONE"
 }
 ```
 

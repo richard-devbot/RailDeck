@@ -59,28 +59,20 @@ Draft requirements like a binding contract: exact, consistent, MoSCoW-prioritize
 
 ## Output Contract
 
-Seal `requirements.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "02-requirements",
-  "schema_version": "2.1.0",
-  "summary": "Specified 8 FRs, 6 FURPS+ NFRs, 5 user stories, and 2 non-goals for G1 review.",
+  "stage_id": "02-requirements", "schema_version": "2.1.0", "summary": "Specified 8 FRs, 6 FURPS+ NFRs, 5 user stories, and 2 non-goals for G1 review.",
   "functional": [{"id": "FR-001", "description": "POST /invoices rejects header/line-item total mismatch with HTTP 422.", "category": "functional", "priority": "must", "acceptance": ["Valid returns 201", "Mismatch returns 422"], "verification": "pytest tests/integration/test_invoices.py::test_total_mismatch_422"}],
   "non_functional": [{"id": "NFR-001", "category": "nonfunctional", "furps": "performance", "requirement": "POST /invoices sustains p95 < 200 ms at 1,000 concurrent users.", "metric": "p95 < 200ms @ 1000 users", "priority": "should", "verification": "CI load benchmark asserts p95 < 200ms over 60s soak"}],
   "user_stories": [{"id": "US-001", "story": "As an accountant, I want invalid totals rejected so that payout errors are prevented.", "linked_requirements": ["FR-001"], "criteria": ["GIVEN mismatched lines WHEN POST /invoices runs THEN HTTP 422 returns"]}],
-  "out_of_scope": ["Multi-currency FX hedging"],
-  "wont_have": [{"id": "FR-099", "description": "Mobile offline sync", "reason": "Deferred to Phase 2"}],
-  "requirement_sources": [],
-  "open_decisions": [],
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE"
+  "out_of_scope": ["Multi-currency FX hedging"], "wont_have": [{"id": "FR-099", "description": "Mobile offline sync", "reason": "Deferred to Phase 2"}], "requirement_sources": [], "open_decisions": [],
+  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE"
 }
 ```
 
 ## Stop & Escalation Conditions
 
-- **3-strike rule:** After 3 failed attempts to make a goal testable, STOP and call `inbox_send(kind="escalation", ...)` reporting `STATUS`, `REASON`, `ATTEMPTED`, and `RECOMMENDATION`.
+- **3-strike rule:** After 3 failed attempts to make a goal testable, STOP and follow the shared escalation protocol in `raildeck://playbook/operating-standard` via `inbox_send(kind=\"escalation\", ...)`.
 - **`BLOCKED`:** `transcript.json` is missing/empty, or a post-`G1` edit lacks a resolved change decision.
 - **`NEEDS_CONTEXT`:** Two requirements conflict without a transcript tie-breaker, or a business rule lacks criteria; queue ONE question via `inbox_send(kind="question", ...)`.
 

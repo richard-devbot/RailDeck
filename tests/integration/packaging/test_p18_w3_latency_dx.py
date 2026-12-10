@@ -477,7 +477,7 @@ def test_opencode_reports_tier_3_advisory_and_init_dry_run_guides_setup_before_d
         check=False,
     )
     assert proc_text.returncode == 0, proc_text.stderr
-    idx_setup = proc_text.stdout.find("rdk setup --client <harness> --with-hooks")
+    idx_setup = proc_text.stdout.find("rdk setup --all-detected --with-hooks")
     idx_doctor = proc_text.stdout.find("rdk doctor --deep")
     assert idx_setup != -1 and idx_doctor != -1
     assert idx_setup < idx_doctor, f"Expected setup before doctor in:\n{proc_text.stdout}"
@@ -492,7 +492,7 @@ def test_opencode_reports_tier_3_advisory_and_init_dry_run_guides_setup_before_d
     assert proc_json.returncode == 0, proc_json.stderr
     data = json.loads(proc_json.stdout)
     assert data["setup"]["reason"] == "no_harnesses_detected"
-    assert data["next_commands"][0] == "rdk setup --client <harness> --with-hooks"
+    assert data["next_commands"][0] == "rdk setup --all-detected --with-hooks"
     assert data["next_commands"][1] == "rdk doctor --deep"
 
 

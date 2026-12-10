@@ -124,6 +124,7 @@ def build_os_summary(
     assembled = assemble_run_os_data(hub, target_run)
     return {
         "run_id": target_run,
+        "revision": int(assembled.get("revision", 0) or 0),
         "approver_session": _approver_session_dict(hub, headers),
         "needs_decision": assembled["needs_decision"],
         "guardrails": assembled["guardrails"],

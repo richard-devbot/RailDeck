@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import secrets
 import sqlite3
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -15,6 +16,7 @@ from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.tasks import RunNotFoundError
 from raildeck.surfaces.hub.projection import build_projection, load_attestations
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -42,6 +44,7 @@ _CLIENT_ASSET_MIME: Final[dict[str, str]] = {
     "office-scene.js": "application/javascript; charset=utf-8",
     "hud-inspector.js": "application/javascript; charset=utf-8",
     "boot.js": "application/javascript; charset=utf-8",
+    "fallback.js": "application/javascript; charset=utf-8",
 }
 _VENDOR_ASSET_MIME: Final[dict[str, str]] = {
     "three.module.min.js": "application/javascript; charset=utf-8",
@@ -50,18 +53,6 @@ _VENDOR_ASSET_MIME: Final[dict[str, str]] = {
     "SkeletonUtils.js": "application/javascript; charset=utf-8",
     "OrbitControls.js": "application/javascript; charset=utf-8",
     "BufferGeometryUtils.js": "application/javascript; charset=utf-8",
-}
-_STUDIO3D_HTML_HEADERS: Final[dict[str, str]] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; "
-        "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
 }
 _ASSET_HEADERS: Final[dict[str, str]] = {
     "Cache-Control": "private, max-age=3600",
@@ -223,6 +214,17 @@ def _enrich_projection(hub: Any, req: HttpRequest, proj: dict[str, Any]) -> dict
     return proj
 
 
+def _fallback_studio3d_csp(nonce: str) -> str:
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' 'nonce-{nonce}'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; "
+        "img-src 'self' data: blob:; "
+        "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+
+
 def _route_studio3d(hub: Any, req: HttpRequest) -> HttpResponse:
     mod = _load_optional_module("raildeck_studio3d")
     if mod is None:
@@ -234,8 +236,20 @@ def _route_studio3d(hub: Any, req: HttpRequest) -> HttpResponse:
     enriched = _enrich_projection(hub, req, proj)
     rid = str(enriched.get("run_id") or "")
     ws_path = f"/ws/events?run_id={quote(rid, safe='')}" if rid and rid != "none" else "/ws/events"
-    rendered = str(mod.render_studio3d_html(projection=enriched, hub_ws_path=ws_path))
-    return html_response(rendered, headers=_STUDIO3D_HTML_HEADERS)
+    nonce = secrets.token_urlsafe(16)
+    renderer_mod = _load_optional_module("raildeck_studio3d.renderer")
+    csp_builder = getattr(mod, "build_studio3d_csp", None) or getattr(
+        renderer_mod, "build_studio3d_csp", None
+    )
+    try:
+        rendered = str(
+            mod.render_studio3d_html(projection=enriched, hub_ws_path=ws_path, csp_nonce=nonce)
+        )
+    except TypeError:
+        rendered = str(mod.render_studio3d_html(projection=enriched, hub_ws_path=ws_path))
+    csp = str(csp_builder(nonce)) if callable(csp_builder) else _fallback_studio3d_csp(nonce)
+    headers = {**STRICT_HTML_SECURITY_HEADERS, "Content-Security-Policy": csp}
+    return html_response(rendered, headers=headers)
 
 
 def _route_manifest(_hub: Any, _req: HttpRequest) -> HttpResponse:

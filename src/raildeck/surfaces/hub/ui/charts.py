@@ -54,15 +54,24 @@ def _fmt_tok(n: int) -> str:
     return f"{val / 1_000_000:.1f}M" if val >= 1_000_000 else (f"{val / 1_000:.1f}k" if val >= 1_000 else str(val))  # noqa: E501
 
 
-def _honest_burn_badge(token_burn: Mapping[str, Any]) -> str:
-    raw_priced = token_burn.get("priced_cost_usd")
-    unpriced = int(token_burn.get("unpriced_count", 0) or 0)
-    if raw_priced is None or raw_priced == "":
-        return f"{unpriced} unpriced" if unpriced > 0 else "unpriced"
+def _parse_finite_decimal(raw: Any) -> Decimal | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
     try:
-        dec = Decimal(str(raw_priced))
+        dec = Decimal(text)
     except InvalidOperation:
-        return "unpriced"
+        return None
+    return dec if dec.is_finite() else None
+
+
+def _honest_burn_badge(token_burn: Mapping[str, Any]) -> str:
+    unpriced = int(token_burn.get("unpriced_count", 0) or 0)
+    dec = _parse_finite_decimal(token_burn.get("priced_cost_usd"))
+    if dec is None:
+        return f"{unpriced} unpriced" if unpriced > 0 else "unpriced"
     return f"${dec:.4f} (+{unpriced} unpriced)" if unpriced > 0 else f"${dec:.4f}"
 
 
@@ -213,9 +222,10 @@ def render_stage_velocity_svg(stage_velocity: Sequence[Mapping[str, Any]]) -> st
 
 
 def _burn_point_node(x: float, yt: float, pt: Mapping[str, Any]) -> Node:
-    is_unpriced = bool(pt.get("unpriced")) or pt.get("cost_usd") is None
+    dec = None if bool(pt.get("unpriced")) else _parse_finite_decimal(pt.get("cost_usd"))
+    is_unpriced = dec is None
     seq = int(pt.get("seq", 0) or 0)
-    cost_lbl = "unpriced" if is_unpriced else f"${Decimal(str(pt['cost_usd'])):.4f}"
+    cost_lbl = "unpriced" if dec is None else f"${dec:.4f}"
     tip = f"#{seq} · {int(pt.get('cumulative_tokens', 0)):,} cumulative tok · {cost_lbl}"
     c_a = (
         {"cx": f"{x:.1f}", "cy": f"{yt:.1f}", "r": "4.2", "fill": "var(--c)",

@@ -11,6 +11,7 @@ from raildeck.runtime.arena import (
     promote_arena_contender,
 )
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -18,18 +19,6 @@ from raildeck.surfaces.hub.routes import (
     json_response,
 )
 from raildeck.surfaces.hub.ui.arena_view import render_arena_html
-
-_HTML_SECURITY_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
-        "frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 
 
 def _state_dir(hub: Any) -> Path:
@@ -42,7 +31,7 @@ def _route_arena_html(hub: Any, req: HttpRequest) -> HttpResponse:
     races = load_arena_races(_state_dir(hub))
     return html_response(
         render_arena_html(races, csrf_hint=csrf_hint),
-        headers=_HTML_SECURITY_HEADERS,
+        headers=STRICT_HTML_SECURITY_HEADERS,
     )
 
 

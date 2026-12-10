@@ -9,6 +9,7 @@ from raildeck.contracts import EffectJournalEntry
 from raildeck.runtime.computer_use.desktop import PipFrameStore, PipSessionSnapshot
 from raildeck.runtime.computer_use.journal import EffectJournal
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -16,18 +17,6 @@ from raildeck.surfaces.hub.routes import (
     json_response,
 )
 from raildeck.surfaces.hub.ui.pip_monitor import render_pip_html
-
-_PIP_SECURITY_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
-        "frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 
 
 def attach_pip_state(
@@ -83,7 +72,7 @@ def _route_pip_page(hub: Any, req: HttpRequest) -> HttpResponse:
     sessions, pending = _read_pip_state(hub)
     return html_response(
         render_pip_html(sessions, pending, csrf_hint=csrf_hint),
-        headers=_PIP_SECURITY_HEADERS,
+        headers=STRICT_HTML_SECURITY_HEADERS,
     )
 
 

@@ -22,21 +22,15 @@ Independently verify `cost_estimate.json` and `COST_BREAKDOWN.md` across `.initi
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.14-cost-estimation` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `cost_estimate.json`, `COST_BREAKDOWN.md`, and on `.final` referenced `07-code`/`08-testing` blobs.
-3. `get_evidence` / `inspect_evidence_view` — load `cost_estimate.json`, `COST_BREAKDOWN.md`, `06-architecture`, `13-compliance-checker`, and on `.final` `code_report.json` + `test_report.json`.
-4. `budget_summary` — verify `host_measured_utilization` matches Raildeck ledger spend (or honest `null` with `reason`).
-5. `inbox_list` — confirm traffic or compliance assumptions causing `> 50%` cost swing were escalated to operators.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.14-cost-estimation`, `verify_evidence` — verify `cost_estimate.json`, `COST_BREAKDOWN.md`, and on `.final` referenced `07-code`/`08-testing` blobs, and `get_evidence`/`inspect_evidence_view` — load `cost_estimate.json`, `COST_BREAKDOWN.md`, `06-architecture`, `13-compliance-checker`, and on `.final` `code_report.json` + `test_report.json`). Stage-specific checks:
+- `budget_summary` — verify `host_measured_utilization` matches Raildeck ledger spend (or honest `null` with `reason`).
+- `inbox_list` — confirm traffic or compliance assumptions causing `> 50%` cost swing were escalated to operators.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `cost_estimate.json` + `COST_BREAKDOWN.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "14-cost-estimation"`, `evidence_pass`, `usage_profile`, `assumptions[]`, `uncertainty_range`, `cost_estimates`, `cheapest_provider`, `projections`, `disclaimer`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `cost_assumptions_explicit` | Traffic, storage, SLA, LLM usage (when invoking LLM APIs), and compliance tier stated before totals; swings `> 50%` escalate via `inbox_list`. | `HIGH` |
 | `cost_env_and_provider_coverage` | Covers `development`, `staging`, `production` across AWS, Azure, GCP (or cites explicit single-cloud mandate from `02-requirements`). | `HIGH` |
 | `cost_arithmetic_consistency` | Recompute category sums to `total_monthly`, `total_annual == total_monthly * 12`, lowest `cheapest_provider`, and `low_monthly <= expected_monthly <= high_monthly`. | `HIGH` |
@@ -60,17 +54,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; unconfirmed assumption driving `> 50%` swing -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; unconfirmed assumption driving `> 50%` swing -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "14-cost-estimation",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/14-cost-estimation",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["cost_architecture_alignment: HIPAA active in 13-compliance-checker but KMS and audit logging priced at $0/mo"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "14-cost-estimation", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/14-cost-estimation",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["cost_architecture_alignment: HIPAA active in 13-compliance-checker but KMS and audit logging priced at $0/mo"], "evidence_refs": ["ev_<64-hex>"]}
 ```

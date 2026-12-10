@@ -225,12 +225,16 @@ def test_semantic_mirror_before_canvas_and_core_renderer_features() -> None:
     assert "@keyframes" not in rendered
 
     # WebGL2 cutaway + 2D isometric fallback + label culling + camera modes + corridor walk.
-    assert 'getContext("webgl2"' in rendered
-    assert "#version 300 es" in rendered
-    assert "render2DIsometric" in rendered
-    assert "function cullLabels(" in rendered
-    assert "function findCorridorRoute(" in rendered
-    assert "function startWalk(" in rendered
+    assert '<script defer src="/api/studio3d/client/fallback.js"></script>' in rendered
+    fallback_src = (
+        PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client" / "fallback.js"
+    ).read_text(encoding="utf-8")
+    assert 'getContext("webgl2"' in fallback_src
+    assert "#version 300 es" in fallback_src
+    assert "render2DIsometric" in fallback_src
+    assert "function cullLabels(" in fallback_src
+    assert "function findCorridorRoute(" in fallback_src
+    assert "function startWalk(" in fallback_src
     for mode in ("overview", "follow", "cinema", "top-down"):
         assert f'data-camera-mode="{mode}"' in rendered
 
@@ -323,6 +327,7 @@ def test_standalone_wheel_builds_under_512_kib_with_vendored_three(tmp_path: Pat
     assert "raildeck_studio3d/client_events.py" in names
     assert "raildeck_studio3d/scene.py" in names
     assert "raildeck_studio3d/renderer.py" in names
+    assert "raildeck_studio3d/client/fallback.js" in names
     for vendor_file in (
         "three.module.min.js",
         "three.core.min.js",
@@ -375,7 +380,11 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     assert "Cost: $0.0125 (+2 unpriced)" in render_studio3d_html(projection=proj_mix)
     assert 'id="studio3d-theme-toggle"' in rendered
     assert 'html[data-theme="light"]' in rendered
-    assert "sessionStorage" in rendered
+    fallback_src = (
+        PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client" / "fallback.js"
+    ).read_text(encoding="utf-8")
+    assert "sessionStorage" in fallback_src
+    assert '<script defer src="/api/studio3d/client/fallback.js"></script>' in rendered
 
     # Mission boards, Humans at the Gates, camera presets, orbit/pan/zoom, drawer, live WS sync.
     assert 'id="studio3d-missions"' in rendered
@@ -385,15 +394,15 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     assert "Human Approver · G2-security-review" in rendered
     assert 'id="studio3d-reset-view"' in rendered
     assert 'id="desk-inspector"' in rendered
-    assert "function openDeskInspector(" in rendered
-    assert "function openRoomInspector(" in rendered
-    assert "function openMissionInspector(" in rendered
-    assert "function applyLiveEvent(" in rendered
-    assert "function renderMirrorRows(" in rendered
-    assert "approval.input_required" in rendered
-    assert "approval.recorded" in rendered
-    assert 'addEventListener("wheel"' in rendered
-    assert 'addEventListener("pointerdown"' in rendered
+    assert "function openDeskInspector(" in fallback_src
+    assert "function openRoomInspector(" in fallback_src
+    assert "function openMissionInspector(" in fallback_src
+    assert "function applyLiveEvent(" in fallback_src
+    assert "function renderMirrorRows(" in fallback_src
+    assert "approval.input_required" in fallback_src
+    assert "approval.recorded" in fallback_src
+    assert 'addEventListener("wheel"' in fallback_src
+    assert 'addEventListener("pointerdown"' in fallback_src
 
 
 def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path) -> None:
@@ -404,7 +413,7 @@ def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path)
 
     # Importmap maps vendored Three.js ESM cleanly with zero external URLs.
     im_match = re.search(
-        r'<script type="importmap">(.*?)</script>', rendered, flags=re.DOTALL
+        r'<script type="importmap"(?: nonce="[^"]+")?>(.*?)</script>', rendered, flags=re.DOTALL
     )
     assert im_match is not None
     importmap = json.loads(im_match.group(1))
@@ -431,7 +440,7 @@ def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path)
 
     # Syntax-check every Studio3D client ESM module with node --check when node is available.
     js_files = sorted(client_dir.glob("*.js"))
-    assert len(js_files) == 10
+    assert len(js_files) == 11
     node_probe = subprocess.run(["node", "--version"], check=False, capture_output=True, text=True)
     if node_probe.returncode == 0:
         for js_file in js_files:
@@ -473,3 +482,46 @@ def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path)
         )
         resp = _route_vendor_asset(None, req)
         assert resp.status_code == 404, f"Expected 404 for vendor/{blocked}"
+
+
+def test_wave_d_studio3d_strict_csp_and_fallback_route() -> None:
+    proj = _sample_projection(connected=True)
+    rendered = render_studio3d_html(projection=proj)
+    csp_match = re.search(
+        r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', rendered
+    )
+    assert csp_match is not None
+    script_src = next(
+        (p.strip() for p in csp_match.group(1).split(";") if p.strip().startswith("script-src ")),
+        "",
+    )
+    assert "'self'" in script_src and "'sha256-" in script_src
+    assert "'unsafe-inline'" not in script_src
+
+    nonced = render_studio3d_html(projection=proj, csp_nonce="nonce-unit-test-123")
+    assert '<script type="importmap" nonce="nonce-unit-test-123">' in nonced
+    assert "'nonce-nonce-unit-test-123'" in nonced
+    nonced_csp = re.search(
+        r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', nonced
+    )
+    assert nonced_csp is not None
+    assert "'unsafe-inline'" not in nonced_csp.group(1).split("style-src")[0]
+
+    repo_root = PACKAGE_ROOT.parents[1]
+    if str(repo_root / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root / "src"))
+    from raildeck.surfaces.hub.routes import HttpRequest
+    from raildeck.surfaces.hub.routes.studio3d import _route_client_asset
+
+    fb_req = HttpRequest(
+        method="GET",
+        path="/api/studio3d/client/fallback.js",
+        query={},
+        headers={},
+        body=b"",
+        path_params={"name": "fallback.js"},
+    )
+    fb_resp = _route_client_asset(None, fb_req)
+    assert fb_resp.status_code == 200
+    assert fb_resp.content_type == "application/javascript; charset=utf-8"
+    assert b"__rdkStudio3dBootFallback" in fb_resp.body

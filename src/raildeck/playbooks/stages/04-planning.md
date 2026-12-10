@@ -52,22 +52,16 @@ After `03-documentation`, `04-planning`, `06-architecture`, `12-security-threat-
 
 ## Output Contract
 
-Seal `plan.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "04-planning",
-  "schema_version": "2.1.0",
-  "summary": "Planned 4 milestones, 12 tasks (42 dev-days + 30% buffer), and 3 mitigated risks.",
+  "stage_id": "04-planning", "schema_version": "2.1.0", "summary": "Planned 4 milestones, 12 tasks (42 dev-days + 30% buffer), and 3 mitigated risks.",
   "sprint_config": {"duration_weeks": 3, "team_size": "5-8", "buffer_pct": 30, "buffer_breakdown": ["+20% fintech compliance", "+10% 1 external IdP"]},
   "milestones": [{"id": "M1", "name": "Foundation Demo", "deliverable": "Migrated Postgres schema + SAML login green in CI", "target_sprint": 1}],
   "tasks": [{"id": "T-001", "name": "Create invoice schema and Alembic migration", "milestone": "M1", "owner_role": "Backend Dev", "days": 2, "requirement_ids": ["FR-001"], "depends_on": [], "writable_paths": ["src/db/models.py", "migrations/versions/"], "definition_of_done": "alembic upgrade head and downgrade base pass against Postgres with integration test green"}],
   "critical_path": ["T-001"],
   "risks": [{"id": "R-001", "description": "SAML sandbox delayed", "probability": "M", "impact": "H", "trigger": "No metadata by Sprint 0 Day 3", "mitigation": "Run local mock IdP container in Sprint 1; swap before M2"}],
   "budget_forecast": {"estimated_dev_days": 55, "profile_ceiling_aligned": true, "notes": "Includes 30% buffer"},
-  "decision_triage": [{"id": "DT-01", "class": "Taste", "choice": "3-week sprints", "rationale": "Fintech PCI/SOC2 review overhead"}],
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE"
+  "decision_triage": [{"id": "DT-01", "class": "Taste", "choice": "3-week sprints", "rationale": "Fintech PCI/SOC2 review overhead"}], "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE"
 }
 ```
 

@@ -7,11 +7,13 @@ import importlib
 import importlib.util
 import json
 import sqlite3
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import (
+    Approval,
     AutonomyLevel,
     BlastRadius,
     DeskProjection,
@@ -76,23 +78,69 @@ def _infer_blast_radius(task: Task, last_event: OutboxEvent | None) -> BlastRadi
     return BlastRadius.NONE
 
 
+def _parse_utc(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip())
+            return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+        except ValueError:
+            return _EPOCH_UTC
+    return _EPOCH_UTC
+
+
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    return obj.get(name, default) if isinstance(obj, Mapping) else getattr(obj, name, default)
+
+
+def derive_chronological_pending_gates(
+    events: Sequence[OutboxEvent | Mapping[str, Any]],
+    approvals: Sequence[Approval | Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Derive currently pending gates chronologically from outbox events + approval fallback."""
+    pending: dict[str, dict[str, Any]] = {}
+    last_recorded_seq: dict[str, int] = {}
+    for ev in sorted(events, key=lambda e: int(_field(e, "seq", 0) or 0)):
+        payload = _field(ev, "payload", None)
+        gate_id = payload.get("gate_id") if isinstance(payload, Mapping) else None
+        if not isinstance(gate_id, str) or not gate_id:
+            continue
+        ev_type, seq = str(_field(ev, "event_type", "") or ""), int(_field(ev, "seq", 0) or 0)
+        if ev_type == "approval.input_required":
+            dt = _parse_utc(_field(ev, "occurred_at"))
+            pending[gate_id] = {
+                "gate_id": gate_id, "seq": seq, "occurred_at": dt,
+                "occurred_at_iso": dt.isoformat(),
+                "stage": str(payload.get("stage") or ""),
+                "reason": str(payload.get("reason") or ""),
+                "artifact_digest": str(payload.get("artifact_digest") or ""),
+                "actor": str(_field(ev, "actor", "") or "kernel"),
+                "task_id": _field(ev, "task_id"),
+            }
+        elif ev_type == "approval.recorded":
+            pending.pop(gate_id, None)
+            last_recorded_seq[gate_id] = seq
+    latest_at: dict[str, datetime] = {}
+    for apr in approvals:
+        gid = _field(apr, "gate_id")
+        if isinstance(gid, str) and gid:
+            dt = _parse_utc(_field(apr, "created_at"))
+            if gid not in latest_at or dt > latest_at[gid]:
+                latest_at[gid] = dt
+    return [
+        entry for gid, entry in pending.items()
+        if gid in last_recorded_seq or gid not in latest_at or latest_at[gid] < entry["occurred_at"]
+    ]
+
+
 def _collect_pending_approvals(
     events: list[OutboxEvent],
     approvals: ApprovalStore,
     run_id: str,
 ) -> tuple[str, ...]:
-    pending: list[str] = []
-    resolved = {a.gate_id for a in approvals.list_approvals(run_id)}
-    for event in events:
-        gate = event.payload.get("gate_id")
-        if not isinstance(gate, str) or not gate:
-            continue
-        if event.event_type == "approval.input_required":
-            if gate not in resolved and gate not in pending:
-                pending.append(gate)
-        elif event.event_type == "approval.recorded" and gate in pending:
-            pending.remove(gate)
-    return tuple(pending)
+    pending = derive_chronological_pending_gates(events, approvals.list_approvals(run_id))
+    return tuple(str(item["gate_id"]) for item in pending)
 
 
 def _extract_enforcement_tier(events: list[OutboxEvent]) -> EnforcementTier:

@@ -66,23 +66,14 @@ A threat without a concrete exploit path is noise; a mitigation without an imple
 
 ## Output Contract
 
-Seal `threat_model.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "12-security-threat-model",
-  "schema_version": "2.1.0",
-  "summary": "Initial: 9 threats (2 CRITICAL, 4 HIGH); SEC-REQ/SEC-TEST emitted.",
-  "evidence_pass": "initial|final",
-  "domain": "saas",
-  "analysis_scope": {"services": 3, "endpoints": 14, "data_stores": 2, "boundaries": 4},
-  "trust_boundaries": [{"id": "TB-001", "from": "Client", "to": "Gateway", "class": "CONFIDENTIAL", "protocols": ["HTTPS"]}],
+  "stage_id": "12-security-threat-model", "schema_version": "2.1.0", "summary": "Initial: 9 threats (2 CRITICAL, 4 HIGH); SEC-REQ/SEC-TEST emitted.", "evidence_pass": "initial|final", "domain": "saas",
+  "analysis_scope": {"services": 3, "endpoints": 14, "data_stores": 2, "boundaries": 4}, "trust_boundaries": [{"id": "TB-001", "from": "Client", "to": "Gateway", "class": "CONFIDENTIAL", "protocols": ["HTTPS"]}],
   "threats": [{"id": "THR-001", "stride": "ElevationOfPrivilege", "title": "Cross-tenant IDOR", "component": "orders-api", "attack_vector": "Alter order_id without tenant filter", "impact": "Cross-tenant read", "dread_score": {"damage": 8, "reproducibility": 9, "exploitability": 8, "affected_users": 8, "discoverability": 7, "overall": 8.0}, "risk_level": "CRITICAL", "mitigation": {"description": "Filter SQL by JWT tenant_id", "type": "PREVENT", "implementation_location": "src/orders/repo.py", "effort": "LOW"}, "verification_status": "MITIGATED", "evidence_id": "ev_<64-hex>"}],
   "security_requirements_for_code_agent": [{"id": "SEC-REQ-001", "threat_id": "THR-001", "requirement": "Filter tenant_id in WHERE", "module": "src/orders/repo.py", "priority": "CRITICAL"}],
   "security_test_requirements_for_testing_agent": [{"id": "SEC-TEST-001", "threat_id": "THR-001", "test_description": "Cross-tenant order fetch -> 403/404", "test_type": "access_control"}],
-  "threat_summary": {"total": 9, "critical": 2, "unmitigated_critical": 0, "high": 4, "medium": 2, "low": 1},
-  "evidence_refs": ["ev_<64-hex>"],
-  "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
+  "threat_summary": {"total": 9, "critical": 2, "unmitigated_critical": 0, "high": 4, "medium": 2, "low": 1}, "evidence_refs": ["ev_<64-hex>"], "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```
 

@@ -54,10 +54,9 @@ flowchart LR
     Extras -.->|"Optional Entrypoints"| L5
 ```
 
-### Enforcement Boundaries & Experimental Modules
+### Enforcement Boundaries
 
 - **Static hook inspection vs. hard isolation:** `rdk-hook` shell, path, and URL inspection provides a fast defense-in-depth perimeter on the host, while **Tier-2 container/sandbox isolation** is the hard security boundary against adversarial Turing-complete shell execution.
-- **Optional/experimental runtime subsystems:** `runtime/cordis` and `runtime/daemons` ship as opt-in experimental library modules and are not auto-started by `rdk run`.
 
 ---
 

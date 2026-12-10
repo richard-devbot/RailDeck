@@ -64,30 +64,18 @@ Write `spec-anchor.md` first (`<= 200` tokens for compaction recovery), then emi
 
 ## Output Contract
 
-Seal `documentation.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "03-documentation",
-  "schema_version": "2.1.0",
-  "summary": "Generated spec-anchor.md (165 tokens), BRD.md (9 sections), FRD.md (10 sections), and SOW.md (9 sections) covering 8 FRs and 6 NFRs.",
-  "spec_anchor_path": "docs/spec-anchor.md",
-  "documents_created": ["docs/spec-anchor.md", "docs/BRD.md", "docs/FRD.md", "docs/SOW.md"],
-  "requirement_ids_covered": ["FR-001", "FR-002", "NFR-001"],
-  "total_functional_requirements": 8,
-  "total_non_functional_requirements": 6,
-  "total_modules": 3,
-  "estimated_complexity": "MEDIUM",
-  "domain": "fintech",
-  "publishing_mode": "local_sealed",
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
+  "stage_id": "03-documentation", "schema_version": "2.1.0", "summary": "Generated spec-anchor.md (165 tokens), BRD.md (9 sections), FRD.md (10 sections), and SOW.md (9 sections) covering 8 FRs and 6 NFRs.",
+  "spec_anchor_path": "docs/spec-anchor.md", "documents_created": ["docs/spec-anchor.md", "docs/BRD.md", "docs/FRD.md", "docs/SOW.md"], "requirement_ids_covered": ["FR-001", "FR-002", "NFR-001"], "total_functional_requirements": 8,
+  "total_non_functional_requirements": 6, "total_modules": 3, "estimated_complexity": "MEDIUM", "domain": "fintech", "publishing_mode": "local_sealed", "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
   "status": "DONE"
 }
 ```
 
 ## Stop & Escalation Conditions
 
-- **3-strike rule:** After 3 failed attempts to draft a consistent section without contradicting `requirements.json`, STOP and call `inbox_send(kind="escalation", ...)` reporting `STATUS`, `REASON`, `ATTEMPTED`, and `RECOMMENDATION`.
+- **3-strike rule:** After 3 failed attempts to draft a consistent section without contradicting `requirements.json`, STOP and follow the shared escalation protocol in `raildeck://playbook/operating-standard` via `inbox_send(kind=\"escalation\", ...)`.
 - **`BLOCKED`:** `requirements.json` is missing or malformed, or writable documentation paths are denied by policy.
 - **`NEEDS_CONTEXT`:** A contractual SOW scope boundary, sign-off owner, or domain term is missing from upstream evidence; queue ONE focused question via `inbox_send(kind="question", ...)`.
 - **Publishing failure:** If an approved external platform push fails, retain sealed local files, record `DONE_WITH_CONCERNS`, and report the error — never block the pipeline.

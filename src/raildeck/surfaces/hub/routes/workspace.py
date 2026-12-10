@@ -24,6 +24,7 @@ from raildeck.runtime.workspace import (
     resolve_workspace_path,
 )
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -32,17 +33,6 @@ from raildeck.surfaces.hub.routes import (
 )
 from raildeck.surfaces.hub.ui.workspace_view import render_workspace_html
 
-_WORKSPACE_HTML_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
-        "frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -62,13 +52,15 @@ def _parse_bool_flag(raw: str | None) -> bool:
 
 
 async def _route_workspace_page(hub: Any, req: HttpRequest) -> HttpResponse:
+    session = hub.auth.verify_request_session(req.headers)
+    csrf_hint = "" if session is None else str(session.csrf_token)
     run_id = _resolve_run_id(hub, req.query_one("run_id"))
     root = Path(hub.workspace_root).resolve()
     tree = list_tree(root)
     diff = await get_git_diff(root, redactor=SecretRedactor())
     comments = _review_store(hub).list_comments(run_id) if run_id else []
-    html = render_workspace_html(run_id, tree, diff.diff_text, comments)
-    return html_response(html, headers=_WORKSPACE_HTML_HEADERS)
+    html = render_workspace_html(run_id, tree, diff.diff_text, comments, csrf_hint=csrf_hint)
+    return html_response(html, headers=STRICT_HTML_SECURITY_HEADERS)
 
 
 async def _route_workspace_tree(hub: Any, req: HttpRequest) -> HttpResponse:

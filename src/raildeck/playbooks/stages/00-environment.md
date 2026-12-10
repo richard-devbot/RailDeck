@@ -63,36 +63,20 @@ Produce an honest, version-pinned inventory of host tooling, redacted environmen
 
 ## Output Contract
 
-Seal `environment_report.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "00-environment",
-  "schema_version": "2.1.0",
-  "summary": "Probed host: git 2.45.0, python3 3.12.4 present; docker missing (file-based fallback). Run mode: brownfield.",
-  "tools": {
-    "git": {"available": true, "version": "2.45.0"},
-    "python3": {"available": true, "version": "3.12.4"},
-    "docker": {"available": false, "version": null}
-  },
-  "env_vars": {"GITHUB_TOKEN": true, "JIRA_API_TOKEN": false},
-  "git": {"branch": "main", "dirty": false, "head_sha": "0123456789abcdef0123456789abcdef01234567"},
-  "run_mode": "brownfield",
-  "run_mode_evidence": ["pyproject.toml present", ".git history has 42 commits"],
-  "detected_stack_tags": ["python", "fastapi", "postgres", "github-actions"],
-  "domain_vertical": "saas",
-  "user_preferences": {"ticketing_platform": "github"},
-  "setup_needs": [{"kind": "ticketing", "platform": "github", "required_vars": ["GITHUB_TOKEN"], "satisfied": true}],
-  "fallbacks": {"docker": "file-based deployment config"},
-  "pipeline_ready": true,
-  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"],
-  "status": "DONE_WITH_CONCERNS"
+  "stage_id": "00-environment", "schema_version": "2.1.0", "summary": "Probed host: git 2.45.0, python3 3.12.4 present; docker missing (file-based fallback). Run mode: brownfield.",
+  "tools": {"git": {"available": true, "version": "2.45.0"}, "python3": {"available": true, "version": "3.12.4"}, "docker": {"available": false, "version": null}}, "env_vars": {"GITHUB_TOKEN": true, "JIRA_API_TOKEN": false},
+  "git": {"branch": "main", "dirty": false, "head_sha": "0123456789abcdef0123456789abcdef01234567"}, "run_mode": "brownfield", "run_mode_evidence": ["pyproject.toml present", ".git history has 42 commits"],
+  "detected_stack_tags": ["python", "fastapi", "postgres", "github-actions"], "domain_vertical": "saas", "user_preferences": {"ticketing_platform": "github"},
+  "setup_needs": [{"kind": "ticketing", "platform": "github", "required_vars": ["GITHUB_TOKEN"], "satisfied": true}], "fallbacks": {"docker": "file-based deployment config"}, "pipeline_ready": true,
+  "evidence_refs": ["ev_0000000000000000000000000000000000000000000000000000000000000000"], "status": "DONE_WITH_CONCERNS"
 }
 ```
 
 ## Stop & Escalation Conditions
 
-- **3-strike rule:** After 3 failed attempts at any host probe or workspace check, STOP and call `inbox_send(kind="escalation", ...)` reporting `STATUS`, `REASON`, `ATTEMPTED`, and `RECOMMENDATION`.
+- **3-strike rule:** After 3 failed attempts at any host probe or workspace check, STOP and follow the shared escalation protocol in `raildeck://playbook/operating-standard` via `inbox_send(kind=\"escalation\", ...)`.
 - **`BLOCKED`:** Filesystem permissions deny workspace inspection, capability grant is refused, or no active run exists.
 - **`NEEDS_CONTEXT`:** Reserve strictly for true host blockers or an unresolvable critical missing runtime needed before `01-transcript`. Routine setup questions ride `DecisionQueueStore` via `inbox_send(kind="question", ...)` without halting discovery.
 

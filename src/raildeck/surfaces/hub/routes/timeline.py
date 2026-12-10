@@ -16,6 +16,7 @@ from raildeck.runtime.checkpoints import (
     SymlinkEscapeError,
 )
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -25,17 +26,6 @@ from raildeck.surfaces.hub.routes import (
 from raildeck.surfaces.hub.ui.timeline import render_timeline_html
 
 _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
-_TIMELINE_HTML_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
-        "frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 
 
 def _state_dir_for_server(server: Any) -> Path:
@@ -79,7 +69,7 @@ def _route_timeline_page(server: Any, req: HttpRequest) -> HttpResponse:
         except CheckpointNotFoundError as exc:
             return json_response({"error": str(exc)}, status=404)
     html = render_timeline_html(run_id, checkpoints, selected=selected, csrf_hint=csrf_hint)
-    return html_response(html, headers=_TIMELINE_HTML_HEADERS)
+    return html_response(html, headers=STRICT_HTML_SECURITY_HEADERS)
 
 
 def _route_timeline_api(server: Any, req: HttpRequest) -> HttpResponse:

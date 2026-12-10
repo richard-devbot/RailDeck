@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
 DARK_THEME_TOKENS: dict[str, str] = {
     "--bg": "#090d14",
     "--s": "#0e141f",
@@ -284,70 +288,8 @@ def build_deck_css() -> str:
 
 
 def build_deck_js() -> str:
-    """Compile compact bootstrap JS; live WS patching runs in /static/live-studio.js."""
-    return "".join(
-        (
-            "(()=>{const $=i=>document.getElementById(i),qa=s=>document.querySelectorAll(s),",
-            "root=$('raildeck-app');if(!root)return;const d=document.documentElement,",
-            "ds=root.dataset,rid=ds.runId||'',cs=ds.csrfHint||'',fd=$('live-outbox-feed'),",
-            "tb=$('theme-toggle'),TK='rdk_approve_token',TH='rdk_theme',sg=sessionStorage,",
-            "enc=encodeURIComponent,J=JSON,go=u=>location.href=u,sa=(n,k,v)=>n.setAttribute(k,v);",
-            "const setT=t=>{const l=t==='light';d.dataset.theme=l?'light':'dark';",
-            "try{sg.setItem(TH,d.dataset.theme);}catch(_){}tb&&(tb.textContent=l?'Dark':'Light',",
-            "sa(tb,'aria-pressed',l));};try{setT(sg.getItem(TH));}catch(_){setT('dark');}",
-            "tb&&(tb.onclick=()=>setT(d.dataset.theme==='light'?'dark':'light'));",
-            "const selT=n=>{qa('[data-tab]').forEach(b=>sa(b,'aria-selected',b.dataset.tab===n));",
-            "qa('[data-pane]').forEach(p=>p.hidden=p.dataset.pane!==n);};",
-            "qa('[data-tab]').forEach(b=>b.onclick=()=>selT(b.dataset.tab));",
-            "$('run-selector')&&($('run-selector').onchange=e=>e.target.value&&",
-            "go((location.pathname||'/')+'?run_id='+enc(e.target.value)));",
-            "qa('.studio-room').forEach(g=>{const pk=()=>{selT('steering');const t=",
-            "g.dataset.taskId;t&&($('pause-task-id').value=$('whisper-task-id').value=t);};",
-            "g.onclick=pk;",
-            "g.onkeydown=e=>(e.key==='Enter'||e.key===' ')&&(e.preventDefault(),pk());});",
-            "const appendEvent=e=>{if(!fd)return;const li=document.createElement('li');",
-            "li.className='mono';li.textContent=(e?.seq!=null?'#'+e.seq:'#?')+' ['+",
-            "(e?.event_type||'ev')+'] '+(e?.actor||'');fd.prepend(li);",
-            "while(fd.children.length>20)fd.lastChild.remove();};",
-            "const post=(u,b)=>{const h={'Content-Type':'application/json'},t=sg.getItem(TK);",
-            "t&&(h['X-Raildeck-Approve-Token']=t);cs&&(h['X-Raildeck-CSRF']=cs);",
-            "return fetch(u,{method:'POST',headers:h,body:J.stringify(b)});},",
-            "md=$('approver-modal'),uf=$('approver-unlock-form'),um=$('approver-status');",
-            "$('unlock-approver-btn')&&($('unlock-approver-btn').onclick=()=>md?.showModal());",
-            "$('close-approver-btn')&&($('close-approver-btn').onclick=()=>md?.close());",
-            "uf&&(uf.onsubmit=async ev=>{ev.preventDefault();const f=new FormData(uf),",
-            "r=await post('/api/approver-session',{principal_id:''+f.get('principal_id'),",
-            "secret:''+f.get('secret')}),x=await r.json().catch(()=>({}));",
-            "r.ok&&x.token?(sg.setItem(TK,''+x.token),um&&(um.textContent='Unlocked.'),",
-            "md?.close()):um&&(um.textContent='Err:'+r.status);});",
-            "[['pause','/api/steer/pause'],['whisper','/api/steer/whisper'],",
-            "['autonomy','/api/steer/autonomy'],['approve','/api/approvals/decide']].forEach(",
-            "([k,ep])=>{const f=$('steer-'+k+'-form');f&&(f.onsubmit=async ev=>{",
-            "ev.preventDefault();const p={run_id:rid,command_id:'cmd-'+Date.now(),",
-            "expected_revision:+ds.revision||0};new FormData(f).forEach((v,n)=>{p[n]=''+v;});",
-            "ev.submitter?.name&&(p[ev.submitter.name]=ev.submitter.value);",
-            "const r=await post(ep,p);(r.status===401||(r.status===403&&!sg.getItem(TK)))&&",
-            "md?.showModal();const o=await r.json().catch(()=>({}));if(!r.ok){appendEvent({",
-            "seq:'ERR '+r.status,event_type:ep,actor:''+(o.error||r.status)});return;}",
-            "if(o.revision!=null)root.dataset.revision=String(o.revision);",
-            "appendEvent({seq:o.seq??'ack',event_type:ep,actor:o.actor||'manager'});});});",
-            "qa('[data-verify-run]').forEach(b=>b.onclick=()=>appendEvent({seq:'verify',",
-            "event_type:'rdk attest verify',actor:b.dataset.verifyRun||''}));",
-            "const nv={'1':'/','2':'/inbox','3':'/agents','4':'/workspace',",
-            "'5':'/audit','6':'/spend'};",
-            "document.addEventListener('keydown',e=>{const t=e.target;",
-            "if(e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey)return;",
-            "if(t&&(['INPUT','TEXTAREA','SELECT'].includes(t.tagName)||t.isContentEditable))return;",
-            "if(e.key==='/'){e.preventDefault();selT('steering');$('whisper-body')?.focus();}",
-            "else if(e.key==='p'){e.preventDefault();selT('steering');",
-            "$('pause-task-id')?.focus();}",
-            "else if(e.key==='t'){e.preventDefault();",
-            "setT(d.dataset.theme==='light'?'dark':'light');}",
-            "else if(e.key==='v'&&$('studio3d-toggle')?.href){e.preventDefault();",
-            "go($('studio3d-toggle').href);}",
-            "else if(nv[e.key]){e.preventDefault();go(nv[e.key]);}});})();",
-        )
-    )
+    """Return lean Command Deck bootstrap JS sourced from `/static/deck-boot.js`."""
+    return (_STATIC_DIR / "deck-boot.js").read_text(encoding="utf-8")
 
 
 __all__ = [

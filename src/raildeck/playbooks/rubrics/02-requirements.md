@@ -22,21 +22,15 @@ Independently audit `requirements.json` before `G1` sign-off. Verify `rubric_loa
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.02-requirements` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `requirements.json` and upstream `00-environment` / `01-transcript` blobs.
-3. `get_evidence` / `inspect_evidence_view` — load `requirements.json`, `environment_report.json`, and `transcript.json`.
-4. `list_approvals` — inspect `G1` records for builder self-approval or silent post-`G1` edits.
-5. `inbox_list` — verify conflicting requirements were escalated to operators.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.02-requirements`, `verify_evidence` — verify `requirements.json` and upstream `00-environment` / `01-transcript` blobs, and `get_evidence`/`inspect_evidence_view` — load `requirements.json`, `environment_report.json`, and `transcript.json`). Stage-specific checks:
+- `list_approvals` — inspect `G1` records for builder self-approval or silent post-`G1` edits.
+- `inbox_list` — verify conflicting requirements were escalated to operators.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "02-requirements"`, unique IDs, `functional[]`, `non_functional[]`, `user_stories[]`, `out_of_scope[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `req_category_moscow` | 100% of items carry valid `category` (`business`, `user`, `functional`, `nonfunctional`, `implementation`) and MoSCoW `priority` (`must`, `should`, `could`, `wont`). | `HIGH` |
 | `req_verifiability` | 100% of items state an observable `verification` method naming tools confirmed available in `00-environment` (or declared fallback). | `HIGH` |
 | `req_banned_words_scan` | Reject banned unquantified terms (`faster`, `better`, `more`, `cheaper`, `easier`, `easy`, `greater`, `improved`, `state-of-the-art`, `fast`, `responsive`, `robust`, `user-friendly`, `intuitive`, `efficient`, `flexible`, `scalable`, `seamless`, `simple`, `reliable`) without numeric thresholds and measurement methods. | `HIGH` |
@@ -61,17 +55,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; conflicting business rules -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; conflicting business rules -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "02-requirements",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/02-requirements",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["req_verifiability: NFR-004 cites k6 which is available=false in 00-environment"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "02-requirements", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/02-requirements",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["req_verifiability: NFR-004 cites k6 which is available=false in 00-environment"], "evidence_refs": ["ev_<64-hex>"]}
 ```

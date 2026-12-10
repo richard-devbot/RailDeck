@@ -22,21 +22,15 @@ Independently audit `system_design.json` and `HLD.md` before `G2`. Confirm `rubr
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.06-architecture` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `system_design.json`, `HLD.md`, and upstream `00-environment`/`02-requirements`.
-3. `get_evidence` / `inspect_evidence_view` — load `system_design.json`, `HLD.md`, `requirements.json`, and `environment_report.json`.
-4. `run_summary` — verify run mode (`greenfield`, `brownfield`, `feature`) for brownfield stack checks.
-5. `check_policy` — confirm read-only review boundaries and zero unauthorized external calls.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.06-architecture`, `verify_evidence` — verify `system_design.json`, `HLD.md`, and upstream `00-environment`/`02-requirements`, and `get_evidence`/`inspect_evidence_view` — load `system_design.json`, `HLD.md`, `requirements.json`, and `environment_report.json`). Stage-specific checks:
+- `run_summary` — verify run mode (`greenfield`, `brownfield`, `feature`) for brownfield stack checks.
+- `check_policy` — confirm read-only review boundaries and zero unauthorized external calls.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `system_design.json` + `HLD.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "06-architecture"`, `tech_stack`, `services[]`, `database`, `api_contracts[]`, `security`, `deployment_topology`, `decisions[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `arch_fr_mapping` | 100% of `must`/`should` `FR-*` IDs map to `>= 1` concrete service, API contract, or database entity. | `HIGH` |
 | `arch_adr_rigor` | 100% of `decisions[]` ADRs state choice, `alternatives_considered[]`, `why_rejected`, and a measurable numeric/event `reversal_trigger`. | `HIGH` |
 | `arch_service_api_coherence` | Every `api_contracts[].service` exists in `services[]`, service graph is acyclic, and every endpoint defines method, path, auth, shapes, and `4xx`/`5xx` error payloads. | `HIGH` |
@@ -61,17 +55,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; irreconcilable trade-offs -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; irreconcilable trade-offs -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "06-architecture",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/06-architecture",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["arch_adr_rigor: ADR-02 reversal_trigger lacks measurable numeric threshold"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "06-architecture", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/06-architecture",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["arch_adr_rigor: ADR-02 reversal_trigger lacks measurable numeric threshold"], "evidence_refs": ["ev_<64-hex>"]}
 ```

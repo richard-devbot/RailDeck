@@ -224,11 +224,12 @@ def _view_mode_switch(config: ChromeConfig) -> Node:
 
 
 def _default_os_summary(config: ChromeConfig) -> dict[str, Any]:
+    has_run = bool(config.run_id and config.run_id != "none")
     return {
-        "run_id": config.run_id or None,
+        "run_id": config.run_id if has_run else None,
         "needs_decision": {"total_count": config.pending_gates + config.open_decisions},
         "guardrails": {
-            "armed_count": 8, "drift_findings_count": config.drift_count,
+            "armed_count": 4 if has_run else 0, "drift_findings_count": config.drift_count,
             "breaker_tripped": False, "sod_clean": True,
         },
     }

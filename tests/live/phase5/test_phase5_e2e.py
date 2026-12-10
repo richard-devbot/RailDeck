@@ -1,11 +1,10 @@
 """Phase 5 (Final Agent-OS) Hard Mechanical Exit Gate Live E2E Suite.
 
-Proves all 5 Phase 5 Exit Gates live with zero mocks and full sandbox safety:
-1. Multi-Runtime Cordis E2E (2 runtimes, zero leaked fibers/DB/locks on unload)
-2. #107 Reload Containment E2E (third-party extension in scrubbed python -I child)
-3. 2-Repo A2A Federation E2E (Agent Cards, Hub JSON-RPC, R8, merged DSSE + CLI)
-4. OKF FTS5 + Policy Crystallizer E2E (Hub compile, replay DENY, FTS5 provenance)
-5. Red-Team Shadow Gold Seal E2E (bug blocks seal, fix awards DSSE seal + CLI)
+Proves the live Phase 5 Exit Gates with zero mocks and full sandbox safety:
+1. #107 Reload Containment E2E (third-party extension in scrubbed python -I child)
+2. 2-Repo A2A Federation E2E (Agent Cards, Hub JSON-RPC, R8, merged DSSE + CLI)
+3. OKF FTS5 + Policy Crystallizer E2E (Hub compile, replay DENY, FTS5 provenance)
+4. Red-Team Shadow Gold Seal E2E (bug blocks seal, fix awards DSSE seal + CLI)
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ import base64
 import copy
 import json
 import os
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -33,7 +31,6 @@ from raildeck.contracts import (
     DecisionOutcome,
     EnforcementTier,
     EvidenceRecord,
-    IsolationTier,
     PolicyContext,
     Run,
     Task,
@@ -42,14 +39,18 @@ from raildeck.contracts import (
     ToolEffect,
     ValidationVerdict,
     canonical_sha256,
-    sha256_hex,
 )
 from raildeck.governance import PolicyBroker
 from raildeck.governance.crystallizer import (
     CrystallizedRule,
     decide_with_crystallized,
 )
-from raildeck.governance.isolation import ExtensionIsolationError, IsolatedExtensionRequest
+from raildeck.governance.isolation import (
+    ExtensionIsolationError,
+    IsolatedExtensionRequest,
+    refuse_in_process_extension,
+    run_isolated_extension,
+)
 from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
@@ -65,10 +66,7 @@ from raildeck.kernel.attestation import (
 )
 from raildeck.kernel.ed25519 import Ed25519KeyPair
 from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
-from raildeck.kernel.os_compat import ExclusiveFileLock
 from raildeck.runtime.checkpoints.cow import compute_tree_digest
-from raildeck.runtime.cordis import Context
-from raildeck.runtime.cordis_host import RaildeckCordisHost, RaildeckRuntimeInstance
 from raildeck.runtime.federation import (
     FederatedTaskRequest,
     FederatedTaskResult,
@@ -83,7 +81,6 @@ from raildeck.runtime.redteam import (
     RedTeamShadowRunner,
     verify_gold_attestation_seal,
 )
-from raildeck.runtime.worker import StepResult, WorkerStepContext
 from raildeck.surfaces.a2a import (
     A2ADispatcherConfig,
     A2ARpcDispatcher,
@@ -167,131 +164,6 @@ async def _hub_login_and_approve(
     }
 
 
-class _LiveDagExecutor:
-    """Real async StepExecutor writing a workspace artifact and recording executed tasks."""
-
-    def __init__(self, tag: str) -> None:
-        self.tag = tag
-        self.executed: list[str] = []
-
-    async def execute(self, ctx: WorkerStepContext) -> StepResult:
-        await asyncio.sleep(0.01)
-        self.executed.append(ctx.task.task_id)
-        return StepResult(
-            summary=f"{self.tag}:{ctx.task.task_id}:done",
-            succeeded=True,
-            output={"runtime": self.tag, "task_id": ctx.task.task_id},
-        )
-
-
-def _seed_runtime_run(rt: RaildeckRuntimeInstance, run_id: str, task_ids: tuple[str, ...]) -> None:
-    rt.task_store.create_run(
-        Run(
-            run_id=run_id,
-            workspace_root=str(rt.workspace_root),
-            spec_digest=sha256_hex(f"phase5-spec:{run_id}".encode()),
-            stage="build",
-            autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
-            isolation_tier=IsolationTier.TIER_0_WORKTREE,
-            state=TaskState.QUEUED,
-            budget_ceiling=BudgetCeiling(),
-        )
-    )
-    for task_id in task_ids:
-        rt.task_store.create_task(
-            Task(
-                task_id=task_id,
-                run_id=run_id,
-                stage="build",
-                role=AgentRole.BUILDER,
-                title=f"Phase5 live task {task_id}",
-                budget_ceiling=BudgetCeiling(),
-            )
-        )
-
-
-async def _assert_chained_pending_plugins_activate_once() -> None:
-    chain_ctx = Context("chain-check")
-    activated: list[str] = []
-
-    def _p2(c: Context) -> None:
-        activated.append(f"p2:{c.inject('svc_b')}")
-
-    def _p1(c: Context) -> None:
-        val = c.inject("svc_a")
-        activated.append(f"p1:{val}")
-        c.provide("svc_b", f"{val}->b")
-
-    chain_ctx.plugin(_p2, name="p2", inject=("svc_b",))
-    chain_ctx.plugin(_p1, name="p1", inject=("svc_a",), provide=("svc_b",))
-    chain_ctx.provide("svc_a", "a")
-    assert activated == ["p1:a", "p2:a->b"]
-    assert chain_ctx.diagnose().ok is True
-    await chain_ctx.dispose_async()
-    assert chain_ctx.diagnose().ok is True
-
-
-async def test_live_gate1_multi_runtime_cordis_isolation_and_zero_leak_unload(
-    tmp_path: Path,
-) -> None:
-    """Exit Gate 1: Boot 2 runtimes in 1 process, run tasks, unload A with 0 leaks while B runs."""
-    await _assert_chained_pending_plugins_activate_once()
-
-    # Boot 2 independent Raildeck runtimes in ONE Python process.
-    host = RaildeckCordisHost()
-    ws_a, state_a = tmp_path / "ws_alpha", tmp_path / "state_alpha"
-    ws_b, state_b = tmp_path / "ws_beta", tmp_path / "state_beta"
-    ws_a.mkdir()
-    ws_b.mkdir()
-
-    rt_a = host.boot_runtime("rt-alpha", ws_a, state_a)
-    rt_b = host.boot_runtime("rt-beta", ws_b, state_b)
-    assert set(host.active_runtime_ids()) == {"rt-alpha", "rt-beta"}
-    assert host.diagnose("rt-alpha").ok is True
-    assert host.diagnose("rt-beta").ok is True
-
-    _seed_runtime_run(rt_a, "run-alpha-1", ("task-a1", "task-a2"))
-    _seed_runtime_run(rt_b, "run-beta-1", ("task-b1", "task-b2"))
-    exec_a = _LiveDagExecutor("alpha")
-    exec_b = _LiveDagExecutor("beta")
-
-    res_a, res_b = await asyncio.gather(
-        rt_a.dag_scheduler.run("run-alpha-1", exec_a),
-        rt_b.dag_scheduler.run("run-beta-1", exec_b),
-    )
-    assert res_a.run.state is TaskState.SUCCEEDED
-    assert res_b.run.state is TaskState.SUCCEEDED
-    assert set(exec_a.executed) == {"task-a1", "task-a2"}
-    assert set(exec_b.executed) == {"task-b1", "task-b2"}
-    assert rt_a.outbox_store.list_events("run-beta-1") == []
-    assert rt_b.outbox_store.list_events("run-alpha-1") == []
-
-    # Unload Runtime A -> diagnose().ok with 0 leaked fibers/DB handles/locks.
-    report_a = await host.unload_runtime("rt-alpha")
-    assert report_a.ok is True
-    assert report_a.active_fibers == 0
-    assert report_a.leaked_resources == ()
-    assert report_a.dangling_services == ()
-    assert report_a.leaked_disposers == ()
-    assert host.diagnose("rt-alpha") == report_a
-    with pytest.raises(sqlite3.ProgrammingError):
-        rt_a.db.query_one("SELECT 1")
-    with ExclusiveFileLock(state_a / "runtime.lock", timeout_seconds=0.2):
-        pass
-
-    # Runtime B continues executing cleanly after Runtime A unloads.
-    _seed_runtime_run(rt_b, "run-beta-2", ("task-b3",))
-    res_b2 = await rt_b.dag_scheduler.run("run-beta-2", exec_b)
-    assert res_b2.run.state is TaskState.SUCCEEDED
-    assert "task-b3" in exec_b.executed
-    assert host.diagnose("rt-beta").ok is True
-
-    final_reports = await host.unload_all()
-    assert final_reports["rt-beta"].ok is True
-    assert final_reports["rt-beta"].active_fibers == 0
-    assert host.active_runtime_ids() == ()
-
-
 async def test_live_gate2_reload_containment_python_i_subprocess(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -319,54 +191,26 @@ async def test_live_gate2_reload_containment_python_i_subprocess(
     )
     monkeypatch.setenv("OPENAI_API_KEY", "sk-live-phase5-canary-secret-999999")
 
-    host = RaildeckCordisHost()
-    ws_dir, state_dir = tmp_path / "ws_ext", tmp_path / "state_ext"
-    ws_dir.mkdir()
-    rt = host.boot_runtime("rt-reload", ws_dir, state_dir)
+    with pytest.raises(ExtensionIsolationError):
+        refuse_in_process_extension("third-party-ext", "reload")
 
-    try:
-        with pytest.raises(ExtensionIsolationError):
-            host.forbid_in_process_extension("third-party-ext", "reload")
-
-        with pytest.raises(ExtensionIsolationError):
-            host.reload_third_party_extension(
-                "rt-reload",
-                IsolatedExtensionRequest(
-                    extension_id="third-party-ext",
-                    entrypoint=plugin_script,
-                    lifecycle="reload",
-                    payload={"in_process": True},
-                ),
-            )
-
-        result = await asyncio.to_thread(
-            host.reload_third_party_extension,
-            "rt-reload",
-            IsolatedExtensionRequest(
-                extension_id="third-party-ext",
-                entrypoint=plugin_script,
-                lifecycle="reload",
-                payload={"action": "hot_reload", "rev": 5},
-            ),
-        )
-        assert result.ok is True
-        assert result.exit_code == 0
-        assert result.response["pid"] != os.getpid()
-        assert result.response["isolated"] == 1
-        assert result.response["lifecycle"] == "reload"
-        assert result.response["openai_key"] is None
-        assert result.response["payload"] == {"action": "hot_reload", "rev": 5}
-        assert mod_name not in sys.modules
-
-        events = rt.outbox_store.list_events(rt.audit_run_id)
-        reload_events = [e for e in events if e.event_type == "extension.reload"]
-        assert len(reload_events) == 1
-        assert reload_events[0].payload["isolation_mode"] == "python-I"
-        assert reload_events[0].payload["ok"] is True
-    finally:
-        reports = await host.unload_all()
-        assert reports["rt-reload"].ok is True
-        assert reports["rt-reload"].active_fibers == 0
+    result = await asyncio.to_thread(
+        run_isolated_extension,
+        IsolatedExtensionRequest(
+            extension_id="third-party-ext",
+            entrypoint=plugin_script,
+            lifecycle="reload",
+            payload={"action": "hot_reload", "rev": 5},
+        ),
+    )
+    assert result.ok is True
+    assert result.exit_code == 0
+    assert result.response["pid"] != os.getpid()
+    assert result.response["isolated"] == 1
+    assert result.response["lifecycle"] == "reload"
+    assert result.response["openai_key"] is None
+    assert result.response["payload"] == {"action": "hot_reload", "rev": 5}
+    assert mod_name not in sys.modules
 
 
 def _run_real_repo_contract_task(

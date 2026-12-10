@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 import json
 import re
@@ -9,9 +11,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from raildeck_studio3d.client_assets import RENDER_SCRIPT_HEAD, STYLES
-from raildeck_studio3d.client_events import RENDER_SCRIPT_TAIL
+from raildeck_studio3d.client_assets import STYLES
 from raildeck_studio3d.scene import build_scene_graph
+
+_SAFE_NONCE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9+/_=-]+$")
 
 _SAFE_WS_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"^/(?!/)[A-Za-z0-9._~/@:-]*(?:\?[A-Za-z0-9._~%=&+-]*)?$"
@@ -32,14 +35,6 @@ _LEGACY_ALT_HEAD: Final[str] = "".join(
     for p in ("/decisions", "/security", "/ops", "/timeline", "/arena", "/pip")
 )
 
-_CSP_HEADER: Final[str] = (
-    "default-src 'self'; "
-    "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; "
-    "connect-src 'self' ws: wss: blob:;"
-)
-
 _IMPORT_MAP_JSON: Final[str] = json.dumps(
     {
         "imports": {
@@ -49,6 +44,35 @@ _IMPORT_MAP_JSON: Final[str] = json.dumps(
     },
     separators=(",", ":"),
 )
+_IMPORT_MAP_SHA256: Final[str] = base64.b64encode(
+    hashlib.sha256(_IMPORT_MAP_JSON.encode("utf-8")).digest()
+).decode("ascii")
+
+
+def _clean_nonce(csp_nonce: str | None) -> str | None:
+    if not csp_nonce:
+        return None
+    cleaned = csp_nonce.strip()
+    if not cleaned or not _SAFE_NONCE_RE.match(cleaned):
+        raise ValueError("Invalid CSP nonce token")
+    return cleaned
+
+
+def build_studio3d_csp(csp_nonce: str | None = None) -> str:
+    """Build strict zero-`unsafe-inline` CSP header/meta for Studio 3D."""
+    nonce = _clean_nonce(csp_nonce)
+    script_tokens = ["'self'"]
+    if nonce:
+        script_tokens.append(f"'nonce-{nonce}'")
+    script_tokens.append(f"'sha256-{_IMPORT_MAP_SHA256}'")
+    return (
+        "default-src 'self'; "
+        f"script-src {' '.join(script_tokens)}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "connect-src 'self' ws: wss: blob:; "
+        "img-src 'self' data: blob:; "
+        "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
 
 
 def _sanitize_ws_path(hub_ws_path: str) -> str:
@@ -249,10 +273,18 @@ def render_studio3d_html(
     projection: dict[str, Any],
     hub_ws_path: str = "/ws/events",
     asset_dir: Path | None = None,
+    csp_nonce: str | None = None,
 ) -> str:
     """Render full-bleed Studio 3D shell loading modular WebGL2 GLB client + offline fallback."""
     scene = build_scene_graph(projection, asset_dir=asset_dir)
     safe_ws = _sanitize_ws_path(hub_ws_path)
+    nonce = _clean_nonce(csp_nonce)
+    csp_header = build_studio3d_csp(nonce)
+    importmap_tag = (
+        f'<script type="importmap" nonce="{_esc(nonce)}">{_IMPORT_MAP_JSON}</script>'
+        if nonce
+        else f'<script type="importmap">{_IMPORT_MAP_JSON}</script>'
+    )
     frozen_attr = "true" if scene["frozen"] else "false"
     title_run = _esc(scene["run_id"])
     csrf_hint = str(scene.get("csrf_hint", ""))
@@ -268,21 +300,13 @@ def render_studio3d_html(
         + (f' data-csrf-hint="{_esc(csrf_hint)}"' if csrf_hint else "")
     )
     scene_json, ws_json = _safe_json_for_script(scene), _safe_json_for_script(safe_ws)
-    fallback_js = (
-        "window.__rdkStudio3dBootFallback = function () {\n"
-        f"{RENDER_SCRIPT_HEAD}\n{RENDER_SCRIPT_TAIL}\n"
-        "};\n"
-        'if (location.protocol === "file:" || !location.host) {\n'
-        "  window.__rdkStudio3dBootFallback();\n"
-        "}\n"
-    )
     return (
         '<!DOCTYPE html>\n<html lang="en" data-theme="dark">\n<head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{_CSP_HEADER}">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{csp_header}">\n'
         f"{csrf_meta}"
         f"<title>Raildeck Studio 3D — {title_run}</title>\n"
-        f'<script type="importmap">{_IMPORT_MAP_JSON}</script>\n'
+        f"{importmap_tag}\n"
         f"<style>{STYLES}</style>\n"
         f"{_LEGACY_ALT_HEAD}\n"
         '<link rel="stylesheet" href="/api/studio3d/client/studio3d.css">\n</head>\n'
@@ -302,7 +326,7 @@ def render_studio3d_html(
         f"</div></main>\n{_render_os_chrome()}\n"
         f'<script id="studio3d-scene" type="application/json">{scene_json}</script>\n'
         f'<script id="studio3d-ws-path" type="application/json">{ws_json}</script>\n'
-        f"<script>{fallback_js}</script>\n"
+        '<script defer src="/api/studio3d/client/fallback.js"></script>\n'
         '<script type="module" src="/static/ui-behaviors.js"></script>\n'
         '<script type="module" data-studio3d-modular="true" '
         'src="/api/studio3d/client/boot.js"></script>\n'

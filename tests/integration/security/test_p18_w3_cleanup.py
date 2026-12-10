@@ -173,7 +173,7 @@ async def test_pip_monitor_js_and_live_hub_reconcile_enforce_csrf(tmp_path: Path
 
     rendered = render_pip_html((), (), csrf_hint="test-csrf-token-123")
     assert 'name="rdk-csrf-hint" content="test-csrf-token-123"' in rendered
-    assert "X-Raildeck-CSRF" in rendered
+    assert '<script type="module" src="/static/pip-panel.js"></script>' in rendered
 
     hub = HubServer(tmp_path)
     try:
@@ -195,14 +195,26 @@ async def test_pip_monitor_js_and_live_hub_reconcile_enforce_csrf(tmp_path: Path
         sess = hub.auth.verify_request_session({"cookie": cookie})
         assert sess is not None
 
-        # Live GET /pip exposes the session CSRF token in meta[name="rdk-csrf-hint"].
+        # Live GET /pip exposes session CSRF token & loads /static/pip-panel.js under strict CSP.
         pip_page = await hub.handle_http_request(
             HttpRequest("GET", "/pip", {"host": "127.0.0.1:8770", "cookie": cookie})
         )
         assert pip_page.status_code == 200
+        pip_csp = pip_page.headers.get("Content-Security-Policy", "")
+        pip_script_src = next(
+            (p.strip() for p in pip_csp.split(";") if p.strip().startswith("script-src ")), ""
+        )
+        assert pip_script_src == "script-src 'self'"
+        assert "'unsafe-inline'" not in pip_script_src
         pip_html = pip_page.body.decode("utf-8")
         assert f'name="rdk-csrf-hint" content="{sess.csrf_token}"' in pip_html
-        assert "X-Raildeck-CSRF" in pip_html
+        assert '<script type="module" src="/static/pip-panel.js"></script>' in pip_html
+
+        pip_js_resp = await hub.handle_http_request(
+            HttpRequest("GET", "/static/pip-panel.js", {"host": "127.0.0.1:8770", "cookie": cookie})
+        )
+        assert pip_js_resp.status_code == 200
+        assert "X-Raildeck-CSRF" in pip_js_resp.body.decode("utf-8")
 
         appr = await hub.handle_http_request(
             HttpRequest(
@@ -256,9 +268,9 @@ async def test_pip_monitor_js_and_live_hub_reconcile_enforce_csrf(tmp_path: Path
         hub.close()
 
 
-def test_readme_documents_enforcement_boundaries_and_experimental_modules() -> None:
+def test_readme_documents_enforcement_boundaries() -> None:
     readme = (Path(__file__).resolve().parents[3] / "README.md").read_text(encoding="utf-8")
-    assert "Enforcement Boundaries & Experimental Modules" in readme
+    assert "Enforcement Boundaries" in readme
     assert "Tier-2 container/sandbox isolation" in readme
-    assert "runtime/cordis" in readme
-    assert "runtime/daemons" in readme
+    assert "runtime/cordis" not in readme
+    assert "runtime/daemons" not in readme

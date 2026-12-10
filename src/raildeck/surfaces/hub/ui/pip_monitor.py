@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import EffectJournalEntry
@@ -55,36 +56,9 @@ _PIP_EXTRA_CSS = "".join(
     )
 )
 
-PIP_JS = "".join(
-    (
-        "(function(){const modal=document.getElementById('pip-expand-modal');",
-        "const mTitle=document.getElementById('pip-modal-title');",
-        "const mImg=document.getElementById('pip-modal-img');",
-        "const mMeta=document.getElementById('pip-modal-meta');",
-        "const closeBtn=document.getElementById('pip-modal-close');",
-        "if(closeBtn&&modal)closeBtn.addEventListener('click',function(){modal.close();});",
-        "document.querySelectorAll('[data-pip-expand]').forEach(function(btn){",
-        "btn.addEventListener('click',function(){if(!modal)return;",
-        "if(mTitle)mTitle.textContent=btn.dataset.deskId+' — '+btn.dataset.activeApp;",
-        "if(mImg)mImg.src=btn.dataset.frameSrc||'';",
-        "if(mMeta)mMeta.textContent=btn.dataset.meta||'';",
-        "if(typeof modal.showModal==='function')modal.showModal();});});",
-        "document.querySelectorAll('.reconcile-form').forEach(function(form){",
-        "form.addEventListener('submit',async function(ev){ev.preventDefault();",
-        "const token=window.sessionStorage.getItem('rdk_approve_token')||'';",
-        "const csrfMeta=document.querySelector('meta[name=\"rdk-csrf-hint\"]');",
-        "const csrf=(csrfMeta&&csrfMeta.getAttribute('content'))",
-        "||(document.body&&document.body.dataset&&document.body.dataset.csrfHint)||'';",
-        "const entryId=form.dataset.entryId||'';",
-        "const input=form.querySelector('input[name=resolution]');",
-        "const res=input?input.value.trim():'';if(!res)return;",
-        "const headers={'Content-Type':'application/json','X-Raildeck-Approve-Token':token,",
-        "'X-Raildeck-CSRF':csrf};",
-        "const resp=await fetch('/api/pip/reconcile',{method:'POST',headers:headers,",
-        "body:JSON.stringify({entry_id:entryId,resolution:res})});",
-        "if(resp.ok)window.location.reload();});});})();",
-    )
-)
+PIP_JS = (
+    Path(__file__).resolve().parent.parent / "static" / "pip-panel.js"
+).read_text(encoding="utf-8")
 
 
 def _norm_session(item: Mapping[str, Any] | PipSessionSnapshot) -> dict[str, str]:
@@ -302,13 +276,13 @@ def render_pip_html(
         title="Virtual-Desktop PiP Monitors",
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
         csrf_hint=csrf_hint,
+        extra_scripts=("/static/pip-panel.js",),
         extra_css=_PIP_EXTRA_CSS,
     )
     return render_chrome_page(
         cfg,
         wrapper,
         el("script", {"type": "application/json", "id": "pip-state"}, raw_svg(state_json)),
-        el("script", None, raw_svg(PIP_JS)),
     )
 
 

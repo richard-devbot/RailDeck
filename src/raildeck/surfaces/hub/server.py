@@ -7,14 +7,13 @@ import contextlib
 import importlib
 import importlib.util
 import inspect
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qs, quote, urlsplit
 
 import raildeck.kernel.approvals as k_appr
+import raildeck.surfaces.hub._http_io as http_io
 import raildeck.surfaces.hub.auth as hub_auth
 import raildeck.surfaces.hub.projection as hub_proj
 import raildeck.surfaces.hub.routes as hub_routes
@@ -25,6 +24,7 @@ from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.outbox import CommandConflictError, StaleRevisionError
 from raildeck.kernel.tasks import InvalidTransitionError, RunNotFoundError, TaskNotFoundError
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -33,133 +33,15 @@ from raildeck.surfaces.hub.routes import (
     text_response,
 )
 
-_HTTP_BODY_GUARD = 4_194_304
-_HTTP_READ_TIMEOUT_SECONDS = 15.0
-_HTML_SECURITY_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; img-src 'self' data: blob:; "
-        "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 _STEER_ERRORS = (
-    StaleRevisionError, CommandConflictError, RunNotFoundError,
-    TaskNotFoundError, InvalidTransitionError, KeyError, ValueError,
+    StaleRevisionError,
+    CommandConflictError,
+    RunNotFoundError,
+    TaskNotFoundError,
+    InvalidTransitionError,
+    KeyError,
+    ValueError,
 )
-
-
-async def _read_http_request(reader: asyncio.StreamReader) -> HttpRequest | None:
-    raw_head = await reader.readuntil(b"\r\n\r\n")
-    lines = raw_head.decode("iso-8859-1").split("\r\n")
-    parts = lines[0].split(" ", maxsplit=2)
-    if len(parts) < 2:
-        return None
-    parsed = urlsplit(parts[1])
-    headers: dict[str, str] = {}
-    for line in lines[1:]:
-        if ":" in line:
-            key, val = line.split(":", maxsplit=1)
-            headers[key.strip().lower()] = val.strip()
-    length = int(headers.get("content-length", "0"))
-    if length < 0 or length > _HTTP_BODY_GUARD:
-        raise ValueError("Invalid or oversized Content-Length")
-    body = await reader.readexactly(length) if length > 0 else b""
-    return HttpRequest(
-        method=parts[0].upper(), path=parsed.path or "/",
-        headers=headers, body=body, query=parse_qs(parsed.query, keep_blank_values=True),
-    )
-
-
-def _etag_matches(if_none_match: str, etag: str) -> bool:
-    return any(t.strip() in {"*", etag, f"W/{etag}"} for t in if_none_match.split(","))
-
-
-async def _safe_write(writer: asyncio.StreamWriter, data: bytes) -> None:
-    with contextlib.suppress(ConnectionError, OSError):
-        writer.write(data)
-        await writer.drain()
-
-
-async def _write_err(writer: asyncio.StreamWriter, msg: str, status: int) -> None:
-    await _safe_write(writer, json_response({"error": msg}, status=status).to_wire_bytes())
-
-
-async def _write_resp(writer: asyncio.StreamWriter, resp: HttpResponse) -> None:
-    await _safe_write(writer, resp.to_wire_bytes())
-
-
-async def _tail_outbox_loop(hub: HubServer, interval: float = 1.0) -> None:
-    """Tail cross-process SQLite outbox rows and push them live to WebSocket subscribers."""
-    last_seq = hub.stores.outbox.latest_seq()
-    sql = (
-        "SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json, occurred_at "
-        "FROM outbox WHERE seq > ? ORDER BY seq ASC LIMIT 100"
-    )
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            rows = hub.db.query_all(sql, (last_seq,))
-        except Exception:  # noqa: BLE001
-            continue
-        for row in rows:
-            seq = int(row["seq"])
-            last_seq = seq
-            if seq in hub._published_seqs:
-                hub._published_seqs.discard(seq)
-                continue
-            try:
-                payload = json.loads(str(row["payload_json"]))
-            except ValueError:
-                payload = {}
-            hub.event_hub.publish_event({
-                "seq": seq, "event_id": str(row["event_id"]), "run_id": str(row["run_id"]),
-                "task_id": row["task_id"], "event_type": str(row["event_type"]),
-                "actor": str(row["actor"]),
-                "payload": payload if isinstance(payload, dict) else {},
-                "occurred_at": str(row["occurred_at"]),
-            })
-        if hub._published_seqs:
-            hub._published_seqs.difference_update({s for s in hub._published_seqs if s <= last_seq})
-
-
-def _build_env_notification_pump(db: KernelDatabase, outbox: Any) -> Any | None:
-    """Instantiate OutboxNotificationPump when webhook env vars are configured."""
-    env = os.environ
-    slack = env.get("RDK_SLACK_WEBHOOK", "").strip()
-    teams = env.get("RDK_TEAMS_WEBHOOK", "").strip()
-    discord = env.get("RDK_DISCORD_WEBHOOK", "").strip()
-    tg_tok = env.get("RDK_TELEGRAM_BOT_TOKEN", "").strip()
-    tg_chat = env.get("RDK_TELEGRAM_CHAT_ID", "").strip()
-    if not any((slack, teams, discord, tg_tok and tg_chat)):
-        return None
-    import raildeck.runtime.notifications as notif
-
-    channels: list[notif.NotificationChannel] = []
-    pairs = (
-        (slack, notif.SlackWebhookChannel), (teams, notif.TeamsWebhookChannel),
-        (discord, notif.DiscordWebhookChannel),
-    )
-    for url, cls in pairs:
-        if url:
-            with contextlib.suppress(ValueError):
-                channels.append(cls(url))
-    if tg_tok and tg_chat:
-        with contextlib.suppress(ValueError):
-            channels.append(notif.TelegramBotChannel(tg_tok, tg_chat))
-    return notif.OutboxNotificationPump(db, outbox, channels) if channels else None
-
-
-async def _notification_pump_loop(pump: Any, interval: float = 1.0) -> None:
-    """Background tick draining durable SQLite outbox events into configured webhooks."""
-    while True:
-        await asyncio.sleep(interval)
-        with contextlib.suppress(Exception):
-            await pump.pump_once()
 
 
 @dataclass
@@ -207,8 +89,12 @@ class HubServer:
     """Zero-Node async HTTP/1.1 + WebSocket Hub wiring auth, projection, steering, and UI."""
 
     def __init__(
-        self, workspace_root: Path | str, *, db_path: Path | None = None,
-        auth: hub_auth.HubAuthManager | None = None, db: KernelDatabase | None = None,
+        self,
+        workspace_root: Path | str,
+        *,
+        db_path: Path | None = None,
+        auth: hub_auth.HubAuthManager | None = None,
+        db: KernelDatabase | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         default_db = self.workspace_root / ".raildeck" / "kernel.sqlite3"
@@ -219,14 +105,17 @@ class HubServer:
         self.event_hub = hub_ws.EventHub()
         self._bound_base_url: str = "http://127.0.0.1:8770"
         self._outbox_poll_interval: float = 1.0
-        self._read_timeout_seconds: float = _HTTP_READ_TIMEOUT_SECONDS
+        self._read_timeout_seconds: float = http_io.HTTP_READ_TIMEOUT_SECONDS
         self._published_seqs: set[int] = set()
-        self.notification_pump: Any | None = _build_env_notification_pump(self.db, self.stores.outbox)  # noqa: E501
+        self.notification_pump: Any | None = http_io.build_env_notification_pump(
+            self.db, self.stores.outbox
+        )
         self.router = RouteTable()
         self._register_core_routes()
         self.discovered_route_modules = hub_routes.discover_routes(self.router)
         if self.router.match("GET", "/studio3d") is None:
-            self.router.add("GET", "/studio3d", _route_studio3d, auth_tier="read")
+            s3d_mod = importlib.import_module("raildeck.surfaces.hub.routes.studio3d")
+            s3d_mod.register_routes(self.router)
 
     def _register_core_routes(self) -> None:
         r = self.router
@@ -294,60 +183,17 @@ class HubServer:
         res = entry.handler(self, bound)
         return await res if inspect.isawaitable(res) else res
 
-    async def _handle_ws_upgrade(
-        self, req: HttpRequest, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        loop_err = hub_auth.check_loopback_request(req.headers)
-        if loop_err is not None:
-            await _write_err(writer, loop_err[1], loop_err[0])
-            return
-        if self.auth.verify_request_session(req.headers) is None:
-            await _write_err(writer, "Authentication required", 401)
-            return
-        if not hub_ws.is_websocket_upgrade(req.headers):
-            await _write_err(writer, "WebSocket upgrade required", 400)
-            return
-        writer.write(hub_ws.build_handshake_response(req.header("sec-websocket-key")))
-        await writer.drain()
-        run_id, raw_after = req.query_one("run_id"), req.query_one("after_seq")
-        initial: tuple[dict[str, Any], ...] = ()
-        if raw_after is not None:
-            after_seq = max(0, int(raw_after)) if raw_after.isdigit() else 0
-            ev_slice = hub_proj.list_events_slice(self.db, run_id, after_seq=after_seq)
-            initial = tuple(ev_slice["events"])
-        cfg = hub_ws.WsSessionConfig(run_id, initial)
-        await hub_ws.serve_ws_session(reader, writer, self.event_hub, cfg)
-
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         """Accept one raw HTTP/1.1 or RFC 6455 WebSocket stream connection."""
-        try:
-            timeout = self._read_timeout_seconds
-            req = await asyncio.wait_for(_read_http_request(reader), timeout=timeout)
-            if req is None:
-                await _write_resp(writer, text_response("Bad Request", status=400))
-            elif req.method == "GET" and req.path == "/ws/events":
-                await self._handle_ws_upgrade(req, reader, writer)
-            else:
-                await _write_resp(writer, await self.handle_http_request(req))
-        except TimeoutError:
-            await _write_resp(writer, text_response("Request Timeout", status=408))
-        except asyncio.LimitOverrunError:
-            await _write_resp(writer, text_response("Headers too large", status=431))
-        except (asyncio.IncompleteReadError, ValueError):
-            await _write_resp(writer, text_response("Malformed request", status=400))
-        except ConnectionError:
-            pass
-        finally:
-            writer.close()
-            with contextlib.suppress(ConnectionError, OSError):
-                await writer.wait_closed()
+        await http_io.handle_stream_client(self, reader, writer)
 
     def _start_bg_tasks(self) -> tuple[asyncio.Task[None], asyncio.Task[None] | None]:
         iv, pump = self._outbox_poll_interval, self.notification_pump
-        tail = asyncio.create_task(_tail_outbox_loop(self, iv))
-        return tail, asyncio.create_task(_notification_pump_loop(pump, iv)) if pump else None
+        tail = asyncio.create_task(http_io.tail_outbox_loop(self, iv))
+        pump_task = asyncio.create_task(http_io.notification_pump_loop(pump, iv)) if pump else None
+        return tail, pump_task
 
     async def start_tcp_server(self, host: str = "127.0.0.1", port: int = 8770) -> RunningHubServer:
         """Start an async loopback-only TCP server."""
@@ -401,7 +247,9 @@ def _route_deck(hub: HubServer, req: HttpRequest) -> HttpResponse:
         if isinstance(proj.get("budget"), dict):
             proj["budget"]["unpriced_entries"] = live_metrics.summarize_budget_entries(hub.db, active_run_id)["unpriced_entries"]  # noqa: E501
     os_mod = importlib.import_module("raildeck.surfaces.hub.routes.os_center")
-    proj["os_summary"] = os_mod.build_os_summary(hub, None if active_run_id in {"", "none"} else active_run_id, headers=req.headers)  # noqa: E501
+    proj["os_summary"] = os_mod.build_os_summary(
+        hub, None if active_run_id in {"", "none"} else active_run_id, headers=req.headers
+    )
     ui_mod = importlib.import_module("raildeck.surfaces.hub.ui")
     html = str(ui_mod.render_deck_html(
         projection=proj, runs=hub_proj.list_runs_summary(hub.db),
@@ -410,26 +258,7 @@ def _route_deck(hub: HubServer, req: HttpRequest) -> HttpResponse:
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
         csrf_hint="" if session is None else session.csrf_token,
     ))
-    return html_response(html, headers=_HTML_SECURITY_HEADERS)
-
-
-def _route_studio3d(hub: HubServer, req: HttpRequest) -> HttpResponse:
-    if importlib.util.find_spec("raildeck_studio3d") is None:
-        return text_response(
-            "Optional extra 'raildeck-studio3d' is not installed. "
-            "Install raildeck[studio3d] to enable /studio3d.",
-            status=404,
-        )
-    try:
-        proj, _ = hub_proj.build_projection(hub.db, req.query_one("run_id"), connected=True)
-    except RunNotFoundError as exc:
-        return text_response(str(exc), status=404)
-    rid = str(proj.get("run_id") or "")
-    ws = f"/ws/events?run_id={quote(rid, safe='')}" if rid and rid != "none" else "/ws/events"
-    html = str(importlib.import_module("raildeck_studio3d").render_studio3d_html(
-        projection=proj, hub_ws_path=ws
-    ))
-    return html_response(html, headers=_HTML_SECURITY_HEADERS)
+    return html_response(html, headers=STRICT_HTML_SECURITY_HEADERS)
 
 
 def _route_approver_session(hub: HubServer, req: HttpRequest) -> HttpResponse:
@@ -459,7 +288,7 @@ def _route_projection(hub: HubServer, req: HttpRequest) -> HttpResponse:
         proj, etag = hub_proj.build_projection(hub.db, req.query_one("run_id"), connected=True)
     except RunNotFoundError as exc:
         return json_response({"error": str(exc)}, status=404)
-    if _etag_matches(req.header("if-none-match"), etag):
+    if http_io.etag_matches(req.header("if-none-match"), etag):
         hdrs = {"ETag": etag, "Cache-Control": "no-cache"}
         return HttpResponse(304, "Not Modified", "", b"", hdrs)
     return json_response(proj, headers={"ETag": etag, "Cache-Control": "no-cache"})

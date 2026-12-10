@@ -3,8 +3,21 @@
 // resolves gates, DoR, escalations, workspace skills, channel dry-run tests, and pause/resume.
 const APPROVE_KEY = "rdk_approve_token";
 const CHANNELS = ["Slack", "Teams", "Discord", "Telegram", "WhatsApp", "Email"];
+const PAUSE_ELIGIBLE_STATES = new Set(["running", "leased", "validating", "queued"]);
 const ITEM_STYLE = "display:flex;flex-wrap:wrap;align-items:center;gap:6px";
 const $ = (id) => document.getElementById(id);
+
+export function pickSteerTaskId(act, summary, explicitTaskId = "") {
+  const direct = String(explicitTaskId || "").trim();
+  if (direct) return direct;
+  const stages = Array.isArray(summary?.charts?.gate_rail?.stages) ? summary.charts.gate_rail.stages : [];
+  if (act === "resume") {
+    const hit = stages.find((s) => s?.task_id && String(s.state || "").toLowerCase() === "input_required");
+    return hit ? String(hit.task_id) : "";
+  }
+  const hit = stages.find((s) => s?.task_id && PAUSE_ELIGIBLE_STATES.has(String(s.state || "").toLowerCase()));
+  return hit ? String(hit.task_id) : "";
+}
 
 const isTyping = (el) => Boolean(el instanceof Element && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable));
 
@@ -220,7 +233,13 @@ export function initOsDrawer() {
     if (sessRes?.ok) updateApproverBadge(await sessRes.json().catch(() => null));
     if (sumRes?.ok) {
       lastSummary = await sumRes.json().catch(() => null);
-      if (lastSummary) { updateTopbarPills(lastSummary); patchDrawerLists(drawer, lastSummary); }
+      if (lastSummary) {
+        if (lastSummary.revision != null && document.body) {
+          document.body.dataset.revision = String(lastSummary.revision);
+        }
+        updateTopbarPills(lastSummary);
+        patchDrawerLists(drawer, lastSummary);
+      }
     }
     return lastSummary;
   }
@@ -250,6 +269,9 @@ export function initOsDrawer() {
 
   async function afterMutation(okMsg, res) {
     if (!res.ok) { setStatus(`Error ${res.status}: ${res.body?.error || "failed"}`, true); return; }
+    if (res.body?.revision != null && document.body) {
+      document.body.dataset.revision = String(res.body.revision);
+    }
     setStatus(okMsg, false);
     const updated = await refresh();
     window.dispatchEvent(new CustomEvent("rdk:os-mutated", { detail: { summary: updated } }));
@@ -289,8 +311,20 @@ export function initOsDrawer() {
     const steerBtn = tgt.closest("[data-os-steer]");
     if (steerBtn) {
       const act = steerBtn.dataset.osSteer === "resume" ? "resume" : "pause";
-      const tid = steerBtn.dataset.taskId || lastSummary?.charts?.gate_rail?.stages?.find((s) => s.task_id)?.task_id || "";
-      await afterMutation(`Steer ${act} committed.`, await postJson(`/api/steer/${act}`, { run_id: getRunId(), task_id: tid, reason: `os_drawer_${act}` }));
+      const rid = getRunId();
+      const tid = pickSteerTaskId(act, lastSummary, steerBtn.dataset.taskId || "");
+      if (!rid || !tid) {
+        setStatus(`No eligible task to ${act}.`, true);
+        return;
+      }
+      const payload = {
+        run_id: rid,
+        task_id: tid,
+        command_id: `cmd-os-${act}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        expected_revision: Number(document.body?.dataset?.revision || 0),
+        reason: `os_drawer_${act}`,
+      };
+      await afterMutation(`Steer ${act} committed.`, await postJson(`/api/steer/${act}`, payload));
     }
   });
 

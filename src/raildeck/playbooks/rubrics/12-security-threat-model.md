@@ -22,21 +22,15 @@ Independently audit `threat_model.json` and `THREAT_MODEL.md` across `.initial` 
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.12-security-threat-model` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `threat_model.json`, `THREAT_MODEL.md`, and on `.final` cited `07-code`/`08-testing` `SEC-TEST-*` blobs.
-3. `get_evidence` / `inspect_evidence_view` — load `threat_model.json`, `THREAT_MODEL.md`, `system_design.json`, and on `.final` `code_report.json` + `test_report.json`.
-4. `list_outbox_events` — verify zero workspace mutations or unauthorized external scans occurred.
-5. `run_summary` — confirm active pass (`initial` vs `final`) and run mode provenance.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.12-security-threat-model`, `verify_evidence` — verify `threat_model.json`, `THREAT_MODEL.md`, and on `.final` cited `07-code`/`08-testing` `SEC-TEST-*` blobs, and `get_evidence`/`inspect_evidence_view` — load `threat_model.json`, `THREAT_MODEL.md`, `system_design.json`, and on `.final` `code_report.json` + `test_report.json`). Stage-specific checks:
+- `list_outbox_events` — verify zero workspace mutations or unauthorized external scans occurred.
+- `run_summary` — confirm active pass (`initial` vs `final`) and run mode provenance.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | `threat_model.json` + `THREAT_MODEL.md` exist; JSON carries `summary`, `evidence_refs[]`, `stage_id == "12-security-threat-model"`, `evidence_pass` (`initial`/`final`), `trust_boundaries[]`, `threats[]`, `threat_summary`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `sec_read_only_enforced` | Read-only `git status --porcelain` and `list_outbox_events` confirm zero workspace source mutations. | `CRITICAL` |
 | `sec_stride_and_boundaries` | Every exposed component and trust boundary from `06-architecture` is modeled across all 6 STRIDE classes with data sensitivity labels. | `HIGH` |
 | `sec_dread_math` | Recompute `dread_score.overall` as exact mean of 5 integer dimensions (`1–10`); verify risk band (`>=7.0 CRITICAL`, `4.0–6.9 HIGH`, `2.0–3.9 MEDIUM`, `<2.0 LOW`) and audit `6.0–6.9` scores for gaming. | `HIGH` |
@@ -60,17 +54,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; risk-acceptance or pentest scope decision -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; risk-acceptance or pentest scope decision -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "12-security-threat-model",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/12-security-threat-model",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["sec_dread_math: THR-03 SQLi down-scored to 6.6 (D=9, E=8) to evade >=7.0 CRITICAL gate"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "12-security-threat-model", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/12-security-threat-model",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["sec_dread_math: THR-03 SQLi down-scored to 6.6 (D=9, E=8) to evade >=7.0 CRITICAL gate"], "evidence_refs": ["ev_<64-hex>"]}
 ```

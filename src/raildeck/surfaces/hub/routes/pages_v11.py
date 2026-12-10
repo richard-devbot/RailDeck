@@ -16,6 +16,7 @@ from raildeck.surfaces.hub.projection import (
     load_attestations,
 )
 from raildeck.surfaces.hub.routes import (
+    STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
     HttpResponse,
     RouteTable,
@@ -29,18 +30,6 @@ from raildeck.surfaces.hub.routes.live_metrics import (
 from raildeck.surfaces.hub.ui._chrome import chrome_config_from_projection, render_chrome_page
 from raildeck.surfaces.hub.ui.agents_view import render_agents_html
 from raildeck.surfaces.hub.ui.vdom import el
-
-_PAGE_HTML_HEADERS: dict[str, str] = {
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' ws: wss: blob:; "
-        "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-}
 
 
 def _load_page_context(
@@ -118,7 +107,7 @@ def _delegate_view(
             proj,
             {"runs": runs, "has_studio3d": data["has_studio3d"], "csrf_hint": csrf_hint},
         )
-    return html_response(html, headers=_PAGE_HTML_HEADERS)
+    return html_response(html, headers=STRICT_HTML_SECURITY_HEADERS)
 
 
 def _route_agents_page(hub: Any, req: HttpRequest) -> HttpResponse:
@@ -127,7 +116,7 @@ def _route_agents_page(hub: Any, req: HttpRequest) -> HttpResponse:
     except RunNotFoundError as exc:
         return text_response(str(exc), status=404)
     html = render_agents_html(proj, runs=runs, data=data, csrf_hint=csrf_hint)
-    return html_response(html, headers=_PAGE_HTML_HEADERS)
+    return html_response(html, headers=STRICT_HTML_SECURITY_HEADERS)
 
 
 def _route_inbox_page(hub: Any, req: HttpRequest) -> HttpResponse:

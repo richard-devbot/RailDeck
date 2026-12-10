@@ -236,6 +236,16 @@ async def test_os_summary_empty_and_approver_session_status(tmp_path: Path) -> N
         assert r_empty.status_code == 200
         empty_data = json.loads(r_empty.body)
         assert empty_data["run_id"] is None
+        assert empty_data["revision"] == 0
+        assert empty_data["guardrails"]["armed_count"] == 0
+        assert empty_data["guardrails"]["armed_breakdown"] == {
+            "kernel_run_controls": 0,
+            "active_hooks": 0,
+            "enforced_packs": 0,
+            "cedar_guardrails": 0,
+        }
+        assert len(empty_data["guardrails"]["governance_packs"]) == 8
+        assert all(p["enforced"] is False for p in empty_data["guardrails"]["governance_packs"])
         assert len(empty_data["charts"]["gate_rail"]["stages"]) == 15
         assert len(empty_data["charts"]["gate_rail"]["gates"]) == 6
 
@@ -310,7 +320,10 @@ async def test_os_summary_full_aggregation_and_ssr_helper(tmp_path: Path) -> Non
         assert guard["breaker_tripped"] is True
         assert guard["blast_radius"] == "critical"
         assert guard["armed_count"] >= 4
+        assert guard["armed_breakdown"]["kernel_run_controls"] == 4
+        assert guard["armed_breakdown"]["active_hooks"] == 1
         assert guard["token_utilization_pct"] is not None
+        assert isinstance(data["revision"], int)
 
         vel_by_stage = {v["stage_id"]: v for v in data["charts"]["stage_velocity"]}
         assert vel_by_stage["04-planning"]["agent_exec_ms"] == 1200

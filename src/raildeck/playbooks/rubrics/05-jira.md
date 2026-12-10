@@ -22,21 +22,15 @@ Independently verify `jira_tickets.json` and exported CSV artifacts before execu
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.05-jira` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `jira_tickets.json`, exported CSV blobs, and upstream `02-requirements`/`04-planning`.
-3. `get_evidence` / `inspect_evidence_view` — load `jira_tickets.json`, `requirements.json`, and `plan.json`.
-4. `list_outbox_events` — verify zero unapproved Jira, Linear, or GitHub Issues writes.
-5. `check_policy` — confirm tracker sync capability policy and local-file fallback rules.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.05-jira`, `verify_evidence` — verify `jira_tickets.json`, exported CSV blobs, and upstream `02-requirements`/`04-planning`, and `get_evidence`/`inspect_evidence_view` — load `jira_tickets.json`, `requirements.json`, and `plan.json`). Stage-specific checks:
+- `list_outbox_events` — verify zero unapproved Jira, Linear, or GitHub Issues writes.
+- `check_policy` — confirm tracker sync capability policy and local-file fallback rules.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "05-jira"`, and `epics[]` -> `user_stories[]` -> `tasks[]`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `jira_arithmetic_rollup` | Recompute `total_epics`, `total_stories`, `total_tasks`, `total_story_points`, and per-dev sprint totals from raw arrays; assert equality with `summary`. | `HIGH` |
 | `jira_fr_coverage` | 100% of in-scope `FR-*` IDs from `02-requirements` appear in `linked_requirements[]` with zero dangling IDs. | `HIGH` |
 | `jira_acceptance_criteria` | 100% of User Stories carry `>= 3` unique, testable `GIVEN / WHEN / THEN` criteria (no `"works correctly"` or copy-pasted templates). | `HIGH` |
@@ -61,17 +55,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; ambiguous sync mode -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; ambiguous sync mode -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "05-jira",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/05-jira",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["jira_arithmetic_rollup: summary.total_story_points=42 != computed sum=47"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "05-jira", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/05-jira",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["jira_arithmetic_rollup: summary.total_story_points=42 != computed sum=47"], "evidence_refs": ["ev_<64-hex>"]}
 ```

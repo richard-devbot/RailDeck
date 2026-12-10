@@ -59,36 +59,14 @@ Write the standalone handoff log for the engineer joining three months from now.
 
 ## Output Contract
 
-Seal `summary.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "10-summary",
-  "schema_version": "2.1.0",
-  "summary": "Shipped 12/12 FRs with 1 resolved test defect (tools bucket); commands verified.",
-  "project_name": "example-service",
-  "built": "Factual statement of shipped system (Baseline vs Delta on brownfield).",
-  "tech_stack": {"language": "Python 3.12", "framework": "FastAPI", "datastore": "PostgreSQL 16"},
-  "requirement_traceability": {"total_fr": 12, "implemented": 12, "tested": 12, "deployed": 12},
-  "architecture_decisions": [{"id": "ADR-001", "decision": "...", "rationale": "...", "reversal_risk": "HIGH"}],
-  "open_risks": [{"id": "RISK-001", "severity": "MEDIUM", "description": "...", "owner": "..."}],
-  "next_steps": [{"priority": 1, "action": "...", "target": "..."}],
-  "missing_artifacts": [],
-  "defect_analysis": {
-    "source": ["list_outbox_events", "list_attempts", "breaker_status", "budget_summary"],
-    "note": "Explicit empty-log note when defects is empty.",
-    "defects": [{"task_id": "08-testing", "stage_id": "08-testing", "kind": "test_failure", "discoverer": "pytest_unit", "severity": "FAIL", "attempts": 2, "first_seen": "2026-01-01T10:00:00Z", "fixed_at": "2026-01-01T10:12:00Z", "age_at_fix_minutes": 12, "cause_bucket": "tools"}],
-    "totals": {"by_kind": {}, "by_discoverer": {}, "by_severity": {}, "by_cause_bucket": {}},
-    "retry_rollup": {"scheduled": 1, "exhausted": 0, "human_required": 0},
-    "metrics": [
-      {"name": "defect_count", "value": 1, "scope": "project"},
-      {"name": "cause_bucket_distribution", "value": {"tools": 1}, "scope": "process"},
-      {"name": "cost_usd", "value": null, "scope": "project", "reason": "budget_summary returned no billed cost"}
-    ]
-  },
-  "evidence_refs": ["ev_<64-hex>"],
-  "pipeline_complete": false,
-  "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
+  "stage_id": "10-summary", "schema_version": "2.1.0", "summary": "Shipped 12/12 FRs with 1 resolved test defect (tools bucket); commands verified.", "project_name": "example-service",
+  "built": "Factual statement of shipped system (Baseline vs Delta on brownfield).", "tech_stack": {"language": "Python 3.12", "framework": "FastAPI", "datastore": "PostgreSQL 16"},
+  "requirement_traceability": {"total_fr": 12, "implemented": 12, "tested": 12, "deployed": 12}, "architecture_decisions": [{"id": "ADR-001", "decision": "...", "rationale": "...", "reversal_risk": "HIGH"}],
+  "open_risks": [{"id": "RISK-001", "severity": "MEDIUM", "description": "...", "owner": "..."}], "next_steps": [{"priority": 1, "action": "...", "target": "..."}], "missing_artifacts": [],
+  "defect_analysis": {"source": ["list_outbox_events", "list_attempts", "breaker_status", "budget_summary"], "note": "Explicit empty-log note when defects is empty.", "defects": [{"task_id": "08-testing", "stage_id": "08-testing", "kind": "test_failure", "discoverer": "pytest_unit", "severity": "FAIL", "attempts": 2, "first_seen": "2026-01-01T10:00:00Z", "fixed_at": "2026-01-01T10:12:00Z", "age_at_fix_minutes": 12, "cause_bucket": "tools"}], "totals": {"by_kind": {}, "by_discoverer": {}, "by_severity": {}, "by_cause_bucket": {}}, "retry_rollup": {"scheduled": 1, "exhausted": 0, "human_required": 0}, "metrics": [{"name": "defect_count", "value": 1, "scope": "project"}, {"name": "cause_bucket_distribution", "value": {"tools": 1}, "scope": "process"}, {"name": "cost_usd", "value": null, "scope": "project", "reason": "budget_summary returned no billed cost"}]},
+  "evidence_refs": ["ev_<64-hex>"], "pipeline_complete": false, "status": "PASS|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```
 

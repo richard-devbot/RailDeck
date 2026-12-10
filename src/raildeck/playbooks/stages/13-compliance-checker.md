@@ -69,22 +69,13 @@ Audit real code, configs, and logs — never policy theater. Policy claiming "PH
 
 ## Output Contract
 
-Seal `compliance_report.json` via `store_evidence`:
-
 ```json
 {
-  "stage_id": "13-compliance-checker",
-  "schema_version": "2.1.0",
-  "summary": "Final: HIPAA 92.9% (MOSTLY_COMPLIANT), 0 CRITICAL, 2 PARTIAL.",
-  "evidence_pass": "initial|final",
-  "domain": "healthcare",
-  "applicable_frameworks": ["HIPAA", "SOC2"],
+  "stage_id": "13-compliance-checker", "schema_version": "2.1.0", "summary": "Final: HIPAA 92.9% (MOSTLY_COMPLIANT), 0 CRITICAL, 2 PARTIAL.", "evidence_pass": "initial|final", "domain": "healthcare", "applicable_frameworks": ["HIPAA", "SOC2"],
   "compliance_requirements": [{"id": "HIPAA-01", "framework": "HIPAA", "status": "PASS", "evidence": {"in_requirements": {"found": true, "reference": "NFR-003"}, "in_architecture": {"found": true, "reference": "sec[2]"}, "in_code": {"found": true, "reference": "src/audit.py:42"}, "in_tests": {"found": true, "reference": "tests/test_audit.py:18"}, "in_deployment": {"found": true, "reference": "deploy/logs.yml"}}, "gap": "", "risk": "NONE", "remediation": {"action": "", "target": "", "effort": "LOW"}}],
   "framework_scores": [{"framework": "HIPAA", "total": 14, "pass": 12, "partial": 2, "fail": 0, "na": 0, "compliance_percentage": 92.9, "status": "MOSTLY_COMPLIANT"}],
   "overall_compliance": {"score_percentage": 92.9, "status": "MOSTLY_COMPLIANT", "critical_gaps": 0, "high_gaps": 0, "medium_gaps": 2, "low_gaps": 0},
-  "remediation_summary": [{"priority": 1, "id": "HIPAA-08", "action": "6yr retention", "effort": "LOW", "blocking": false}],
-  "evidence_refs": ["ev_<64-hex>"],
-  "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
+  "remediation_summary": [{"priority": 1, "id": "HIPAA-08", "action": "6yr retention", "effort": "LOW", "blocking": false}], "evidence_refs": ["ev_<64-hex>"], "status": "PASS|FAIL|DONE_WITH_CONCERNS|BLOCKED"
 }
 ```
 

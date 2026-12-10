@@ -22,21 +22,15 @@ Independently verify `deployment_report.json`, release configs, and cryptographi
 
 ## Forensic Setup (Read-Only MCP Protocol)
 
-Execute these read-only MCP calls before grading:
-
-1. `validate_profile` — fetch `validator.09-deployment` (`read_only=true`, `required_checks`, `output_contract_fields`).
-2. `verify_evidence` — verify `deployment_report.json` plus sealed `08-testing`, `12.final`, `13.final`, `14.final`.
-3. `get_evidence` / `inspect_evidence_view` — load `deployment_report.json` and prerequisite assurance verdicts.
-4. `list_approvals` and `list_gates` — pull `G1`, `G2`, `G3` records to prove SoD and `G3.artifact_digest == candidate_sha256`.
-5. `list_outbox_events` — verify zero live deploy/publish side effects executed before valid `G3` approval.
+Run the shared read-only protocol in `raildeck://playbook/operating-standard` (`validate_profile` for `validator.09-deployment`, `verify_evidence` — verify `deployment_report.json` plus sealed `08-testing`, `12.final`, `13.final`, `14.final`, and `get_evidence`/`inspect_evidence_view` — load `deployment_report.json` and prerequisite assurance verdicts). Stage-specific checks:
+- `list_approvals` and `list_gates` — pull `G1`, `G2`, `G3` records to prove SoD and `G3.artifact_digest == candidate_sha256`.
+- `list_outbox_events` — verify zero live deploy/publish side effects executed before valid `G3` approval.
 
 ## Mandatory Pass/Fail Checks
 
 | Check ID | Deterministic Verification Procedure | Fail Severity |
 |---|---|---|
-| `rubric_loaded` | Confirm rubric URI loaded under an authorized checker role with matching SHA-256. | `CRITICAL` |
 | `output_contract` | Valid JSON with `summary`, `evidence_refs[]`, `stage_id == "09-deployment"`, `environments[]`, `cutover`, `deploy_command`, `health_check`, `rollback`. | `CRITICAL` |
-| `evidence_integrity` | Run `verify_evidence` on 100% of `evidence_refs[]`; reject missing or tampered `ev_<64-hex>`. | `CRITICAL` |
 | `dep_g3_sod_approval` | `list_approvals` proves `G3.approver_id not in {G1.approver_id, G2.approver_id, builder_id}` AND `G3.artifact_digest == candidate_sha256`. | `CRITICAL` |
 | `dep_prereqs_green` | `verify_evidence` + `get_evidence` confirm `08-testing` (`PASS`), `12.final` (0 unmitigated `CRITICAL`), `13.final` (0 unresolved `CRITICAL`), and `14.final` passed on the same digest. | `CRITICAL` |
 | `dep_cutover_deliberate` | `cutover.strategy` names one of `staged`, `gradual`, `incremental`, `parallel`, `big-bang` with `options_considered[]`, `rationale`, `point_of_no_return`, and script alignment; unjustified `big-bang` fails. | `HIGH` |
@@ -59,17 +53,9 @@ Execute these read-only MCP calls before grading:
 
 ## Verdict Rules & Output Contract
 
-- **Fail-Dominant `UNAVAILABLE` Rule:** Any unrun, missing, timed-out, or errored required check yields `UNAVAILABLE` (NEVER `PASS`) and forces retry_recommendation="block".
-- **Verdict Precedence:** `FAIL` > `UNAVAILABLE` > `WARN` > `PASS`. `CRITICAL` -> `fail` + retry_recommendation="block"; `HIGH` or `>= 3` `MEDIUM` -> `fail` + retry_recommendation="retry_builder"; missing human `G3` sign-off -> retry_recommendation="ask_user"; zero `CRITICAL`/`HIGH`, `< 3` `MEDIUM`, zero `UNAVAILABLE` -> `pass` (`retry_recommendation="none"`).
+Follow the shared fail-dominant verdict precedence in `raildeck://playbook/operating-standard` (`FAIL` > `UNAVAILABLE` > `WARN` > `PASS`; unrun/missing/errored required checks -> `UNAVAILABLE` + `block`; missing human `G3` sign-off -> `ask_user`). Emit `validation_verdict.json`:
 
 ```json
-{
-  "stage_id": "09-deployment",
-  "verdict": "pass|warn|unavailable|fail",
-  "retry_recommendation": "none|retry_builder|ask_user|block",
-  "rubric_uri": "raildeck://playbook/rubric/09-deployment",
-  "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}],
-  "issues": ["dep_g3_sod_approval: G3 approver_id matches G2 approver_id (SoD violation)"],
-  "evidence_refs": ["ev_<64-hex>"]
-}
+{"stage_id": "09-deployment", "verdict": "pass|warn|unavailable|fail", "retry_recommendation": "none|retry_builder|ask_user|block", "rubric_uri": "raildeck://playbook/rubric/09-deployment",
+ "checks": [{"name": "rubric_loaded", "verdict": "pass", "detail": "Rubric sha256 verified"}], "issues": ["dep_g3_sod_approval: G3 approver_id matches G2 approver_id (SoD violation)"], "evidence_refs": ["ev_<64-hex>"]}
 ```
