@@ -6,6 +6,7 @@ import ctypes
 import os
 import re
 from collections.abc import Mapping, Sequence
+from ctypes import wintypes
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -29,6 +30,7 @@ from raildeck.runtime.process_tree import ProcessEnvSpec, ProcessTreeResult, run
 
 _SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ROOT_USERS = frozenset({"0", "0:0", "root", "root:root"})
+_FORBIDDEN_MOUNT_CHARS = ("\x00", "\r", "\n", '"')
 
 
 def _is_root_or_invalid_user(user: str) -> bool:
@@ -75,23 +77,44 @@ class DockerValidatorConfig:
     def __post_init__(self) -> None:
         validate_immutable_image(self.image)
         if not self.container_workdir.startswith("/") or any(
-            ch in self.container_workdir for ch in (",", ":", "\x00", "\r", "\n")
+            ch in self.container_workdir for ch in (",", ":", '"', "\x00", "\r", "\n")
         ):
             raise ValueError(
-                "container_workdir must be a safe absolute POSIX path without ',', ':', or newlines"
+                "container_workdir must be a safe absolute POSIX path without "
+                "',', ':', '\"', or control chars"
             )
         if _is_root_or_invalid_user(self.user):
             raise ValueError(f"Refusing root/empty container user: {self.user!r}")
 
 
+def _normalize_windows_extended_path(resolved: str) -> str | None:
+    cleaned = resolved.strip()
+    if not cleaned:
+        return None
+    if cleaned[:8].lower() == "\\\\?\\unc\\":
+        cleaned = "\\\\" + cleaned[8:]
+    elif cleaned.startswith("\\\\?\\"):
+        cleaned = cleaned[4:]
+    if "\\\\?\\" in cleaned:
+        return None
+    return cleaned or None
+
+
 def _resolve_windows_short_path(path_str: str) -> str | None:
     if os.name != "nt":
         return None
-    windll = getattr(ctypes, "windll", None)
-    if windll is None:
-        return None
+    win_dll_cls = getattr(ctypes, "WinDLL", None)
     try:
-        get_short = windll.kernel32.GetShortPathNameW
+        if win_dll_cls is not None:
+            kernel32 = win_dll_cls("kernel32", use_last_error=True)
+        else:
+            windll = getattr(ctypes, "windll", None)
+            kernel32 = getattr(windll, "kernel32", None) if windll is not None else None
+        if kernel32 is None:
+            return None
+        get_short = kernel32.GetShortPathNameW
+        get_short.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        get_short.restype = wintypes.DWORD
         buf_len = int(get_short(path_str, None, 0))
         if buf_len <= 0:
             return None
@@ -99,20 +122,19 @@ def _resolve_windows_short_path(path_str: str) -> str | None:
         written = int(get_short(path_str, buf, buf_len))
         if written <= 0 or written >= buf_len:
             return None
-        resolved = buf.value.strip()
-        return resolved or None
+        return _normalize_windows_extended_path(buf.value)
     except (AttributeError, OSError, TypeError, ValueError):
         return None
 
 
 def _build_workspace_mount_args(workspace: str, container_workdir: str) -> tuple[str, str]:
-    if any(ch in workspace for ch in ("\x00", "\r", "\n")):
-        raise ValueError("Workspace path contains forbidden control characters")
+    if any(ch in workspace for ch in _FORBIDDEN_MOUNT_CHARS):
+        raise ValueError("Workspace path contains forbidden control or quote characters")
     if "," not in workspace:
         return ("--mount", f"type=bind,src={workspace},dst={container_workdir},readonly")
     if ":" in workspace:
         short = _resolve_windows_short_path(workspace)
-        if short and "," not in short and not any(ch in short for ch in ("\x00", "\r", "\n")):
+        if short and "," not in short and not any(ch in short for ch in _FORBIDDEN_MOUNT_CHARS):
             return ("--mount", f"type=bind,src={short},dst={container_workdir},readonly")
         raise ValueError(
             "Workspace path containing both ',' and ':' cannot be safely bind-mounted into "
@@ -411,7 +433,18 @@ class DockerValidatorBackend:
 
     async def validate(self, request: ValidationRequest) -> ValidationOutcome:
         """Enforce read-only policy and execute inside the hardened digest-pinned container."""
-        docker_argv = build_docker_command(self._config, request.command)
+        try:
+            effective_cfg = replace(self._config, workspace_dir=request.workspace_dir)
+            docker_argv = build_docker_command(effective_cfg, request.command)
+        except ValueError as exc:
+            unavail = ValidationOutcome(
+                check_name=request.check_name,
+                verdict=ValidationVerdict.UNAVAILABLE,
+                isolation_tier=self._rt.tier,
+                summary=self._rt.redactor.redact(f"Docker validator unavailable: {exc}"),
+                is_infra_failure=True,
+            )
+            return _store_evidence(self._rt, request, unavail)
         return await _execute_validated_command(self._rt, request, docker_argv)
 
 

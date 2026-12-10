@@ -17,11 +17,13 @@ import pytest
 
 from raildeck.contracts import (
     AgentRole,
+    Attempt,
     AutonomyLevel,
     IsolationTier,
     Run,
     Task,
     TaskState,
+    ValidationVerdict,
 )
 from raildeck.governance import PolicyBroker
 from raildeck.kernel import (
@@ -29,8 +31,10 @@ from raildeck.kernel import (
     EvidenceStore,
     InboxStore,
     KernelDatabase,
+    LeaseFence,
     PrincipalCreate,
     TaskStore,
+    ValidationOutcomeInput,
 )
 from raildeck.kernel.attestation import Ed25519KeyPair
 from raildeck.runtime.worker import StepResult, TaskWorker, WorkerDeps, WorkerStepContext
@@ -186,7 +190,11 @@ def _seed_live_state(
     )
     leased_w = tasks.lease_task(t_whisper.task_id, "worker-live-1")
     leased_p = tasks.lease_task(t_pause.task_id, "worker-live-2")
-    tasks.transition_task(leased_p.task_id, TaskState.RUNNING)
+    tasks.transition_task(
+        leased_p.task_id,
+        TaskState.RUNNING,
+        fence=LeaseFence("worker-live-2", leased_p.fencing_epoch),
+    )
     approvals.register_principal(
         PrincipalCreate("alice", "Alice Reviewer", ("reviewer", "adjudicator"), "alice-live!")
     )
@@ -258,6 +266,18 @@ async def _exercise_live_ws_steering(
         assert worker_res.succeeded is True
         assert executor.seen_whispers == ["Keep diff minimal and verify 0400 evidence"]
         assert inbox.receive_unread(run.run_id, leased_w.task_id) == []
+        tasks.finish_validation_and_schedule_retry(
+            ValidationOutcomeInput(
+                attempt=Attempt(
+                    attempt_id="att-live-whisper-1",
+                    task_id=leased_w.task_id,
+                    run_id=run.run_id,
+                    fencing_epoch=leased_w.fencing_epoch,
+                    verdict=ValidationVerdict.PASS,
+                ),
+                lease_owner="worker-live-1",
+            )
+        )
 
         r_auto = await hub.handle_http_request(
             HttpRequest(

@@ -9,6 +9,11 @@
       "title": "Actor",
       "type": "string"
     },
+    "chain_sha256": {
+      "default": "",
+      "title": "Chain Sha256",
+      "type": "string"
+    },
     "event_id": {
       "minLength": 1,
       "title": "Event Id",
@@ -33,6 +38,11 @@
       "additionalProperties": true,
       "title": "Payload",
       "type": "object"
+    },
+    "prev_hash": {
+      "default": "",
+      "title": "Prev Hash",
+      "type": "string"
     },
     "run_id": {
       "minLength": 1,

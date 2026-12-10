@@ -156,11 +156,17 @@ def steer_pause(stores: SteeringStores, cmd: PauseCommand) -> SteeringResult:
         if task.state is TaskState.QUEUED:
             conn.execute(
                 "UPDATE tasks SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
-                "revision = revision + 1, updated_at = ? WHERE task_id = ?",
+                "suspension_kind = 'manager_pause', revision = revision + 1, updated_at = ? "
+                "WHERE task_id = ?",
                 (TaskState.INPUT_REQUIRED.value, dt_to_iso(utc_now()), cmd.task_id),
             )
         elif task.state is not TaskState.INPUT_REQUIRED:
-            stores.tasks.suspend_for_input(cmd.task_id, cmd.reason or "Paused by manager")
+            stores.tasks.suspend_for_input(
+                cmd.task_id,
+                cmd.reason or "Paused by manager",
+                suspension_kind="manager_pause",
+                allow_admin_override=True,
+            )
         evt = stores.outbox.append(
             OutboxEventInput(
                 run_id=cmd.run_id,

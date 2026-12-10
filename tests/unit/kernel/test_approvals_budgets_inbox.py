@@ -123,12 +123,28 @@ def test_approvals_scrypt_sod_digest_binding_and_expiry(tmp_path: Path) -> None:
         # Cross-gate SoD: Alice CANNOT also approve G3_RELEASE.
         with pytest.raises(SeparationOfDutiesError):
             store.record_approval(
-                ApprovalRequest("run-1", g3, "alice", "s3cret-alice!", "releaser", "sha256:diff1"),
+                ApprovalRequest(
+                    "run-1",
+                    g3,
+                    "alice",
+                    "s3cret-alice!",
+                    "releaser",
+                    "sha256:diff1",
+                    verdict=ValidationVerdict.PASS,
+                ),
             )
 
         # Distinct principal Bob CAN approve G3_RELEASE.
         store.record_approval(
-            ApprovalRequest("run-1", g3, "bob", "s3cret-bob!", "releaser", "sha256:diff1"),
+            ApprovalRequest(
+                "run-1",
+                g3,
+                "bob",
+                "s3cret-bob!",
+                "releaser",
+                "sha256:diff1",
+                verdict=ValidationVerdict.PASS,
+            ),
         )
         assert store.verify_approval("run-1", "G3_RELEASE", "sha256:diff1").principal_id == "bob"
 
@@ -159,6 +175,7 @@ def test_approvals_scrypt_sod_digest_binding_and_expiry(tmp_path: Path) -> None:
         suspended = tasks.get_task("t1")
         assert suspended.state is TaskState.INPUT_REQUIRED
         assert suspended.lease_owner is None
+        assert suspended.suspension_kind == "approval_gate"
 
         # Terminal tasks (SUCCEEDED, FAILED, CANCELLED) cannot be resurrected via suspend.
         for tid, terminal_state in (
@@ -356,7 +373,15 @@ def test_approvals_deactivation_rejections_verdict_and_bidirectional_sod(tmp_pat
 
         # Rejections bypass min_verdict and cross-gate SoD (G2 approver CAN reject G3).
         store.record_approval(
-            ApprovalRequest("run-a", g2, "alice", "pw-alice", "reviewer", "sha256:d1")
+            ApprovalRequest(
+                "run-a",
+                g2,
+                "alice",
+                "pw-alice",
+                "reviewer",
+                "sha256:d1",
+                verdict=ValidationVerdict.PASS,
+            )
         )
         rej = store.record_approval(
             ApprovalRequest(
@@ -379,14 +404,119 @@ def test_approvals_deactivation_rejections_verdict_and_bidirectional_sod(tmp_pat
             )
         )
         store.record_approval(
-            ApprovalRequest("run-b", g2, "bob", "pw-bob", "reviewer", "sha256:d2")
+            ApprovalRequest(
+                "run-b",
+                g2,
+                "bob",
+                "pw-bob",
+                "reviewer",
+                "sha256:d2",
+                verdict=ValidationVerdict.PASS,
+            )
         )
 
         # Bidirectional cross-gate SoD: Alice approving G3 FIRST blocks Alice from approving G2!
         store.record_approval(
-            ApprovalRequest("run-b", g3, "alice", "pw-alice", "releaser", "sha256:d2")
+            ApprovalRequest(
+                "run-b",
+                g3,
+                "alice",
+                "pw-alice",
+                "releaser",
+                "sha256:d2",
+                verdict=ValidationVerdict.PASS,
+            )
         )
         with pytest.raises(SeparationOfDutiesError, match="already approved distinct gate"):
             store.record_approval(
-                ApprovalRequest("run-b", g2, "alice", "pw-alice", "reviewer", "sha256:d2")
+                ApprovalRequest(
+                    "run-b",
+                    g2,
+                    "alice",
+                    "pw-alice",
+                    "reviewer",
+                    "sha256:d2",
+                    verdict=ValidationVerdict.PASS,
+                )
+            )
+
+
+def test_approvals_require_verdict_default_inbox_builders_and_stage_normalization(
+    tmp_path: Path,
+) -> None:
+    with KernelDatabase(tmp_path / "k_c2.db") as db:
+        _setup_run(db, "run-c2")
+        store = ApprovalStore(db)
+        inbox = InboxStore(db)
+        tasks = TaskStore(db)
+        store.register_principal(
+            PrincipalCreate("ext-coder", "Ext Coder", ("reviewer",), "pw-ext")
+        )
+        store.register_principal(
+            PrincipalCreate("alice", "Alice Reviewer", ("reviewer",), "pw-alice")
+        )
+        g2 = GatePolicy(
+            gate_id="G2_REVIEW", stage="09-deployment.prod", required_roles=("reviewer",)
+        )
+
+        # Default require_verdict=True fails closed when no validation verdict exists.
+        with pytest.raises(ApprovalInvalidError, match="none was recorded"):
+            store.record_approval(
+                ApprovalRequest("run-c2", g2, "alice", "pw-alice", "reviewer", "sha256:d1")
+            )
+
+        # Inbox harness_submission actors are derived as builders and cannot self-approve.
+        inbox.send(
+            InboxMessage(
+                message_id="msg-sub-1",
+                run_id="run-c2",
+                sender="kernel",
+                recipient="orchestrator",
+                direction="agent_to_manager",
+                kind="status",
+                body="Submitted patch",
+                payload={"kind": "harness_submission", "submitted_by": "ext-coder"},
+            )
+        )
+        builders = store.derive_run_builders("run-c2")
+        assert "ext-coder" in builders
+        assert "kernel" not in builders
+        with pytest.raises(SeparationOfDutiesError, match="cannot self-approve"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-c2",
+                    g2,
+                    "ext-coder",
+                    "pw-ext",
+                    "reviewer",
+                    "sha256:d1",
+                    verdict=ValidationVerdict.PASS,
+                )
+            )
+
+        # Dotted run-wide stage sees 0-attempt FAILED task as FAIL and blocks approval.
+        tasks.create_task(
+            Task(
+                task_id="t-fail-0att",
+                run_id="run-c2",
+                stage="07-code",
+                role=AgentRole.BUILDER,
+                title="Failed with 0 attempts",
+                state=TaskState.FAILED,
+            )
+        )
+        assert store.derive_latest_verdict("run-c2", stage="09-deployment.prod") is (
+            ValidationVerdict.FAIL
+        )
+        with pytest.raises(ApprovalInvalidError, match="fails gate minimum"):
+            store.record_approval(
+                ApprovalRequest(
+                    "run-c2",
+                    g2,
+                    "alice",
+                    "pw-alice",
+                    "reviewer",
+                    "sha256:d1",
+                    verdict=ValidationVerdict.PASS,
+                )
             )

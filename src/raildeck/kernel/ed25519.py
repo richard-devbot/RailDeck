@@ -149,6 +149,24 @@ def _is_small_order(pt: _Point) -> bool:
     return _is_neutral(p8)
 
 
+def _point_mul_public(scalar: int, pt: _Point) -> _Point:
+    """Double-and-add scalar multiplication for public verification checks (non-secret scalar)."""
+    result: _Point = _NEUTRAL
+    addend: _Point = pt
+    k = scalar
+    while k > 0:
+        if k & 1:
+            result = _point_add(result, addend)
+        addend = _point_add(addend, addend)
+        k >>= 1
+    return result
+
+
+def _is_prime_order(pt: _Point) -> bool:
+    """Return True iff `pt` lies strictly in the prime-order-L subgroup."""
+    return not _is_neutral(pt) and _is_neutral(_point_mul_public(_L, pt))
+
+
 def verify_signature(public_key_hex: str, msg: bytes, sig: bytes) -> bool:
     """Verify a 64-byte RFC 8032 Ed25519 signature against a 32-byte hex public key."""
     if len(sig) != 64:
@@ -164,7 +182,7 @@ def verify_signature(public_key_hex: str, msg: bytes, sig: bytes) -> bool:
     r_pt = _point_decode(r_bytes)
     if pub_pt is None or r_pt is None:
         return False
-    if _is_small_order(pub_pt) or _is_small_order(r_pt):
+    if _is_small_order(pub_pt) or not _is_prime_order(pub_pt) or _is_small_order(r_pt):
         return False
     s = int.from_bytes(sig[32:], "little")
     # Strict non-malleability check required by RFC 8032 Section 5.1.7.
@@ -264,3 +282,28 @@ class Ed25519KeyPair:
 
     def __repr__(self) -> str:
         return f"Ed25519KeyPair(key_id={self.key_id!r}, public_key_hex={self.public_key_hex!r})"
+
+
+def default_operator_key_path() -> Path:
+    """Return the persisted operator Ed25519 key path honoring RDK_OPERATOR_KEY_PATH / RDK_HOME."""
+    env_key = os.environ.get("RDK_OPERATOR_KEY_PATH", "").strip()
+    if env_key:
+        return Path(env_key).expanduser()
+    env_home = os.environ.get("RDK_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser().resolve() / "keys" / "operator.json"
+    return Path.home() / ".raildeck" / "keys" / "operator.json"
+
+
+def load_or_create_operator_key(path: Path | None = None) -> Ed25519KeyPair:
+    """Load or lazily generate and persist the operator Ed25519 keypair with 0700/0600 perms."""
+    from raildeck.kernel.os_compat import reject_symlink_or_foreign_owner, set_private_dir
+
+    target = default_operator_key_path() if path is None else Path(path)
+    set_private_dir(target.parent)
+    reject_symlink_or_foreign_owner(target)
+    if target.exists():
+        return Ed25519KeyPair.load_private_key(target)
+    kp = Ed25519KeyPair.generate()
+    kp.save_private_key(target)
+    return kp

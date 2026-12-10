@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 import sys
 import time
@@ -17,6 +19,7 @@ from raildeck.runtime.checkpoints import (
     CheckpointIntegrityError,
     SymlinkEscapeError,
     compute_tree_digest,
+    list_tree_files,
 )
 from raildeck.surfaces.cli.app import main as cli_main
 from raildeck.surfaces.hub import (
@@ -106,13 +109,17 @@ def test_cow_snapshots_verification_scrubbing_and_symlink_safety(tmp_path: Path)
             graph.record_checkpoint("run-evo-1", 3, workspace, label="should-fail")
         escape_link.unlink()
 
-        # 1-byte tamper in Step 2 snapshot fails verification AND blocks forking fail-closed.
+        # 1-byte tamper in Step 2 snapshot fails verification AND blocks read & forking fail-closed.
         cp2_node = graph.get_checkpoint(cp2_id)
         tamper_target = Path(cp2_node.snapshot_path) / "app.py"
+        if os.name == "posix":
+            os.chmod(tamper_target, 0o644)
         tamper_target.write_text(tamper_target.read_text(encoding="utf-8") + "!", encoding="utf-8")
         insp2 = graph.inspect_checkpoint(cp2_id)
         assert insp2.verified is False
         assert insp2.error and "Digest mismatch" in insp2.error
+        with pytest.raises(CheckpointIntegrityError):
+            graph.read_checkpoint_file(cp2_id, "app.py")
         with pytest.raises(CheckpointIntegrityError):
             graph.fork_timeline(
                 cp2_id,
@@ -157,7 +164,9 @@ def test_fork_timeline_isolates_workspace_and_delivers_whisper(tmp_path: Path) -
         assert fork.source_checkpoint_id == cp1_id
         assert fork.created_run_id == "run-fork-1"
         assert fork.whisper_message_id is not None
-        assert compute_tree_digest(fork_dir) == graph.get_checkpoint(cp1_id).tree_digest
+        cp1_node = graph.get_checkpoint(cp1_id)
+        assert compute_tree_digest(fork_dir) == fork.tree_digest
+        assert list_tree_files(fork_dir) == list_tree_files(cp1_node.snapshot_path)
         assert (fork_dir / "README.md").exists()
         assert "VERSION = 1" in (fork_dir / "app.py").read_text(encoding="utf-8")
 
@@ -442,3 +451,84 @@ async def test_hub_timeline_fork_confinement_and_fail_closed_approver(tmp_path: 
         assert (fork_ws / "src_file.py").read_text(encoding="utf-8") == "X = 1\n"
     finally:
         hub.close()
+
+
+def _populate_hardened_workspace(workspace: Path) -> None:
+    workspace.mkdir()
+    for rel, content in (
+        ("build/artifact.o", "root-build-drop\n"),
+        ("dist/bundle.js", "root-dist-drop\n"),
+        ("src/build/builder.py", "BUILD = True\n"),
+        ("pkg/dist/distribute.py", "DIST = True\n"),
+        ("app/target/target.py", "TARGET = True\n"),
+        ("main.py", "MAIN = 1\n"),
+    ):
+        target = workspace / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    (workspace / "src" / "__pycache__").mkdir(parents=True)
+    (workspace / "src" / "__pycache__" / "builder.cpython-312.pyc").write_bytes(b"pyc")
+    (workspace / "src" / "main_link.py").symlink_to((workspace / "main.py").resolve())
+    if os.name == "posix" and hasattr(os, "mkfifo"):
+        os.mkfifo(workspace / "ipc.pipe")
+
+
+def test_cow_hardening_root_excludes_fifo_mode_tamper_abs_symlink_and_cli_fail_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify root-scoped excludes, FIFO skip, chmod tamper, abs symlink rewrite, and CLI guard."""
+    workspace = tmp_path / "ws_hardened"
+    state_dir = tmp_path / "state_hardened"
+    _populate_hardened_workspace(workspace)
+
+    with CheckpointGraph(state_dir) as graph:
+        cp = graph.record_checkpoint("run-hard-1", 0, workspace, label="hardened")
+        snap_root = Path(cp.snapshot_path)
+
+        files = list_tree_files(snap_root)
+        assert "src/build/builder.py" in files
+        assert "pkg/dist/distribute.py" in files
+        assert "app/target/target.py" in files
+        assert "build/artifact.o" not in files
+        assert "dist/bundle.js" not in files
+        assert "src/__pycache__/builder.cpython-312.pyc" not in files
+        assert "ipc.pipe" not in files
+        assert not (snap_root / "ipc.pipe").exists()
+
+        # Contained absolute symlink rewritten to relative target.
+        snap_link = snap_root / "src" / "main_link.py"
+        assert snap_link.is_symlink()
+        rewritten = os.readlink(snap_link)
+        assert not os.path.isabs(rewritten)
+        assert rewritten == "../main.py"
+
+        # Immutable snapshot permissions + chmod u+w tamper detection (even with unchanged bytes).
+        if os.name == "posix":
+            snap_main = snap_root / "main.py"
+            assert stat.S_IMODE(os.lstat(snap_main).st_mode) == 0o444
+            assert stat.S_IMODE(os.lstat(snap_root / "src").st_mode) == 0o555
+            assert graph.inspect_checkpoint(cp.checkpoint_id).verified is True
+
+            os.chmod(snap_main, 0o644)
+            tampered_insp = graph.inspect_checkpoint(cp.checkpoint_id)
+            assert tampered_insp.verified is False
+            assert tampered_insp.error and "Digest mismatch" in tampered_insp.error
+
+            # `rdk replay inspect --file` MUST fail closed (exit 1) and refuse file content.
+            rc = cli_main(
+                [
+                    "replay",
+                    "inspect",
+                    cp.checkpoint_id,
+                    "--state-dir",
+                    str(state_dir),
+                    "--file",
+                    "main.py",
+                    "--json",
+                ]
+            )
+            assert rc == 1
+            out_data = json.loads(capsys.readouterr().out)
+            assert out_data["verified"] is False
+            assert "file_content" not in out_data
+            assert "MAIN = 1" not in json.dumps(out_data)

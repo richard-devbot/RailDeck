@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from raildeck.contracts import (
@@ -54,6 +54,7 @@ class SchedulerRunResult:
     commits: tuple[ValidationCommitResult, ...]
     suspended_tasks: tuple[str, ...]
     max_observed_concurrency: int
+    suspended_attempts: tuple[Attempt, ...] = ()
 
 
 @dataclass
@@ -63,6 +64,7 @@ class _RunTracker:
     progress: asyncio.Event
     commits: list[ValidationCommitResult]
     suspended: list[str]
+    suspended_attempts: list[Attempt] = field(default_factory=list)
     current_running: int = 0
     peak_concurrency: int = 0
 
@@ -216,6 +218,7 @@ class DagScheduler:
         )
         if worker_res.suspended_for_input:
             tracker.suspended.append(leased.task_id)
+            tracker.suspended_attempts.append(worker_res.attempt)
             return
         if worker_res.is_infra_failure:
             commit = self._commit_outcome(
@@ -314,6 +317,7 @@ class DagScheduler:
             commits=tuple(tracker.commits),
             suspended_tasks=tuple(tracker.suspended),
             max_observed_concurrency=tracker.peak_concurrency,
+            suspended_attempts=tuple(tracker.suspended_attempts),
         )
 
 

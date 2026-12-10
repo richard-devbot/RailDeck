@@ -189,6 +189,26 @@
       "$ref": "#/$defs/TaskState",
       "default": "queued"
     },
+    "suspension_kind": {
+      "anyOf": [
+        {
+          "enum": [
+            "dor_blocked",
+            "approval_gate",
+            "manager_pause",
+            "circuit_breaker",
+            "external_harness",
+            "manual"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suspension Kind"
+    },
     "task_id": {
       "minLength": 1,
       "title": "Task Id",

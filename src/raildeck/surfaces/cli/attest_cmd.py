@@ -10,15 +10,9 @@ from typing import Any
 
 
 def _load_or_create_key(key_path: Path | None) -> Any:
-    from raildeck.kernel.attestation import Ed25519KeyPair
+    from raildeck.kernel.ed25519 import load_or_create_operator_key
 
-    if key_path is None:
-        return Ed25519KeyPair.generate()
-    if key_path.exists():
-        return Ed25519KeyPair.load_private_key(key_path)
-    kp = Ed25519KeyPair.generate()
-    kp.save_private_key(key_path)
-    return kp
+    return load_or_create_operator_key(key_path)
 
 
 def _handle_export(args: argparse.Namespace) -> int:
@@ -81,6 +75,16 @@ def _resolve_verify_pubkey(args: argparse.Namespace) -> tuple[str | None, str | 
             return None, f"Failed to read public key file {args.pubkey_file}: {exc}"
     if args.public_key is not None:
         return str(args.public_key).strip(), None
+    if bool(args.allow_self_signed):
+        return None, None
+    from raildeck.kernel.ed25519 import default_operator_key_path
+
+    default_key = default_operator_key_path()
+    if default_key.exists():
+        try:
+            return _read_pubkey_file(default_key), None
+        except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+            return None, f"Failed to read default operator key {default_key}: {exc}"
     return None, None
 
 
@@ -124,10 +128,85 @@ def _handle_verify(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _handle_replay_verify(args: argparse.Namespace) -> int:
+    from raildeck.runtime.replay_verifier import ReplayVerifyResult, replay_verify_bundle
+
+    bundle_path: Path = args.bundle
+    resolved_pub, pub_err = _resolve_verify_pubkey(args)
+    if pub_err is not None:
+        result = ReplayVerifyResult(False, "", "", {}, 0, 0, 0, 0, (pub_err,))
+    else:
+        try:
+            loaded = json.loads(bundle_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            result = ReplayVerifyResult(
+                False, "", "", {}, 0, 0, 0, 0, (f"Failed to read bundle {bundle_path}: {exc}",)
+            )
+        else:
+            try:
+                result = replay_verify_bundle(
+                    loaded,
+                    db_path=args.db,
+                    evidence_dir=args.evidence_dir,
+                    state_dir=args.state_dir,
+                    public_key_hex=resolved_pub,
+                    allow_untrusted_embedded_key=bool(args.allow_self_signed),
+                )
+            except Exception as exc:
+                result = ReplayVerifyResult(False, "", "", {}, 0, 0, 0, 0, (str(exc),))
+
+    if args.as_json:
+        print(json.dumps(result.to_dict(), indent=2))
+    elif result.ok:
+        print(
+            f"[OK] replay-verified run={result.run_id} "
+            f"outbox={result.outbox_events_verified} "
+            f"evidence={result.evidence_blobs_verified} "
+            f"checkpoints={result.checkpoints_verified} "
+            f"tool_calls={result.tool_calls_replayed} "
+            f"digest=sha256:{result.statement_digest}"
+        )
+    else:
+        print(
+            f"[FAIL] replay-verify run={result.run_id or 'unknown'} "
+            f"digest=sha256:{result.statement_digest}"
+        )
+        for err in result.errors:
+            print(f"  - {err}")
+    return 0 if result.ok else 1
+
+
 def _handle_attest_help(args: argparse.Namespace) -> int:
     parser: argparse.ArgumentParser = args._attest_parser
     parser.print_help()
     return 0
+
+
+def _add_verify_key_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--pubkey",
+        "--public-key",
+        dest="public_key",
+        default=None,
+        help="Trusted 64-hex Ed25519 public key to pin verification against.",
+    )
+    parser.add_argument(
+        "--pubkey-file",
+        type=Path,
+        default=None,
+        help="Path to trusted Ed25519 public key (64-hex text, raw 32-byte, or key JSON).",
+    )
+    parser.add_argument(
+        "--allow-self-signed",
+        action="store_true",
+        help="Explicitly allow verification against untrusted embedded publicKeyHex.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit machine-readable JSON verification output.",
+    )
 
 
 def _register_export(subparsers: Any) -> None:
@@ -155,7 +234,7 @@ def _register_export(subparsers: Any) -> None:
         "--key",
         type=Path,
         default=None,
-        help="Optional Ed25519 private key JSON path (generated with 0600 perms if missing).",
+        help="Optional Ed25519 private key JSON path (defaults to persisted operator key).",
     )
     export_p.add_argument("--base-commit", default="HEAD", help="Git base commit SHA.")
     export_p.add_argument("--diff-sha256", default="", help="Final diff SHA-256 digest.")
@@ -179,31 +258,36 @@ def _register_verify(subparsers: Any) -> None:
         help="Verify a signed .attest.json Flight Recorder bundle offline.",
     )
     verify_p.add_argument("bundle", type=Path, help="Path to .attest.json bundle file.")
-    verify_p.add_argument(
-        "--pubkey",
-        "--public-key",
-        dest="public_key",
-        default=None,
-        help="Trusted 64-hex Ed25519 public key to pin verification against.",
+    _add_verify_key_flags(verify_p)
+    verify_p.set_defaults(handler=_handle_verify)
+
+
+def _register_replay_verify(subparsers: Any) -> None:
+    rv_p: argparse.ArgumentParser = subparsers.add_parser(
+        "replay-verify",
+        help="Run 6-pillar offline pure-replay verification against SQLite, evidence, and CoW.",
     )
-    verify_p.add_argument(
-        "--pubkey-file",
+    rv_p.add_argument("bundle", type=Path, help="Path to .attest.json bundle file.")
+    rv_p.add_argument(
+        "--db",
+        type=Path,
+        default=Path(".raildeck/kernel.sqlite3"),
+        help="SQLite kernel database path (default: ./.raildeck/kernel.sqlite3).",
+    )
+    rv_p.add_argument(
+        "--evidence-dir",
+        type=Path,
+        default=Path(".raildeck/evidence"),
+        help="EvidenceStore root directory (default: ./.raildeck/evidence).",
+    )
+    rv_p.add_argument(
+        "--state-dir",
         type=Path,
         default=None,
-        help="Path to trusted Ed25519 public key (64-hex text, raw 32-byte, or key JSON).",
+        help="Raildeck state directory containing checkpoints/ (defaults to DB parent).",
     )
-    verify_p.add_argument(
-        "--allow-self-signed",
-        action="store_true",
-        help="Explicitly allow verification against untrusted embedded publicKeyHex.",
-    )
-    verify_p.add_argument(
-        "--json",
-        action="store_true",
-        dest="as_json",
-        help="Emit machine-readable JSON verification output.",
-    )
-    verify_p.set_defaults(handler=_handle_verify)
+    _add_verify_key_flags(rv_p)
+    rv_p.set_defaults(handler=_handle_replay_verify)
 
 
 def register(subparsers: Any) -> None:
@@ -215,4 +299,5 @@ def register(subparsers: Any) -> None:
     attest_sub = parser.add_subparsers(dest="attest_action", metavar="<action>")
     _register_export(attest_sub)
     _register_verify(attest_sub)
+    _register_replay_verify(attest_sub)
     parser.set_defaults(handler=_handle_attest_help, _attest_parser=parser)

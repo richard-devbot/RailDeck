@@ -49,6 +49,8 @@ _PRIO = {stage: idx for idx, stage in enumerate(STAGE_PRIORITY_ORDER)}
 _DEF_CHECKS = ("rubric_loaded", "output_contract", "evidence_integrity")
 _DEF_FIELDS = ("summary", "evidence_refs")
 _SONNET = {"12-security-threat-model", "13-compliance-checker", "06-architecture", "07-code"}
+_VAL_PREDICATES = frozenset({"raildeck.validation.v1", "raildeck.stage_validation.v1"})
+_NON_SUBSTANTIVE_KEYS = frozenset({"summary", "evidence_refs", "artifact_digest"})
 
 
 class ValidatorSecurityError(ValueError):
@@ -226,7 +228,37 @@ def _check_contract(profile: ValidatorProfile, output: Mapping[str, Any]) -> Che
         iss = tuple(f"missing_contract_field:{n}" for n in missing)
         return CheckResult("output_contract", _V.FAIL, f"Missing: {', '.join(missing)}", iss)
     return CheckResult("output_contract", _V.PASS, "All contract fields present")
-def _check_evidence(output: Mapping[str, Any], store: EvidenceStore | None) -> CheckResult:
+def _inspect_evidence_blob(
+    ev_id: str, raw: bytes, run_id: str | None
+) -> tuple[bool, list[str]]:
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return True, []
+    if not isinstance(parsed, Mapping) or "predicate_type" not in parsed:
+        return True, []
+    issues: list[str] = []
+    if run_id is not None:
+        subj = parsed.get("subject")
+        rec_run = subj.get("run_id") if isinstance(subj, Mapping) else None
+        if rec_run != run_id:
+            issues.append(f"evidence_run_mismatch:{ev_id}:expected={run_id}:got={rec_run}")
+    ptype = str(parsed.get("predicate_type") or "")
+    norm = parsed.get("normalized_result")
+    if ptype in _VAL_PREDICATES:
+        verdict_val = str(norm.get("verdict") or "").lower() if isinstance(norm, Mapping) else ""
+        if verdict_val in {"fail", "unavailable"} or verdict_val not in {"pass", "warn"}:
+            issues.append(f"evidence_validation_failed:{ev_id}:{verdict_val or 'missing'}")
+        return True, issues
+    if ptype == "raildeck.worker_attempt.v1":
+        out = norm.get("output") if isinstance(norm, Mapping) else None
+        return (isinstance(out, Mapping) and bool(out)), issues
+    return True, issues
+
+
+def _check_evidence(
+    output: Mapping[str, Any], store: EvidenceStore | None, *, run_id: str | None = None
+) -> CheckResult:
     refs, digest = output.get("evidence_refs"), str(output.get("artifact_digest") or "").strip()
     ev_ids = (
         [refs.strip()] if isinstance(refs, str) and refs.strip()
@@ -244,11 +276,22 @@ def _check_evidence(output: Mapping[str, Any], store: EvidenceStore | None) -> C
         iss = ("no_evidence_store",)
         return CheckResult("evidence_integrity", _V.UNAVAILABLE, "No store", iss, 0, None, True)
     issues: list[str] = []
+    has_substantive = False
     for ev_id in ev_ids:
         try:
-            store.get_bytes(ev_id)
+            raw = store.get_bytes(ev_id)
         except _EV_ERRS as exc:
             issues.append(f"evidence_failed:{ev_id}:{exc}")
+            continue
+        sub, blob_issues = _inspect_evidence_blob(ev_id, raw, run_id)
+        has_substantive = has_substantive or sub
+        issues.extend(blob_issues)
+    if not issues and not has_substantive:
+        has_stage_fields = any(
+            _non_empty(v) for k, v in output.items() if k not in _NON_SUBSTANTIVE_KEYS
+        )
+        if not has_stage_fields:
+            issues.append("tautological_evidence:empty_worker_attempt_only")
     if issues:
         return CheckResult("evidence_integrity", _V.FAIL, f"{len(issues)} failed", tuple(issues))
     return CheckResult("evidence_integrity", _V.PASS, f"Verified {len(ev_ids)} blob(s)")
@@ -298,7 +341,7 @@ class StageValidatorRunner:
         checks: list[CheckResult] = [
             CheckResult("rubric_loaded", _V.PASS, f"Loaded {rubric.uri}"),
             _check_contract(profile, request.builder_output),
-            _check_evidence(request.builder_output, self._evidence_store),
+            _check_evidence(request.builder_output, self._evidence_store, run_id=request.run_id),
         ]
         for check_name, argv in request.command_checks.items():
             checks.append(await _run_cmd(check_name, argv, request, self._redactor))

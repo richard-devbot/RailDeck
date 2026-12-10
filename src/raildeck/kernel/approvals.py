@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import secrets
@@ -22,11 +21,18 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.governance.paths import normalize_path
+from raildeck.kernel._approval_queries import (
+    Principal,
+    _hash_secret,
+    _row_to_approval,
+    _row_to_principal,
+    derive_latest_verdict_in_tx,
+    derive_run_builders_in_tx,
+)
 from raildeck.kernel.db import (
     KernelDatabase,
     dt_to_iso,
     ensure_utc,
-    iso_to_dt,
     json_dumps_canonical,
 )
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
@@ -34,11 +40,6 @@ from raildeck.kernel.trust import sign_approval_record
 
 if TYPE_CHECKING:
     from raildeck.kernel.ed25519 import Ed25519KeyPair
-
-_SCRYPT_N = 2**14
-_SCRYPT_R = 8
-_SCRYPT_P = 1
-_SCRYPT_DKLEN = 32
 
 
 class ApprovalError(PermissionError):
@@ -68,17 +69,6 @@ class PrincipalCreate:
 
 
 @dataclass(frozen=True)
-class Principal:
-    """Public principal identity (never exposes scrypt salt or hash)."""
-
-    principal_id: str
-    display_name: str
-    roles: tuple[str, ...]
-    created_at: datetime
-    active: bool = True
-
-
-@dataclass(frozen=True)
 class ApprovalRequest:
     """Authenticated human/adjudicator gate approval submission."""
 
@@ -94,7 +84,7 @@ class ApprovalRequest:
     builder_principal_id: str | None = None
     verdict: ValidationVerdict | None = None
     now: datetime | None = None
-    require_verdict: bool = False
+    require_verdict: bool = True
 
 
 @dataclass(frozen=True)
@@ -105,48 +95,6 @@ class ApprovalCheck:
     gate_id: str
     artifact_digest: str
     now: datetime | None = None
-
-
-def _hash_secret(secret: str, salt: bytes) -> str:
-    digest = hashlib.scrypt(
-        secret.encode("utf-8"),
-        salt=salt,
-        n=_SCRYPT_N,
-        r=_SCRYPT_R,
-        p=_SCRYPT_P,
-        dklen=_SCRYPT_DKLEN,
-    )
-    return digest.hex()
-
-
-def _row_to_principal(row: sqlite3.Row) -> Principal:
-    roles = json.loads(str(row["roles_json"]))
-    return Principal(
-        principal_id=str(row["principal_id"]),
-        display_name=str(row["display_name"]),
-        roles=tuple(str(r) for r in roles),
-        created_at=iso_to_dt(str(row["created_at"])),
-        active=bool(int(row["active"])),
-    )
-
-
-def _row_to_approval(row: sqlite3.Row) -> Approval:
-    decision_raw = str(row["decision"])
-    decision: Literal["approved", "rejected"] = (
-        "approved" if decision_raw == "approved" else "rejected"
-    )
-    return Approval(
-        approval_id=str(row["approval_id"]),
-        run_id=str(row["run_id"]),
-        gate_id=str(row["gate_id"]),
-        principal_id=str(row["principal_id"]),
-        role=str(row["role"]),
-        artifact_digest=str(row["artifact_digest"]),
-        decision=decision,
-        reason=str(row["reason"]),
-        created_at=iso_to_dt(str(row["created_at"])),
-        expires_at=iso_to_dt(str(row["expires_at"])),
-    )
 
 
 class ApprovalStoreOptions(TypedDict, total=False):
@@ -248,95 +196,24 @@ class ApprovalStore:
         return _row_to_principal(row)
 
     def derive_run_builders(self, run_id: str) -> frozenset[str]:
-        """Derive all builder principals for `run_id` from SQLite tasks & outbox history."""
-        builders: set[str] = set()
-        task_rows = self._db.query_all(
-            "SELECT lease_owner FROM tasks "
-            "WHERE run_id = ? AND role = 'builder' "
-            "AND lease_owner IS NOT NULL AND lease_owner != ''",
-            (run_id,),
-        )
-        for row in task_rows:
-            builders.add(str(row["lease_owner"]))
-        outbox_rows = self._db.query_all(
-            "SELECT o.actor, o.payload_json FROM outbox AS o "
-            "JOIN tasks AS t ON t.task_id = o.task_id "
-            "WHERE o.run_id = ? AND t.role = 'builder' AND o.event_type = 'task.leased'",
-            (run_id,),
-        )
-        for row in outbox_rows:
-            actor = str(row["actor"] or "").strip()
-            if actor:
-                builders.add(actor)
-            try:
-                payload = json.loads(str(row["payload_json"]))
-            except ValueError:
-                payload = {}
-            if isinstance(payload, dict):
-                owner = payload.get("lease_owner")
-                if isinstance(owner, str) and owner.strip():
-                    builders.add(owner.strip())
-        return frozenset(builders)
+        """Derive all builder principals for `run_id` from tasks, outbox, & inbox history."""
+        with self._db.transaction() as conn:
+            return derive_run_builders_in_tx(conn, run_id)
 
     def derive_latest_verdict(
         self, run_id: str, *, stage: str | None = None
     ) -> ValidationVerdict | None:
         """Derive fail-dominant latest validation verdict for `run_id` (optionally stage-scoped)."""
-        clean_stage = stage.strip() if isinstance(stage, str) and stage.strip() else None
-        run_wide = clean_stage is None or clean_stage.lower() in {"review", "release"}
-        if not run_wide and clean_stage is not None:
-            failed_row = self._db.query_one(
-                "SELECT 1 FROM tasks WHERE run_id = ? AND stage = ? AND state = 'failed' LIMIT 1",
-                (run_id, clean_stage),
-            )
-            if failed_row is not None:
-                return ValidationVerdict.FAIL
-            rows = self._db.query_all(
-                "SELECT a.task_id, a.verdict FROM attempts AS a "
-                "JOIN tasks AS t ON t.task_id = a.task_id "
-                "WHERE a.run_id = ? AND t.stage = ? "
-                "ORDER BY a.started_at ASC, a.rowid ASC",
-                (run_id, clean_stage),
-            )
-        else:
-            failed_row = self._db.query_one(
-                "SELECT 1 FROM tasks WHERE run_id = ? AND state = 'failed' LIMIT 1",
-                (run_id,),
-            )
-            if failed_row is not None:
-                return ValidationVerdict.FAIL
-            rows = self._db.query_all(
-                "SELECT task_id, verdict FROM attempts WHERE run_id = ? "
-                "ORDER BY started_at ASC, rowid ASC",
-                (run_id,),
-            )
-        if not rows:
-            return None
-        latest_by_task: dict[str, ValidationVerdict] = {}
-        for row in rows:
-            raw_v = row["verdict"]
-            latest_by_task[str(row["task_id"])] = (
-                ValidationVerdict.UNAVAILABLE
-                if raw_v is None or not str(raw_v).strip()
-                else ValidationVerdict(str(raw_v))
-            )
-        return ValidationVerdict.combine(list(latest_by_task.values()))
+        with self._db.transaction() as conn:
+            return derive_latest_verdict_in_tx(conn, run_id, stage=stage)
 
-    def record_approval(self, request: ApprovalRequest) -> Approval:
-        """Authenticate principal, enforce cross-gate SoD & policy, and persist approval."""
-        principal = self.authenticate(request.principal_id, request.secret)
-        if principal is None:
-            raise PrincipalAuthError(f"Authentication failed for principal {request.principal_id}")
-        server_builders = self.derive_run_builders(request.run_id)
-        server_verdict = self.derive_latest_verdict(request.run_id, stage=request.policy.stage)
-        self._validate_request_policy(
-            principal,
-            request,
-            server_builders=server_builders,
-            server_verdict=server_verdict,
-        )
-        created_at = ensure_utc(self._clock() if request.now is None else request.now)
-        expires_at = created_at + timedelta(seconds=request.ttl_seconds)
+    def _sign_and_persist_approval(
+        self,
+        conn: sqlite3.Connection,
+        request: ApprovalRequest,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> Approval:
         approval_id = f"apr_{secrets.token_hex(12)}"
         created_iso, expires_iso = dt_to_iso(created_at), dt_to_iso(expires_at)
         op_key_id, op_sig_hex = sign_approval_record(
@@ -349,49 +226,67 @@ class ApprovalStore:
             },
             operator_key=self._operator_key,
         )
+        conn.execute(
+            "INSERT INTO approvals (approval_id, run_id, gate_id, principal_id, role, "
+            "artifact_digest, decision, reason, created_at, expires_at, operator_key_id, "
+            "operator_sig_hex) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                approval_id, request.run_id, request.policy.gate_id, request.principal_id,
+                request.role, request.artifact_digest, request.decision, request.reason,
+                created_iso, expires_iso, op_key_id, op_sig_hex,
+            ),
+        )
+        self._outbox.append(
+            OutboxEventInput(
+                run_id=request.run_id,
+                event_type="approval.recorded",
+                actor=request.principal_id,
+                payload={
+                    "approval_id": approval_id, "gate_id": request.policy.gate_id,
+                    "role": request.role, "decision": request.decision,
+                    "artifact_digest": request.artifact_digest,
+                    "distinct_from_gates": list(request.policy.distinct_from_gates),
+                },
+            ),
+        )
+        return Approval(
+            approval_id=approval_id, run_id=request.run_id, gate_id=request.policy.gate_id,
+            principal_id=request.principal_id, role=request.role,
+            artifact_digest=request.artifact_digest, decision=request.decision,
+            reason=request.reason, created_at=created_at, expires_at=expires_at,
+        )
+
+    def record_approval(self, request: ApprovalRequest) -> Approval:
+        """Authenticate principal, enforce atomic SoD & policy in BEGIN IMMEDIATE, and persist."""
+        principal = self.authenticate(request.principal_id, request.secret)
+        if principal is None:
+            raise PrincipalAuthError(f"Authentication failed for principal {request.principal_id}")
 
         with self._db.transaction() as conn:
+            p_row = conn.execute(
+                "SELECT principal_id, display_name, roles_json, created_at, active "
+                "FROM principals WHERE principal_id = ?",
+                (request.principal_id,),
+            ).fetchone()
+            if p_row is None or not bool(int(p_row["active"])):
+                raise PrincipalAuthError(
+                    f"Principal {request.principal_id} is inactive or missing",
+                )
+            fresh_principal = _row_to_principal(p_row)
+            server_builders = derive_run_builders_in_tx(conn, request.run_id)
+            server_verdict = derive_latest_verdict_in_tx(
+                conn, request.run_id, stage=request.policy.stage
+            )
+            self._validate_request_policy(
+                fresh_principal,
+                request,
+                server_builders=server_builders,
+                server_verdict=server_verdict,
+            )
             self._enforce_cross_gate_sod(conn, request)
-            conn.execute(
-                """
-                INSERT INTO approvals (
-                    approval_id, run_id, gate_id, principal_id, role, artifact_digest,
-                    decision, reason, created_at, expires_at, operator_key_id, operator_sig_hex
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    approval_id, request.run_id, request.policy.gate_id, request.principal_id,
-                    request.role, request.artifact_digest, request.decision, request.reason,
-                    created_iso, expires_iso, op_key_id, op_sig_hex,
-                ),
-            )
-            self._outbox.append(
-                OutboxEventInput(
-                    run_id=request.run_id,
-                    event_type="approval.recorded",
-                    actor=request.principal_id,
-                    payload={
-                        "approval_id": approval_id,
-                        "gate_id": request.policy.gate_id,
-                        "role": request.role,
-                        "decision": request.decision,
-                        "artifact_digest": request.artifact_digest,
-                        "distinct_from_gates": list(request.policy.distinct_from_gates),
-                    },
-                ),
-            )
-        return Approval(
-            approval_id=approval_id,
-            run_id=request.run_id,
-            gate_id=request.policy.gate_id,
-            principal_id=request.principal_id,
-            role=request.role,
-            artifact_digest=request.artifact_digest,
-            decision=request.decision,
-            reason=request.reason,
-            created_at=created_at,
-            expires_at=expires_at,
-        )
+            created_at = ensure_utc(self._clock() if request.now is None else request.now)
+            expires_at = created_at + timedelta(seconds=request.ttl_seconds)
+            return self._sign_and_persist_approval(conn, request, created_at, expires_at)
 
     @staticmethod
     def _validate_request_policy(
@@ -536,7 +431,8 @@ class ApprovalStore:
                 )
             conn.execute(
                 "UPDATE tasks SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
-                "revision = revision + 1, updated_at = ? WHERE task_id = ?",
+                "suspension_kind = 'approval_gate', revision = revision + 1, updated_at = ? "
+                "WHERE task_id = ?",
                 (TaskState.INPUT_REQUIRED.value, now_iso, task_id),
             )
             self._outbox.append(
@@ -545,7 +441,11 @@ class ApprovalStore:
                     task_id=task_id,
                     event_type="approval.input_required",
                     actor="kernel",
-                    payload={"gate_id": gate_id, "reason": reason},
+                    payload={
+                        "gate_id": gate_id,
+                        "reason": reason,
+                        "suspension_kind": "approval_gate",
+                    },
                 ),
             )
         return TaskState.INPUT_REQUIRED
@@ -564,3 +464,17 @@ class ApprovalStore:
                 (run_id, gate_id),
             )
         return [_row_to_approval(row) for row in rows]
+
+
+__all__ = [
+    "ApprovalCheck",
+    "ApprovalError",
+    "ApprovalInvalidError",
+    "ApprovalRequest",
+    "ApprovalStore",
+    "ApprovalStoreOptions",
+    "Principal",
+    "PrincipalAuthError",
+    "PrincipalCreate",
+    "SeparationOfDutiesError",
+]

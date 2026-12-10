@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import secrets
-import shutil
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -35,6 +34,7 @@ from raildeck.kernel.tasks import RunNotFoundError, TaskStore
 from raildeck.runtime.checkpoints.cow import (
     FileDiffEntry,
     SymlinkEscapeError,
+    _rmtree_readonly,
     compute_tree_digest,
     create_cow_snapshot,
     diff_trees,
@@ -312,7 +312,7 @@ class CheckpointGraph:
         metadata = dict(options.get("metadata") or {})
         checkpoint_id = f"chk_{secrets.token_hex(8)}"
         snap_dir = self.snapshots_dir / checkpoint_id
-        snap = create_cow_snapshot(workspace_dir, snap_dir)
+        snap = create_cow_snapshot(workspace_dir, snap_dir, readonly=True)
         if snap.git_tree_oid:
             metadata.setdefault("git_tree_oid", snap.git_tree_oid)
         meta_json = canonical_json_bytes(metadata).decode("utf-8")
@@ -331,7 +331,7 @@ class CheckpointGraph:
                     ),
                 )
         except BaseException:
-            shutil.rmtree(snap_dir, ignore_errors=True)
+            _rmtree_readonly(snap_dir)
             raise
         return self.get_checkpoint(checkpoint_id)
 
@@ -404,19 +404,32 @@ class CheckpointGraph:
             files = tuple(sorted(list_tree_files(snap_path).keys()))
         except (OSError, SymlinkEscapeError) as exc:
             return CheckpointInspection(node, False, "", (), (), node.parent_id, str(exc))
+        verified = computed == node.tree_digest
+        err = None if verified else f"Digest mismatch: expected {node.tree_digest}, got {computed}"
+        if not verified:
+            return CheckpointInspection(node, False, computed, files, (), node.parent_id, err)
         parent_path: Path | None = None
         if node.parent_id is not None:
             candidate = Path(self.get_checkpoint(node.parent_id).snapshot_path)
             if candidate.is_dir():
                 parent_path = candidate
         diffs = tuple(diff_trees(parent_path, snap_path))
-        verified = computed == node.tree_digest
-        err = None if verified else f"Digest mismatch: expected {node.tree_digest}, got {computed}"
-        return CheckpointInspection(node, verified, computed, files, diffs, node.parent_id, err)
+        return CheckpointInspection(node, True, computed, files, diffs, node.parent_id, None)
 
-    def read_checkpoint_file(self, checkpoint_id: str, rel_path: str) -> str:
-        """Safely read UTF-8 text of a file inside an immutable checkpoint snapshot."""
-        snap_root = Path(self.get_checkpoint(checkpoint_id).snapshot_path).resolve()
+    def read_checkpoint_file(
+        self, checkpoint_id: str, rel_path: str, *, verify: bool = True
+    ) -> str:
+        """Safely read UTF-8 text of a file inside a verified immutable checkpoint snapshot."""
+        if verify:
+            insp = self.inspect_checkpoint(checkpoint_id)
+            if not insp.verified:
+                raise CheckpointIntegrityError(
+                    insp.error or f"Checkpoint {checkpoint_id} failed SHA-256 verification"
+                )
+            node = insp.node
+        else:
+            node = self.get_checkpoint(checkpoint_id)
+        snap_root = Path(node.snapshot_path).resolve()
         target = (snap_root / rel_path).resolve()
         if not target.is_relative_to(snap_root):
             raise SymlinkEscapeError(f"Path {rel_path!r} escapes checkpoint root {snap_root}")
@@ -443,7 +456,7 @@ class CheckpointGraph:
             )
         node = inspection.node
         fork_dir = Path(raw_fork_dir).resolve()
-        snap = create_cow_snapshot(Path(node.snapshot_path), fork_dir)
+        snap = create_cow_snapshot(Path(node.snapshot_path), fork_dir, readonly=False)
         whisper, model_hint = str(options.get("whisper", "")).strip(), str(
             options.get("model_hint", "")
         ).strip()
@@ -463,7 +476,7 @@ class CheckpointGraph:
                     ),
                 )
         except BaseException:
-            shutil.rmtree(fork_dir, ignore_errors=True)
+            _rmtree_readonly(fork_dir)
             raise
         return ForkResult(
             fork_id, node.checkpoint_id, node.run_id, new_run_id, str(fork_dir),

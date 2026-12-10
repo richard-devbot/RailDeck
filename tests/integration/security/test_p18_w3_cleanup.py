@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from raildeck.contracts import GatePolicy, Run
+from raildeck.contracts import GatePolicy, Run, ValidationVerdict
 from raildeck.kernel.approvals import ApprovalRequest, ApprovalStore, PrincipalCreate
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 from raildeck.kernel.tasks import TaskStore
@@ -119,6 +119,7 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
                 artifact_digest="sha256:plan-digest",
                 decision="approved",
                 reason="Verified plan",
+                verdict=ValidationVerdict.PASS,
             )
         )
         outbox.append(

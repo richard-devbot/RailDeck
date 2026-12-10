@@ -6,8 +6,8 @@ import ast
 import asyncio
 import copy
 import os
-import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -15,9 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from raildeck.governance.secrets import DEFAULT_ENV_ALLOWLIST
+from raildeck.runtime._diff_utils import (
+    is_safe_diff_rel_path,
+    parse_unified_diff_hunks,
+    validate_safe_rel_path,
+)
 from raildeck.runtime.process_tree import ProcessEnvSpec, run_process_tree
 
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _IGNORED_COPY_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".venv", ".raildeck"})
 _TEST_FILE_PARTS = frozenset({"tests", "test"})
 
@@ -58,12 +62,8 @@ class MutantSpec:
     def to_dict(self) -> dict[str, Any]:
         """Serialize mutant metadata to a JSON-safe dictionary."""
         return {
-            "mutant_id": self.mutant_id,
-            "rel_path": self.rel_path,
-            "lineno": self.lineno,
-            "col_offset": self.col_offset,
-            "kind": self.kind,
-            "description": self.description,
+            "mutant_id": self.mutant_id, "rel_path": self.rel_path, "lineno": self.lineno,
+            "col_offset": self.col_offset, "kind": self.kind, "description": self.description,
         }
 
 
@@ -81,12 +81,9 @@ class MutantOutcome:
     def to_dict(self) -> dict[str, Any]:
         """Serialize outcome to a JSON-safe dictionary."""
         return {
-            "mutant": self.mutant.to_dict(),
-            "killed": self.killed,
-            "timed_out": self.timed_out,
-            "returncode": self.returncode,
-            "elapsed_ms": self.elapsed_ms,
-            "error": self.error,
+            "mutant": self.mutant.to_dict(), "killed": self.killed,
+            "timed_out": self.timed_out, "returncode": self.returncode,
+            "elapsed_ms": self.elapsed_ms, "error": self.error,
         }
 
 
@@ -129,13 +126,9 @@ class MutationScore:
     def to_dict(self) -> dict[str, Any]:
         """Serialize score and details to a JSON-safe dictionary."""
         return {
-            "total_mutants": self.total_mutants,
-            "killed": self.killed,
-            "survived": self.survived,
-            "score_ratio": round(self.score_ratio, 4),
-            "threshold": self.threshold,
-            "passed": self.passed,
-            "skipped_reason": self.skipped_reason,
+            "total_mutants": self.total_mutants, "killed": self.killed, "survived": self.survived,
+            "score_ratio": round(self.score_ratio, 4), "threshold": self.threshold,
+            "passed": self.passed, "skipped_reason": self.skipped_reason,
             "details": [item.to_dict() for item in self.details],
         }
 
@@ -148,33 +141,40 @@ class _GeneratedMutant:
 
 def parse_unified_diff_lines(diff_text: str) -> dict[str, set[int]]:
     """Parse unified diff hunks into `{posix_rel_path: {changed_new_line_numbers}}`."""
-    changed: dict[str, set[int]] = {}
-    current_file: str | None = None
-    for line in diff_text.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            if target == "/dev/null":
-                current_file = None
-            else:
-                current_file = target[2:] if target.startswith("b/") else target
-                changed.setdefault(current_file, set())
-            continue
-        if current_file is None:
-            continue
-        match = _HUNK_RE.match(line)
-        if match is None:
-            continue
-        start = int(match.group(1))
-        count = 1 if match.group(2) is None else int(match.group(2))
-        if count > 0:
-            changed[current_file].update(range(start, start + count))
-    return {path: lines for path, lines in changed.items() if lines}
+    _, _, parsed = parse_unified_diff_hunks(diff_text)
+    return {
+        rel_path: lines
+        for rel_path, lines in parsed.items()
+        if lines and is_safe_diff_rel_path(rel_path)
+    }
 
 
 def _is_test_python_file(rel_path: str) -> bool:
     parts = Path(rel_path).parts
     name = Path(rel_path).name
     return any(part in _TEST_FILE_PARTS for part in parts) or name.startswith("test_")
+
+
+def _is_safe_regular_workspace_file(workspace_root: Path, rel_path: str) -> Path | None:
+    if not is_safe_diff_rel_path(rel_path):
+        return None
+    try:
+        safe_rel = validate_safe_rel_path(rel_path, workspace_root, reject_symlinks=True)
+    except ValueError:
+        return None
+    full_path = workspace_root / safe_rel
+    if full_path.is_symlink():
+        return None
+    try:
+        st = os.lstat(full_path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    resolved = full_path.resolve()
+    if not resolved.is_relative_to(workspace_root):
+        return None
+    return resolved
 
 
 async def discover_changed_python_lines(
@@ -185,23 +185,26 @@ async def discover_changed_python_lines(
 ) -> dict[str, set[int]]:
     """Discover changed & newly added Python source line ranges via `git diff` + untracked."""
     changed: dict[str, set[int]] = {}
-    if not (workspace / ".git").exists():
+    ws_root = workspace.resolve()
+    if not (ws_root / ".git").exists():
         return changed
     diff_proc = await run_process_tree(
         ("git", "diff", "--unified=0", "--no-color", base_ref),
-        cwd=workspace,
+        cwd=ws_root,
         timeout_seconds=15.0,
     )
     if diff_proc.returncode == 0:
         for rel_path, lines in parse_unified_diff_lines(diff_proc.stdout).items():
-            if rel_path.endswith(".py") and (
-                include_test_files or not _is_test_python_file(rel_path)
-            ):
+            if not rel_path.endswith(".py"):
+                continue
+            if not include_test_files and _is_test_python_file(rel_path):
+                continue
+            if _is_safe_regular_workspace_file(ws_root, rel_path) is not None:
                 changed[rel_path] = lines
 
     untracked_proc = await run_process_tree(
         ("git", "ls-files", "--others", "--exclude-standard"),
-        cwd=workspace,
+        cwd=ws_root,
         timeout_seconds=15.0,
     )
     if untracked_proc.returncode == 0:
@@ -211,8 +214,8 @@ async def discover_changed_python_lines(
                 continue
             if not include_test_files and _is_test_python_file(rel_path):
                 continue
-            full_path = workspace / rel_path
-            if full_path.is_file():
+            full_path = _is_safe_regular_workspace_file(ws_root, rel_path)
+            if full_path is not None:
                 line_count = len(full_path.read_text(encoding="utf-8").splitlines())
                 if line_count > 0:
                     changed.setdefault(rel_path, set()).update(range(1, line_count + 1))
@@ -377,11 +380,32 @@ def generate_diff_mutants(
     return mutants
 
 
+def _validate_workspace_symlinks(src_root: Path) -> None:
+    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in _IGNORED_COPY_DIRS]
+        cur = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            entry = cur / name
+            if not entry.is_symlink():
+                continue
+            try:
+                resolved = entry.resolve()
+            except (OSError, RuntimeError) as exc:
+                rel = entry.relative_to(src_root).as_posix()
+                raise ValueError(f"Unresolvable symlink in workspace: {rel!r}") from exc
+            if not resolved.is_relative_to(src_root):
+                rel = entry.relative_to(src_root).as_posix()
+                raise ValueError(f"Symlink escapes workspace root: {rel!r}")
+
+
 def _copy_isolated_workspace(src: Path, dst: Path) -> None:
+    src_root = src.resolve()
+    _validate_workspace_symlinks(src_root)
+
     def _ignore(_directory: str, names: list[str]) -> set[str]:
         return {name for name in names if name in _IGNORED_COPY_DIRS}
 
-    shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
+    shutil.copytree(src_root, dst, symlinks=True, ignore=_ignore, dirs_exist_ok=True)
 
 
 def _build_mutant_env(
@@ -412,48 +436,31 @@ def _clear_pycache_for(file_path: Path) -> None:
 
 
 async def _evaluate_single_mutant(
-    isolated_dir: Path,
-    item: _GeneratedMutant,
-    config: MutationOracleConfig,
-    env_spec: ProcessEnvSpec,
+    isolated_dir: Path, item: _GeneratedMutant,
+    config: MutationOracleConfig, env_spec: ProcessEnvSpec,
 ) -> MutantOutcome:
-    target = (isolated_dir / item.spec.rel_path).resolve()
-    if not target.is_relative_to(isolated_dir.resolve()):
+    target = _is_safe_regular_workspace_file(isolated_dir.resolve(), item.spec.rel_path)
+    if target is None:
         return MutantOutcome(
-            mutant=item.spec,
-            killed=False,
-            timed_out=False,
-            returncode=None,
-            elapsed_ms=0,
-            error="Target path escaped isolated mutation directory",
+            item.spec, False, False, None, 0, "Target path escaped isolated mutation directory"
         )
     original_bytes = target.read_bytes()
     try:
         target.write_text(item.mutated_source, encoding="utf-8")
         _clear_pycache_for(target)
         proc = await run_process_tree(
-            config.test_command,
-            cwd=isolated_dir,
-            env=env_spec,
+            config.test_command, cwd=isolated_dir, env=env_spec,
             timeout_seconds=config.timeout_seconds,
         )
     finally:
         target.write_bytes(original_bytes)
         _clear_pycache_for(target)
     killed = proc.timed_out or proc.returncode != 0
-    return MutantOutcome(
-        mutant=item.spec,
-        killed=killed,
-        timed_out=proc.timed_out,
-        returncode=proc.returncode,
-        elapsed_ms=proc.elapsed_ms,
-    )
+    return MutantOutcome(item.spec, killed, proc.timed_out, proc.returncode, proc.elapsed_ms)
 
 
 async def run_diff_mutation_oracle(
-    workspace: Path | str,
-    config: MutationOracleConfig,
-    *,
+    workspace: Path | str, config: MutationOracleConfig, *,
     changed_lines: Mapping[str, Collection[int]] | None = None,
 ) -> MutationScore:
     """Run diff-scoped AST mutation testing in an isolated copy; never mutates `workspace`."""
@@ -462,9 +469,7 @@ async def run_diff_mutation_oracle(
         changed_lines
         if changed_lines is not None
         else await discover_changed_python_lines(
-            ws,
-            base_ref=config.base_ref,
-            include_test_files=config.include_test_files,
+            ws, base_ref=config.base_ref, include_test_files=config.include_test_files,
         )
     )
     generated: list[_GeneratedMutant] = []
@@ -472,32 +477,23 @@ async def run_diff_mutation_oracle(
     for rel_path in sorted(line_map):
         if remaining <= 0:
             break
-        if not rel_path.endswith(".py"):
+        if not rel_path.endswith(".py") or (
+            not config.include_test_files and _is_test_python_file(rel_path)
+        ):
             continue
-        if not config.include_test_files and _is_test_python_file(rel_path):
-            continue
-        full_path = (ws / rel_path).resolve()
-        if not full_path.is_relative_to(ws) or not full_path.is_file():
+        full_path = _is_safe_regular_workspace_file(ws, rel_path)
+        if full_path is None:
             continue
         source = full_path.read_text(encoding="utf-8")
         file_mutants = generate_diff_mutants(
-            source,
-            rel_path,
-            line_map[rel_path],
-            mutant_count=remaining,
+            source, rel_path, line_map[rel_path], mutant_count=remaining,
         )
         generated.extend(file_mutants)
         remaining -= len(file_mutants)
 
     if not generated:
         return MutationScore(
-            total_mutants=0,
-            killed=0,
-            survived=0,
-            score_ratio=0.0,
-            threshold=config.threshold,
-            passed=False,
-            skipped_reason="no_executable_mutants_in_diff",
+            0, 0, 0, 0.0, config.threshold, False, (), "no_executable_mutants_in_diff"
         )
 
     outcomes: list[MutantOutcome] = []
@@ -510,26 +506,15 @@ async def run_diff_mutation_oracle(
 
     total = len(outcomes)
     killed = sum(1 for item in outcomes if item.killed)
-    survived = total - killed
     ratio = killed / total if total > 0 else 0.0
     return MutationScore(
-        total_mutants=total,
-        killed=killed,
-        survived=survived,
-        score_ratio=ratio,
-        threshold=config.threshold,
-        passed=total > 0 and ratio >= config.threshold,
-        details=tuple(outcomes),
+        total, killed, total - killed, ratio, config.threshold,
+        total > 0 and ratio >= config.threshold, tuple(outcomes),
     )
 
 
 __all__ = [
-    "MutantOutcome",
-    "MutantSpec",
-    "MutationOracleConfig",
-    "MutationScore",
-    "discover_changed_python_lines",
-    "generate_diff_mutants",
-    "parse_unified_diff_lines",
-    "run_diff_mutation_oracle",
+    "MutantOutcome", "MutantSpec", "MutationOracleConfig", "MutationScore",
+    "discover_changed_python_lines", "generate_diff_mutants",
+    "parse_unified_diff_lines", "run_diff_mutation_oracle",
 ]

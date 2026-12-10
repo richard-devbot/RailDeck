@@ -183,11 +183,12 @@ class DeliveryBudgeter:
         partial_observation: str | bytes,
         *,
         budget_bytes: int | None = None,
+        run_id: str | None = None,
     ) -> DeliveryPage:
         """Budget partial_observation after reserving failure envelope bytes so errors stay full."""
         budget = self._resolve_budget(budget_bytes)
         raw = _payload_to_bytes(partial_observation)
-        evidence_id = self._store.put_bytes(raw)
+        evidence_id = self._store.put_bytes(raw, run_id=run_id)
         resource_link = f"raildeck://evidence/{evidence_id}"
 
         direct_content: dict[str, Any] = {

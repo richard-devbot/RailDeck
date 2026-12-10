@@ -77,7 +77,9 @@ def _handle_inspect(args: argparse.Namespace) -> int:
         with CheckpointGraph(state_dir) as graph:
             insp = graph.inspect_checkpoint(args.checkpoint_id)
             file_content = (
-                graph.read_checkpoint_file(args.checkpoint_id, args.file) if args.file else None
+                graph.read_checkpoint_file(args.checkpoint_id, args.file, verify=False)
+                if (args.file and insp.verified)
+                else None
             )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -95,6 +97,8 @@ def _handle_inspect(args: argparse.Namespace) -> int:
     ]
     if file_content is not None:
         lines.append(f"--- {args.file} ---\n{file_content}")
+    elif args.file and not insp.verified:
+        lines.append(f"Refused to read --file {args.file!r}: checkpoint failed integrity check.")
     _emit_output(payload, as_json=bool(args.as_json), lines=lines)
     return 0 if insp.verified else 1
 

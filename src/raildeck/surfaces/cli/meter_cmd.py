@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -36,30 +37,46 @@ def _handle_summary(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_ledger_admission_state(db_path: Path, now_utc: Any) -> tuple[Any, int]:
+    from raildeck.kernel.metering import ClockRollbackError, MeteringLedger
+
+    month_start = now_utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    with MeteringLedger(db_path) as ledger:
+        high_water = ledger.high_water_utc()
+        monthly_runs_used = ledger.count_distinct_runs(since_utc=month_start)
+        # Keep pre-existing high_water so evaluate_admission emits clock_rollback_detected.
+        with contextlib.suppress(ClockRollbackError):
+            ledger.advance_clock(now_utc)
+    return high_water, monthly_runs_used
+
+
 def _handle_verify(args: argparse.Namespace) -> int:
+    from raildeck.contracts import utc_now
     from raildeck.kernel.entitlements import (
         AdmissionRequest,
         EntitlementVerifyOptions,
         evaluate_admission,
         load_public_key_bytes,
     )
-    from raildeck.kernel.metering import MeteringLedger
 
     try:
         token_text = Path(args.token_file).read_text(encoding="utf-8").strip()
         pubkey_bytes = load_public_key_bytes(args.pubkey)
+        now_utc = utc_now()
         high_water = None
+        monthly_runs_used: int | None = None
         if args.db is not None:
             db_path = Path(args.db)
             if not db_path.exists():
                 print(f"error: metering database not found: {db_path}", file=sys.stderr)
                 return 1
-            with MeteringLedger(db_path) as ledger:
-                high_water = ledger.high_water_utc()
+            high_water, monthly_runs_used = _read_ledger_admission_state(db_path, now_utc)
         request = AdmissionRequest(
             mode=args.mode,
             required_feature=args.feature,
+            monthly_runs_used=monthly_runs_used,
             options=EntitlementVerifyOptions(
+                now_utc=now_utc,
                 revoked_jtis=frozenset(args.revoked_jti or ()),
                 ledger_high_water_utc=high_water,
             ),

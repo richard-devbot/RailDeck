@@ -35,6 +35,7 @@ from raildeck.contracts import (
     Task,
     TaskState,
     ToolEffect,
+    ValidationVerdict,
     sha256_hex,
     utc_now,
 )
@@ -391,6 +392,7 @@ def _seed_rejected_then_approved_g2_and_g3(
                 decision=decision,
                 reason=reason,
                 builder_principal_id="builder-1",
+                verdict=ValidationVerdict.PASS,
             )
         )
     approvals.record_approval(
@@ -402,6 +404,7 @@ def _seed_rejected_then_approved_g2_and_g3(
             role="release_manager",
             artifact_digest=digest,
             builder_principal_id="builder-1",
+            verdict=ValidationVerdict.PASS,
         )
     )
     with pytest.raises((ApprovalInvalidError, SeparationOfDutiesError)):
@@ -418,6 +421,7 @@ def _seed_rejected_then_approved_g2_and_g3(
             artifact_digest=digest,
             decision="approved",
             builder_principal_id="builder-1",
+            verdict=ValidationVerdict.PASS,
         )
     )
 

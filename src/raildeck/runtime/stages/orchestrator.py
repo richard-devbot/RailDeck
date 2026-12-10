@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import (
+    Approval,
     AutonomyLevel,
     BudgetCeiling,
     EvidenceAuthority,
@@ -24,8 +25,10 @@ from raildeck.kernel.approvals import ApprovalError
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
+from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 from raildeck.kernel.tasks import TaskStore
 from raildeck.profiles.loader import expand_dag_to_tasks
+from raildeck.runtime.checkpoints.graph import CheckpointGraph
 from raildeck.runtime.dag_scheduler import DagScheduler, SchedulerRunResult, ValidationBuilder
 from raildeck.runtime.stages.context_packer import StageContext, StageContextPacker
 from raildeck.runtime.stages.release import (
@@ -34,6 +37,8 @@ from raildeck.runtime.stages.release import (
     ReleaseRequest,
 )
 from raildeck.runtime.worker import StepExecutor, StepResult, WorkerStepContext
+
+ReleaseRequestFactory = Callable[[str], ReleaseRequest]
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,8 @@ class OrchestratorDeps:
     context_packer: StageContextPacker
     scheduler: DagScheduler
     release_executor: ReleaseExecutor
+    checkpoint_graph: CheckpointGraph | None = None
+    release_request_factory: ReleaseRequestFactory | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,7 @@ class _StageGatedExecutor:
                 summary=f"Stage {task.stage} suspended: open blocking DoR decision question(s)",
                 succeeded=False,
                 requires_input=True,
+                suspension_kind="dor_blocked",
             )
 
         stage_ctx = self._orchestrator.pack_stage_context(run_id, task)
@@ -130,18 +138,33 @@ class _StageGatedExecutor:
         if callable(hook):
             hook(task.task_id, stage_ctx)
 
-        if task.stage == "09-deployment" and self._release_request is not None:
-            return self._execute_release()
+        if task.stage == "09-deployment":
+            req = self._release_request or self._orchestrator.build_release_request(run_id)
+            if req is not None:
+                result = self._execute_release(req)
+                if result.succeeded:
+                    self._orchestrator.record_stage_checkpoint(ctx)
+                return result
+            try:
+                self._orchestrator.verify_deployment_gates(run_id)
+            except ApprovalError as exc:
+                return StepResult(
+                    summary=f"Stage 09-deployment blocked: {exc}",
+                    succeeded=False,
+                    error=str(exc),
+                    requires_input=True,
+                    suspension_kind="approval_gate",
+                )
 
         result = await self._inner.execute(ctx)
         if result.succeeded:
             self._seal_stage_output(run_id, task, result)
+            self._orchestrator.record_stage_checkpoint(ctx)
         return result
 
-    def _execute_release(self) -> StepResult:
-        assert self._release_request is not None
+    def _execute_release(self, request: ReleaseRequest) -> StepResult:
         try:
-            receipt, bundle = self._orchestrator.execute_release(self._release_request)
+            receipt, bundle = self._orchestrator.execute_release(request)
         except (ApprovalError, ReleaseExecutionError) as exc:
             return StepResult(summary=str(exc), succeeded=False, error=str(exc))
         self.release_receipt = receipt
@@ -189,10 +212,12 @@ class SdlcStageOrchestrator:
         return self._deps.decisions.is_stage_blocked(run_id, stage)
 
     def resume_unblocked_stages(self, run_id: str, actor: str = "orchestrator") -> list[Task]:
-        """Resume any `INPUT_REQUIRED` tasks whose blocking decision questions are now answered."""
+        """Resume `dor_blocked` `INPUT_REQUIRED` tasks whose blocking questions are now answered."""
         suspended = self._deps.task_store.list_tasks(run_id, state=TaskState.INPUT_REQUIRED)
         resumed: list[Task] = []
         for task in suspended:
+            if task.suspension_kind != "dor_blocked":
+                continue
             if not self._deps.decisions.is_stage_blocked(run_id, task.stage):
                 resumed.append(
                     self._deps.task_store.resume_from_input(
@@ -202,6 +227,50 @@ class SdlcStageOrchestrator:
                     )
                 )
         return resumed
+
+    def build_release_request(self, run_id: str) -> ReleaseRequest | None:
+        """Lazily build a `ReleaseRequest` for `09-deployment` when a factory is configured."""
+        factory = self._deps.release_request_factory
+        return None if factory is None else factory(run_id)
+
+    def verify_deployment_gates(self, run_id: str) -> tuple[Approval, Approval]:
+        """Fail-closed verification of G2+G3 deployment approvals via `ReleaseExecutor`."""
+        return self._deps.release_executor.verify_deployment_gates(run_id)
+
+    def record_stage_checkpoint(self, ctx: WorkerStepContext) -> None:
+        """Capture an immutable stage-boundary CoW checkpoint and emit `checkpoint.recorded`."""
+        graph = self._deps.checkpoint_graph
+        if graph is None:
+            return
+        ws_dir = Path(ctx.run.workspace_root)
+        if not ws_dir.is_dir():
+            return
+        outbox = OutboxStore(self._deps.db)
+        run_id, task = ctx.run.run_id, ctx.task
+        node = graph.record_checkpoint(
+            run_id,
+            step_seq=outbox.latest_seq(run_id),
+            workspace_dir=ws_dir,
+            label=f"stage:{task.stage}",
+            metadata={"task_id": task.task_id, "stage": task.stage, "attempt_id": ctx.attempt_id},
+        )
+        outbox.append(
+            OutboxEventInput(
+                run_id=run_id,
+                event_type="checkpoint.recorded",
+                actor="orchestrator",
+                task_id=task.task_id,
+                payload={
+                    "checkpoint_id": node.checkpoint_id,
+                    "step_seq": node.step_seq,
+                    "tree_digest": node.tree_digest,
+                    "file_count": node.file_count,
+                    "strategy": node.strategy,
+                    "stage": task.stage,
+                    "label": node.label,
+                },
+            )
+        )
 
     def pack_stage_context(
         self,

@@ -594,3 +594,113 @@ def test_rdk_meter_cli_clock_rollback_and_missing_db(
     )
     assert rc_missing == 1
     assert not missing_db.exists()
+
+
+def test_canonical_b64url_prime_order_ed25519_and_cli_monthly_quota(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from raildeck.kernel.ed25519 import (
+        _BASE,
+        _point_add,
+        _point_decode,
+        _point_encode,
+        default_operator_key_path,
+        load_or_create_operator_key,
+        verify_signature,
+    )
+
+    # 1. Canonical base64url rejects non-canonical trailing padding bit flips.
+    kp = Ed25519KeyPair.generate()
+    pub_bytes = bytes.fromhex(kp.public_key_hex)
+    claims = _sample_claims()
+    token = issue_entitlement_token(claims, kp)
+    h_b64, p_b64, s_b64 = token.split(".")
+    # Signature is 64 bytes -> 86 base64url chars (2 unused trailing bits in last char).
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    idx = alphabet.index(s_b64[-1])
+    non_canonical_s = s_b64[:-1] + alphabet[idx ^ 1]
+    assert non_canonical_s != s_b64
+    res_nc = verify_entitlement_token(
+        f"{h_b64}.{p_b64}.{non_canonical_s}",
+        pub_bytes,
+        EntitlementVerifyOptions(now_utc=BASE_TIME + timedelta(days=1)),
+    )
+    assert res_nc.valid is False and res_nc.reason == "invalid_signature"
+
+    # 2. Strict prime-order Ed25519 rejects public key with torsion component (A + T_2).
+    # Order-2 point on Ed25519 is (0, -1 mod p) -> encoded as 0xecff..ff7f (y = p - 1, sign = 0).
+    t2_pt = _point_decode((1).to_bytes(1, "little") + b"\x00" * 31)  # neutral
+    assert t2_pt is not None
+    order2_bytes = ((1 << 255) - 20).to_bytes(32, "little")
+    order2_pt = _point_decode(order2_bytes)
+    assert order2_pt is not None
+    mixed_pub_bytes = _point_encode(_point_add(_BASE, order2_pt))
+    sig = kp.sign(b"prime-order-test")
+    assert verify_signature(kp.public_key_hex, b"prime-order-test", sig) is True
+    assert verify_signature(mixed_pub_bytes.hex(), b"prime-order-test", sig) is False
+
+    # 3. Persisted operator key honors RDK_HOME and RDK_OPERATOR_KEY_PATH.
+    monkeypatch.delenv("RDK_OPERATOR_KEY_PATH", raising=False)
+    monkeypatch.setenv("RDK_HOME", str(tmp_path / "rdk_home"))
+    expected_home_key = (tmp_path / "rdk_home").resolve() / "keys" / "operator.json"
+    assert default_operator_key_path() == expected_home_key
+    op1 = load_or_create_operator_key()
+    op2 = load_or_create_operator_key()
+    assert op1.public_key_hex == op2.public_key_hex
+    custom_key = tmp_path / "custom" / "op.json"
+    monkeypatch.setenv("RDK_OPERATOR_KEY_PATH", str(custom_key))
+    assert default_operator_key_path() == custom_key
+
+    # 4. `rdk meter verify --db` enforces monthly run quota and advances monotonic clock.
+    now = datetime.now(UTC)
+    quota_db = tmp_path / "quota_meter.sqlite3"
+    with MeteringLedger(quota_db) as ledger:
+        for idx_run in range(2):
+            ledger.record(
+                UsageEvent(
+                    event_id=f"q-evt-{idx_run}",
+                    run_id=f"run-q-{idx_run}",
+                    provider="local",
+                    model="m",
+                    recorded_at=now - timedelta(minutes=10 - idx_run),
+                )
+            )
+        hw_before = ledger.high_water_utc()
+    assert hw_before is not None
+
+    pubkey_file = tmp_path / "quota.pub"
+    pubkey_file.write_bytes(pub_bytes)
+    quota_claims = EntitlementClaims(
+        jti="cli-jti-quota",
+        sub="org:cli",
+        plan="starter",
+        max_monthly_runs=2,
+        nbf=now - timedelta(hours=1),
+        exp=now + timedelta(hours=24),
+    )
+    qtok = tmp_path / "quota.tok"
+    qtok.write_text(issue_entitlement_token(quota_claims, kp), encoding="utf-8")
+
+    rc_q = cli_main(
+        [
+            "meter",
+            "verify",
+            str(qtok),
+            "--pubkey",
+            str(pubkey_file),
+            "--db",
+            str(quota_db),
+            "--mode",
+            "enforce",
+            "--json",
+        ]
+    )
+    assert rc_q == 1
+    q_payload = json.loads(capsys.readouterr().out)
+    assert q_payload["allowed"] is False
+    assert q_payload["reason"] == "monthly_run_quota_exceeded"
+    with MeteringLedger(quota_db) as ledger:
+        hw_after = ledger.high_water_utc()
+    assert hw_after is not None and hw_after > hw_before

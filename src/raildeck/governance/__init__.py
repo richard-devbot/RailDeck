@@ -38,7 +38,11 @@ if TYPE_CHECKING:
         is_within_allowed_paths,
         normalize_path,
     )
-    from raildeck.governance.policy import evaluate_policy
+    from raildeck.governance.policy import (
+        POLICY_ENGINE_VERSION,
+        compute_policy_digest,
+        evaluate_policy,
+    )
     from raildeck.governance.policy_core import (
         BROKER_ENFORCED_RULES,
         HUMAN_ONLY_ACTIONS,
@@ -85,9 +89,11 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "is_within_allowed_paths": ("raildeck.governance.paths", "is_within_allowed_paths"),
     "normalize_path": ("raildeck.governance.paths", "normalize_path"),
     "HUMAN_ONLY_ACTIONS": ("raildeck.governance.policy_core", "HUMAN_ONLY_ACTIONS"),
+    "POLICY_ENGINE_VERSION": ("raildeck.governance.policy", "POLICY_ENGINE_VERSION"),
     "ROLE_ALLOWED_EFFECTS": ("raildeck.governance.policy_core", "ROLE_ALLOWED_EFFECTS"),
     "action_digest": ("raildeck.governance.policy_core", "action_digest"),
     "classify_blast_radius": ("raildeck.governance.policy_core", "classify_blast_radius"),
+    "compute_policy_digest": ("raildeck.governance.policy", "compute_policy_digest"),
     "decide_core": ("raildeck.governance.policy_core", "decide_core"),
     "evaluate_crystallized_core": ("raildeck.governance.policy_core", "evaluate_crystallized_core"),
     "evaluate_policy": ("raildeck.governance.policy", "evaluate_policy"),
@@ -108,6 +114,7 @@ __all__ = [
     "HOST_PROTECTED_PATTERNS",
     "HOST_READ_PROTECTED_PATTERNS",
     "HUMAN_ONLY_ACTIONS",
+    "POLICY_ENGINE_VERSION",
     "ROLE_ALLOWED_EFFECTS",
     "VALID_LIFECYCLES",
     "BreakerState",
@@ -125,6 +132,7 @@ __all__ = [
     "action_digest",
     "build_isolated_command",
     "classify_blast_radius",
+    "compute_policy_digest",
     "decide",
     "decide_core",
     "evaluate_crystallized_core",

@@ -10,6 +10,7 @@ import pytest
 
 from raildeck.contracts import (
     AgentRole,
+    Attempt,
     EvidenceAuthority,
     EvidenceRecord,
     GatePolicy,
@@ -23,10 +24,14 @@ from raildeck.kernel.approvals import ApprovalRequest, ApprovalStore, PrincipalC
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
-from raildeck.kernel.tasks import LeaseFence, TaskStore
+from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.runtime.executors import LlmExecutorConfig, LlmRequest, LlmResponse
 from raildeck.runtime.loop.goal_verifier import GoalPredicate, GoalSpec, GoalVerifier
-from raildeck.runtime.loop.pipeline_driver import PipelineDriver, PipelineRunSpec
+from raildeck.runtime.loop.pipeline_driver import (
+    PipelineDriver,
+    PipelineRunSpec,
+    ResumeRunOptions,
+)
 from raildeck.surfaces.cli.app import main as cli_main
 from raildeck.surfaces.cli.run_cmd import _print_outcome_lines
 
@@ -79,8 +84,18 @@ def _seed_human_approved_run(db_path: Path, ws: Path, run_id: str) -> None:
         leased = tasks.lease_task(task.task_id, "builder-pat")
         fence = LeaseFence("builder-pat", leased.fencing_epoch)
         tasks.transition_task(task.task_id, TaskState.RUNNING, fence=fence)
-        tasks.transition_task(task.task_id, TaskState.VALIDATING, fence=fence)
-        tasks.transition_task(task.task_id, TaskState.SUCCEEDED, fence=fence)
+        tasks.finish_validation_and_schedule_retry(
+            ValidationOutcomeInput(
+                attempt=Attempt(
+                    attempt_id=f"att-{run_id}-07",
+                    task_id=task.task_id,
+                    run_id=run_id,
+                    fencing_epoch=leased.fencing_epoch,
+                    verdict=ValidationVerdict.PASS,
+                ),
+                lease_owner="builder-pat",
+            )
+        )
 
         evidence.put_record(
             EvidenceRecord(
@@ -287,6 +302,7 @@ async def test_goal_verifier_detects_dryrun_mode_even_without_approvals_and_case
                 secret="s",
                 role="reviewer",
                 artifact_digest="sha256:abc",
+                verdict=ValidationVerdict.PASS,
             )
         )
         r2 = await gv.verify_once(GoalSpec("g2", "run-case-id", (GoalPredicate.sod_clean(),)))
@@ -344,7 +360,7 @@ async def test_llm_mode_surfaces_read_only_tool_scope_and_mode_help_clarity(
     db_path = tmp_path / "llm-state" / "kernel.sqlite3"
 
     with PipelineDriver(db_path) as driver:
-        outcome = await driver.start_run(
+        suspended = await driver.start_run(
             PipelineRunSpec(
                 objective="Read-only LLM scope verification",
                 workspace_root=ws,
@@ -354,6 +370,57 @@ async def test_llm_mode_surfaces_read_only_tool_scope_and_mode_help_clarity(
                 llm_transport=_StubLlmTransport(),
                 llm_config=LlmExecutorConfig(model="stub-model", max_infra_retries=0),
             )
+        )
+        # 09-deployment fails closed awaiting distinct human G2+G3 approvals in --mode llm.
+        assert suspended.state is TaskState.INPUT_REQUIRED
+        tasks = TaskStore(driver.db)
+        approvals = ApprovalStore(driver.db)
+        dep_task = next(
+            t for t in tasks.list_tasks("run-llm-scope") if t.stage == "09-deployment"
+        )
+        assert dep_task.suspension_kind == "approval_gate"
+
+        approvals.register_principal(
+            PrincipalCreate("rev-llm", "Rev LLM", ("reviewer",), "sec-rev")
+        )
+        approvals.register_principal(
+            PrincipalCreate("rel-llm", "Rel LLM", ("releaser",), "sec-rel")
+        )
+        digest = "sha256:" + "e" * 64
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id="run-llm-scope",
+                policy=GatePolicy(
+                    gate_id="G2_REVIEW", stage="08-testing", required_roles=("reviewer",)
+                ),
+                principal_id="rev-llm",
+                secret="sec-rev",
+                role="reviewer",
+                artifact_digest=digest,
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id="run-llm-scope",
+                policy=GatePolicy(
+                    gate_id="G3_RELEASE",
+                    stage="09-deployment",
+                    required_roles=("releaser",),
+                    distinct_from_gates=("G2_REVIEW",),
+                ),
+                principal_id="rel-llm",
+                secret="sec-rel",
+                role="releaser",
+                artifact_digest=digest,
+            )
+        )
+        outcome = await driver.resume_run(
+            "run-llm-scope",
+            ResumeRunOptions(
+                mode="llm",
+                llm_transport=_StubLlmTransport(),
+                llm_config=LlmExecutorConfig(model="stub-model", max_infra_retries=0),
+            ),
         )
         assert outcome.state is TaskState.SUCCEEDED
         payload = outcome.to_dict()

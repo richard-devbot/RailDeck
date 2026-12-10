@@ -14,13 +14,22 @@ import pytest
 
 from raildeck.contracts import (
     AgentRole,
+    Attempt,
     AutonomyLevel,
     IsolationTier,
     Run,
     Task,
     TaskState,
+    ValidationVerdict,
 )
-from raildeck.kernel import ApprovalStore, EvidenceStore, PrincipalCreate, TaskStore
+from raildeck.kernel import (
+    ApprovalStore,
+    EvidenceStore,
+    LeaseFence,
+    PrincipalCreate,
+    TaskStore,
+    ValidationOutcomeInput,
+)
 from raildeck.kernel.attestation import Ed25519KeyPair, build_flight_recorder_bundle
 from raildeck.surfaces.hub import (
     APPROVE_TOKEN_HEADER,
@@ -106,8 +115,10 @@ def _seed_hub(
             state=TaskState.QUEUED,
         )
     )
-    tasks.lease_task(task.task_id, "worker-int")
-    tasks.transition_task(task.task_id, TaskState.RUNNING)
+    leased = tasks.lease_task(task.task_id, "worker-int")
+    tasks.transition_task(
+        task.task_id, TaskState.RUNNING, fence=LeaseFence("worker-int", leased.fencing_epoch)
+    )
     approvals.register_principal(
         PrincipalCreate("alice", "Alice Reviewer", ("reviewer", "adjudicator"), "alice-pw!")
     )
@@ -225,6 +236,35 @@ async def _assert_sod_gates(hub: HubServer, run_id: str, cookie: str) -> None:
         )
     )
     assert missing_field.status_code == 400
+
+    val_task = hub.stores.tasks.create_task(
+        Task(
+            task_id="task-int-val",
+            run_id=run_id,
+            stage="08-testing",
+            role=AgentRole.VALIDATOR,
+            title="Validate Hub E2E",
+            state=TaskState.QUEUED,
+        )
+    )
+    val_leased = hub.stores.tasks.lease_task(val_task.task_id, "validator-int")
+    hub.stores.tasks.transition_task(
+        val_task.task_id,
+        TaskState.RUNNING,
+        fence=LeaseFence("validator-int", val_leased.fencing_epoch),
+    )
+    hub.stores.tasks.finish_validation_and_schedule_retry(
+        ValidationOutcomeInput(
+            attempt=Attempt(
+                attempt_id="att-int-val",
+                task_id=val_task.task_id,
+                run_id=run_id,
+                fencing_epoch=val_leased.fencing_epoch,
+                verdict=ValidationVerdict.PASS,
+            ),
+            lease_owner="validator-int",
+        )
+    )
 
     base = {
         "run_id": run_id,

@@ -121,6 +121,7 @@ def _make_signed_approval(db_path: Path, *, run_id: str, digest: str) -> None:
                 decision="approved",
                 reason="Operator signed approval",
                 ttl_seconds=3600,
+                verdict=ValidationVerdict.PASS,
             )
         )
 
@@ -253,9 +254,13 @@ def test_p0_1_signed_approval_valid_cross_repo_replay_and_expiry_tamper(
     assert replay_resp.decision.outcome is DecisionOutcome.ASK
     assert replay_resp.decision.rule_id == "AUTONOMY_SUPERVISED_ASK"
 
-    # 3. Tampering with `expires_at` in repo_a invalidates the Ed25519 signature!
+    # 3. V3 append-only trigger blocks direct SQL UPDATE; dropping the trigger to simulate
+    #    offline DB tampering of `expires_at` still fails Ed25519 signature verification!
     tampered_exp = (utc_now() + timedelta(days=365)).isoformat()
     with closing(sqlite3.connect(db_a)) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE approvals SET expires_at = ?", (tampered_exp,))
+        conn.execute("DROP TRIGGER IF EXISTS trg_approvals_no_update")
         conn.execute("UPDATE approvals SET expires_at = ?", (tampered_exp,))
         conn.commit()
     tampered_resp = evaluate_hook_payload(

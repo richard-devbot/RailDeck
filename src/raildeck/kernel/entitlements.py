@@ -74,9 +74,12 @@ def _b64url_decode(segment: str) -> bytes | None:
         return None
     pad = "=" * (-len(segment) % 4)
     try:
-        return base64.urlsafe_b64decode((segment + pad).encode("ascii"))
+        decoded = base64.urlsafe_b64decode((segment + pad).encode("ascii"))
     except (binascii.Error, ValueError):
         return None
+    if _b64url_encode(decoded) != segment:
+        return None
+    return decoded
 
 
 def _decode_json_object(segment: str) -> dict[str, Any] | None:

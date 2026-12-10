@@ -16,12 +16,21 @@ import pytest
 
 from raildeck.contracts import (
     AgentRole,
+    Attempt,
     AutonomyLevel,
     Run,
     Task,
     TaskState,
+    ValidationVerdict,
 )
-from raildeck.kernel import ApprovalStore, KernelDatabase, PrincipalCreate, TaskStore
+from raildeck.kernel import (
+    ApprovalStore,
+    KernelDatabase,
+    LeaseFence,
+    PrincipalCreate,
+    TaskStore,
+    ValidationOutcomeInput,
+)
 from raildeck.surfaces.cli.app import main as cli_main
 from raildeck.surfaces.hub import (
     APPROVE_TOKEN_HEADER,
@@ -72,10 +81,11 @@ def _seed_run_and_principals(hub: HubServer) -> tuple[str, str]:
             state=TaskState.QUEUED,
         )
     )
-    tasks.lease_task(task.task_id, "worker-1")
+    leased = tasks.lease_task(task.task_id, "worker-1")
     tasks.transition_task(
         task.task_id,
         TaskState.RUNNING,
+        fence=LeaseFence("worker-1", leased.fencing_epoch),
     )
     approvals.register_principal(
         PrincipalCreate("alice", "Alice Reviewer", ("adjudicator", "reviewer"), "alice-secret")
@@ -437,6 +447,36 @@ async def test_live_steering_pause_whisper_autonomy_and_sod_approvals(tmp_path: 
         )
         assert a1.status_code == 200
         assert hub.stores.tasks.get_run(run_id).autonomy_level is AutonomyLevel.READ_ONLY_RECON
+
+        # Record a passing validation attempt so verdict-gated G2/G3 approvals succeed.
+        val_task = hub.stores.tasks.create_task(
+            Task(
+                task_id="task-val-1",
+                run_id=run_id,
+                stage="08-testing",
+                role=AgentRole.VALIDATOR,
+                title="Validate build",
+                state=TaskState.QUEUED,
+            )
+        )
+        val_leased = hub.stores.tasks.lease_task(val_task.task_id, "validator-1")
+        hub.stores.tasks.transition_task(
+            val_task.task_id,
+            TaskState.RUNNING,
+            fence=LeaseFence("validator-1", val_leased.fencing_epoch),
+        )
+        hub.stores.tasks.finish_validation_and_schedule_retry(
+            ValidationOutcomeInput(
+                attempt=Attempt(
+                    attempt_id="att-val-1",
+                    task_id=val_task.task_id,
+                    run_id=run_id,
+                    fencing_epoch=val_leased.fencing_epoch,
+                    verdict=ValidationVerdict.PASS,
+                ),
+                lease_owner="validator-1",
+            )
+        )
 
         # 4. Digest-bound approval + cross-gate SoD (G2_REVIEW -> alice, G3_RELEASE != alice).
         g2 = await hub.handle_http_request(

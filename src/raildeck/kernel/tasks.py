@@ -2,31 +2,35 @@
 
 from __future__ import annotations
 
-import json
 import secrets
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TypedDict, Unpack
 
 from raildeck.contracts import (
     RDK_FAILURE_SIGNATURE_CUTOFF,
     RDK_TASK_LEASE_TTL_SECONDS,
-    AgentRole,
     Attempt,
-    AutonomyLevel,
-    BudgetCeiling,
-    IsolationTier,
     OutboxEvent,
     Run,
+    SuspensionKind,
     Task,
     TaskState,
     ValidationVerdict,
     utc_now,
 )
+from raildeck.kernel._task_dag import (
+    VALID_SUSPENSION_KINDS,
+    resolve_next_state,
+    row_to_attempt,
+    row_to_run,
+    row_to_task,
+    validate_task_dag_acyclic,
+)
 from raildeck.kernel.db import (
     KernelDatabase,
-    db_to_decimal,
     decimal_to_db,
     dt_to_iso,
     ensure_utc,
@@ -55,6 +59,9 @@ _ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     _C: frozenset(),
 }
 _LEASE_CLEARING_STATES = frozenset({_Q, _I, _S, _F, _C})
+_FENCED_STATES = frozenset({_L, _R, _V})
+_ADMIN_OVERRIDE_TARGETS = frozenset({_I, _C})
+_SUSPEND_OPTION_KEYS = frozenset({"fence", "suspension_kind", "allow_admin_override"})
 
 
 class RunNotFoundError(KeyError):
@@ -81,6 +88,14 @@ class LeaseFence:
     fencing_epoch: int
 
 
+class SuspendOptions(TypedDict, total=False):
+    """Keyword options accepted by `TaskStore.suspend_for_input`."""
+
+    fence: LeaseFence | None
+    suspension_kind: SuspensionKind
+    allow_admin_override: bool
+
+
 @dataclass(frozen=True)
 class ValidationOutcomeInput:
     """Input bundle for atomic validation commit, budget record, and retry scheduling."""
@@ -101,64 +116,6 @@ class ValidationCommitResult:
     event: OutboxEvent
     retry_scheduled: bool
     breaker_tripped: bool
-
-
-def _row_to_run(r: sqlite3.Row) -> Run:
-    return Run(
-        run_id=str(r["run_id"]),
-        workspace_root=str(r["workspace_root"]),
-        spec_digest=str(r["spec_digest"]),
-        stage=str(r["stage"]),
-        autonomy_level=AutonomyLevel(str(r["autonomy_level"])),
-        isolation_tier=IsolationTier(str(r["isolation_tier"])),
-        state=TaskState(str(r["state"])),
-        revision=int(r["revision"]),
-        budget_ceiling=BudgetCeiling.model_validate_json(str(r["budget_ceiling_json"])),
-        created_at=iso_to_dt(str(r["created_at"])),
-        updated_at=iso_to_dt(str(r["updated_at"])),
-    )
-
-
-def _row_to_task(r: sqlite3.Row) -> Task:
-    deps = tuple(str(d) for d in json.loads(str(r["depends_on_json"])))
-    return Task(
-        task_id=str(r["task_id"]),
-        run_id=str(r["run_id"]),
-        stage=str(r["stage"]),
-        role=AgentRole(str(r["role"])),
-        title=str(r["title"]),
-        state=TaskState(str(r["state"])),
-        depends_on=deps,
-        lease_owner=r["lease_owner"],
-        fencing_epoch=int(r["fencing_epoch"]),
-        revision=int(r["revision"]),
-        budget_ceiling=BudgetCeiling.model_validate_json(str(r["budget_ceiling_json"])),
-        max_content_attempts=int(r["max_content_attempts"]),
-        max_infra_retries=int(r["max_infra_retries"]),
-        created_at=iso_to_dt(str(r["created_at"])),
-        updated_at=iso_to_dt(str(r["updated_at"])),
-    )
-
-
-def _row_to_attempt(r: sqlite3.Row) -> Attempt:
-    v_raw, f_raw = r["verdict"], r["finished_at"]
-    return Attempt(
-        attempt_id=str(r["attempt_id"]),
-        task_id=str(r["task_id"]),
-        run_id=str(r["run_id"]),
-        fencing_epoch=int(r["fencing_epoch"]),
-        infra_retry_count=int(r["infra_retry_count"]),
-        content_attempt_count=int(r["content_attempt_count"]),
-        human_wait_ms=int(r["human_wait_ms"]),
-        agent_exec_ms=int(r["agent_exec_ms"]),
-        cost_usd=db_to_decimal(r["cost_usd"]),
-        input_tokens=int(r["input_tokens"]),
-        output_tokens=int(r["output_tokens"]),
-        verdict=None if v_raw is None else ValidationVerdict(str(v_raw)),
-        failure_signature=r["failure_signature"],
-        started_at=iso_to_dt(str(r["started_at"])),
-        finished_at=None if f_raw is None else iso_to_dt(str(f_raw)),
-    )
 
 
 def _deps_succeeded(conn: sqlite3.Connection, run_id: str, depends_on: tuple[str, ...]) -> bool:
@@ -183,26 +140,21 @@ def _check_fence(task: Task, fence: LeaseFence | None) -> None:
         )
 
 
-def _resolve_next_state(
-    task_row: sqlite3.Row,
-    outcome: ValidationOutcomeInput,
-    verdict: ValidationVerdict,
-    sig_hits: int,
-) -> tuple[TaskState, bool, bool, int, int]:
-    c_used, i_used = int(task_row["content_attempts_used"]), int(task_row["infra_retries_used"])
-    max_c, max_i = int(task_row["max_content_attempts"]), int(task_row["max_infra_retries"])
-    if not outcome.is_infra_failure and verdict in {ValidationVerdict.PASS, ValidationVerdict.WARN}:
-        return _S, False, False, c_used + 1, i_used
-    if outcome.is_infra_failure:
-        new_i = i_used + 1
-        retry = new_i <= max_i
-        return (_Q if retry else _F, retry, False, c_used, new_i)
-    new_c = c_used + 1
-    if outcome.attempt.failure_signature and sig_hits >= outcome.failure_signature_cutoff:
-        return _I, False, True, new_c, i_used
-    if new_c < max_c:
-        return _Q, True, False, new_c, i_used
-    return _F, False, False, new_c, i_used
+def _enforce_transition_fence(
+    task: Task,
+    new_state: TaskState,
+    fence: LeaseFence | None,
+    allow_admin_override: bool,
+) -> None:
+    if fence is not None:
+        _check_fence(task, fence)
+        return
+    if task.state in _FENCED_STATES:
+        if allow_admin_override and new_state in _ADMIN_OVERRIDE_TARGETS:
+            return
+        raise StaleFenceError(
+            f"LeaseFence required to exit {task.state.value} state for {task.task_id}",
+        )
 
 
 class TaskStore:
@@ -239,7 +191,7 @@ class TaskStore:
         row = self._db.query_one("SELECT * FROM runs WHERE run_id = ?", (run_id,))
         if row is None:
             raise RunNotFoundError(f"Run not found: {run_id}")
-        return _row_to_run(row)
+        return row_to_run(row)
 
     def update_run_state(self, run_id: str, state: TaskState, actor: str = "kernel") -> Run:
         """Update a run's lifecycle state and bump revision atomically."""
@@ -263,11 +215,10 @@ class TaskStore:
         return self.create_tasks((task,))[0]
 
     def create_tasks(self, tasks: Sequence[Task]) -> list[Task]:
-        """Insert multiple DAG tasks atomically in one transaction."""
+        """Insert multiple DAG tasks atomically in one transaction after DAG validation."""
         with self._db.transaction() as conn:
+            validate_task_dag_acyclic(conn, tasks)
             for task in tasks:
-                if task.task_id in task.depends_on:
-                    raise ValueError(f"Task {task.task_id} cannot depend on itself")
                 self._insert_task_row(conn, task)
         return [self.get_task(t.task_id) for t in tasks]
 
@@ -275,13 +226,14 @@ class TaskStore:
         conn.execute(
             "INSERT INTO tasks (task_id, run_id, stage, role, title, state, depends_on_json, "
             "lease_owner, lease_expires_at, fencing_epoch, revision, budget_ceiling_json, "
-            "max_content_attempts, max_infra_retries, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+            "max_content_attempts, max_infra_retries, created_at, updated_at, suspension_kind) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 t.task_id, t.run_id, t.stage, t.role.value, t.title, t.state.value,
                 json_dumps_canonical(list(t.depends_on)), t.lease_owner, t.fencing_epoch,
                 t.revision, t.budget_ceiling.model_dump_json(), t.max_content_attempts,
                 t.max_infra_retries, dt_to_iso(t.created_at), dt_to_iso(t.updated_at),
+                t.suspension_kind,
             ),
         )
         self._outbox.append(
@@ -296,7 +248,7 @@ class TaskStore:
         row = self._db.query_one("SELECT * FROM tasks WHERE task_id = ?", (task_id,))
         if row is None:
             raise TaskNotFoundError(f"Task not found: {task_id}")
-        return _row_to_task(row)
+        return row_to_task(row)
 
     def list_tasks(self, run_id: str, *, state: TaskState | None = None) -> list[Task]:
         """List all tasks for a run, optionally filtered by state."""
@@ -311,7 +263,7 @@ class TaskStore:
                 "ORDER BY created_at ASC, task_id ASC",
                 (run_id, state.value),
             )
-        return [_row_to_task(row) for row in rows]
+        return [row_to_task(row) for row in rows]
 
     def list_ready_tasks(self, run_id: str) -> list[Task]:
         """Return all QUEUED tasks whose `depends_on` predecessors have all SUCCEEDED."""
@@ -329,7 +281,7 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
             if row is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
-            task = _row_to_task(row)
+            task = row_to_task(row)
             if task.state is not _Q:
                 raise InvalidTransitionError(f"Cannot lease task in state {task.state.value}")
             if not _deps_succeeded(conn, task.run_id, task.depends_on):
@@ -337,7 +289,8 @@ class TaskStore:
             epoch = task.fencing_epoch + 1
             conn.execute(
                 "UPDATE tasks SET state = ?, lease_owner = ?, lease_expires_at = ?, "
-                "fencing_epoch = ?, revision = revision + 1, updated_at = ? WHERE task_id = ?",
+                "fencing_epoch = ?, suspension_kind = NULL, revision = revision + 1, "
+                "updated_at = ? WHERE task_id = ?",
                 (_L.value, owner, exp, epoch, dt_to_iso(now), task_id),
             )
             self._outbox.append(
@@ -349,14 +302,14 @@ class TaskStore:
         return self.get_task(task_id)
 
     def reclaim_expired_leases(self, run_id: str, *, now: datetime | None = None) -> list[Task]:
-        """Return expired leased/running tasks to QUEUED so another worker can re-lease."""
+        """Return expired leased/running/validating tasks to QUEUED for re-leasing."""
         check_time = utc_now() if now is None else ensure_utc(now)
         reclaimed: list[str] = []
         with self._db.transaction() as conn:
             rows = conn.execute(
                 "SELECT task_id, lease_owner, lease_expires_at FROM tasks "
-                "WHERE run_id = ? AND state IN (?, ?) AND lease_expires_at IS NOT NULL",
-                (run_id, _L.value, _R.value),
+                "WHERE run_id = ? AND state IN (?, ?, ?) AND lease_expires_at IS NOT NULL",
+                (run_id, _L.value, _R.value, _V.value),
             ).fetchall()
             for row in rows:
                 if iso_to_dt(str(row["lease_expires_at"])) > check_time:
@@ -364,7 +317,8 @@ class TaskStore:
                 tid = str(row["task_id"])
                 conn.execute(
                     "UPDATE tasks SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
-                    "revision = revision + 1, updated_at = ? WHERE task_id = ?",
+                    "suspension_kind = NULL, revision = revision + 1, updated_at = ? "
+                    "WHERE task_id = ?",
                     (_Q.value, dt_to_iso(check_time), tid),
                 )
                 self._outbox.append(
@@ -377,26 +331,40 @@ class TaskStore:
         return [self.get_task(tid) for tid in reclaimed]
 
     def transition_task(
-        self, task_id: str, new_state: TaskState, *, fence: LeaseFence | None = None
+        self,
+        task_id: str,
+        new_state: TaskState,
+        *,
+        fence: LeaseFence | None = None,
+        allow_admin_override: bool = False,
     ) -> Task:
-        """Advance a task along a valid state transition, enforcing fencing if provided."""
+        """Advance a task along a valid transition, requiring LeaseFence on active leases."""
         with self._db.transaction() as conn:
             row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
             if row is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
-            task = _row_to_task(row)
-            _check_fence(task, fence)
+            task = row_to_task(row)
+            _enforce_transition_fence(task, new_state, fence, allow_admin_override)
             if new_state not in _ALLOWED_TRANSITIONS[task.state]:
                 raise InvalidTransitionError(
                     f"Illegal transition {task.state.value} -> {new_state.value}",
                 )
-            clear = int(new_state in _LEASE_CLEARING_STATES)
+            clear_lease = int(new_state in _LEASE_CLEARING_STATES)
+            clear_susp = int(new_state is not _I)
             conn.execute(
                 "UPDATE tasks SET state = ?, "
                 "lease_owner = CASE WHEN ? THEN NULL ELSE lease_owner END, "
                 "lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END, "
+                "suspension_kind = CASE WHEN ? THEN NULL ELSE suspension_kind END, "
                 "revision = revision + 1, updated_at = ? WHERE task_id = ?",
-                (new_state.value, clear, clear, dt_to_iso(utc_now()), task_id),
+                (
+                    new_state.value,
+                    clear_lease,
+                    clear_lease,
+                    clear_susp,
+                    dt_to_iso(utc_now()),
+                    task_id,
+                ),
             )
             self._outbox.append(
                 OutboxEventInput(
@@ -407,18 +375,36 @@ class TaskStore:
         return self.get_task(task_id)
 
     def suspend_for_input(
-        self, task_id: str, reason: str, *, fence: LeaseFence | None = None
+        self,
+        task_id: str,
+        reason: str,
+        **options: Unpack[SuspendOptions],
     ) -> Task:
         """Suspend task to zero-cost indefinite `input_required`, releasing its lease."""
-        with self._db.transaction():
-            task = self.transition_task(task_id, _I, fence=fence)
+        unknown = set(options) - _SUSPEND_OPTION_KEYS
+        if unknown:
+            raise TypeError(f"Unexpected keyword argument(s): {sorted(unknown)}")
+        fence = options.get("fence")
+        suspension_kind: SuspensionKind = options.get("suspension_kind", "manual")
+        allow_admin_override = bool(options.get("allow_admin_override", False))
+        if suspension_kind not in VALID_SUSPENSION_KINDS:
+            raise ValueError(f"Invalid suspension_kind: {suspension_kind!r}")
+        with self._db.transaction() as conn:
+            task = self.transition_task(
+                task_id, _I, fence=fence, allow_admin_override=allow_admin_override
+            )
+            conn.execute(
+                "UPDATE tasks SET suspension_kind = ? WHERE task_id = ?",
+                (suspension_kind, task_id),
+            )
             self._outbox.append(
                 OutboxEventInput(
                     task.run_id, "task.input_required", fence.owner if fence else "kernel",
-                    task_id=task_id, payload={"reason": reason},
+                    task_id=task_id,
+                    payload={"reason": reason, "suspension_kind": suspension_kind},
                 ),
             )
-        return task
+        return self.get_task(task_id)
 
     def resume_from_input(self, task_id: str, actor: str, *, reason: str = "") -> Task:
         """Resume a suspended `input_required` task back to `queued` for re-leasing."""
@@ -426,12 +412,12 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
             if row is None:
                 raise TaskNotFoundError(f"Task not found: {task_id}")
-            task = _row_to_task(row)
+            task = row_to_task(row)
             if task.state is not _I:
                 raise InvalidTransitionError(f"Task {task_id} is not suspended in input_required")
             conn.execute(
-                "UPDATE tasks SET state = ?, revision = revision + 1, updated_at = ? "
-                "WHERE task_id = ?",
+                "UPDATE tasks SET state = ?, suspension_kind = NULL, "
+                "revision = revision + 1, updated_at = ? WHERE task_id = ?",
                 (_Q.value, dt_to_iso(utc_now()), task_id),
             )
             self._outbox.append(
@@ -455,7 +441,11 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (att.task_id,)).fetchone()
             if row is None:
                 raise TaskNotFoundError(f"Task not found: {att.task_id}")
-            task = _row_to_task(row)
+            task = row_to_task(row)
+            if att.run_id != task.run_id:
+                raise ValueError(
+                    f"Attempt run_id {att.run_id!r} does not match task run_id {task.run_id!r}"
+                )
             _check_fence(task, LeaseFence(outcome.lease_owner, att.fencing_epoch))
             if task.state not in {_R, _V}:
                 raise InvalidTransitionError(
@@ -463,14 +453,15 @@ class TaskStore:
                 )
             self._insert_attempt_and_budget(conn, committed, outcome.is_infra_failure, now)
             sig_hits = self._count_failure_signature(conn, att.task_id, att.failure_signature)
-            next_state, retry_sched, breaker, c_used, i_used = _resolve_next_state(
+            next_state, retry_sched, breaker, c_used, i_used = resolve_next_state(
                 row, outcome, verdict, sig_hits
             )
+            susp_kind = "circuit_breaker" if (breaker and next_state is _I) else None
             conn.execute(
                 "UPDATE tasks SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
-                "revision = revision + 1, content_attempts_used = ?, infra_retries_used = ?, "
-                "updated_at = ? WHERE task_id = ?",
-                (next_state.value, c_used, i_used, dt_to_iso(now), att.task_id),
+                "suspension_kind = ?, revision = revision + 1, content_attempts_used = ?, "
+                "infra_retries_used = ?, updated_at = ? WHERE task_id = ?",
+                (next_state.value, susp_kind, c_used, i_used, dt_to_iso(now), att.task_id),
             )
             event = self._outbox.append(
                 OutboxEventInput(
@@ -532,4 +523,4 @@ class TaskStore:
             "SELECT * FROM attempts WHERE task_id = ? ORDER BY started_at ASC, rowid ASC",
             (task_id,),
         )
-        return [_row_to_attempt(row) for row in rows]
+        return [row_to_attempt(row) for row in rows]

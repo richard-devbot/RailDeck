@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from raildeck.contracts import (
+    Approval,
     EvidenceAuthority,
     EvidenceRecord,
     canonical_json_bytes,
@@ -18,15 +19,21 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.contracts.stages import ReleaseReceipt
-from raildeck.kernel.approvals import ApprovalStore, SeparationOfDutiesError
+from raildeck.kernel.approvals import (
+    ApprovalInvalidError,
+    ApprovalStore,
+    SeparationOfDutiesError,
+)
 from raildeck.kernel.attestation import build_flight_recorder_bundle, verify_flight_recorder_bundle
 from raildeck.kernel.db import KernelDatabase
-from raildeck.kernel.ed25519 import Ed25519KeyPair
+from raildeck.kernel.ed25519 import Ed25519KeyPair, load_or_create_operator_key
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 
 _SAFE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _GIT_CMD_TIMEOUT_SECS = 15
+_G2_ALIASES = frozenset({"G2", "G2_REVIEW"})
+_G3_ALIASES = frozenset({"G3", "G3_RELEASE"})
 
 
 class ReleaseExecutionError(RuntimeError):
@@ -139,23 +146,34 @@ class ReleaseExecutor:
         """Return the most recently emitted signed DSSE Flight Recorder bundle."""
         return self._last_attestation
 
-    def _verify_sod(self, request: ReleaseRequest) -> str:
-        """Verify G2_REVIEW & G3_RELEASE digest/expiry and G2_REVIEW != G3_RELEASE != builder."""
-        g3 = self._approvals.verify_approval(
-            request.run_id,
-            "G3_RELEASE",
-            request.artifact_digest,
+    def verify_deployment_gates(
+        self,
+        run_id: str,
+        *,
+        artifact_digest: str | None = None,
+        builder_principal_id: str | None = None,
+    ) -> tuple[Approval, Approval]:
+        """Verify unexpired, SoD-clean, digest-matching G2 + G3 approvals for `run_id`."""
+        all_approvals = self._approvals.list_approvals(run_id)
+        g2_rows = [a for a in all_approvals if a.gate_id.strip().upper() in _G2_ALIASES]
+        g3_rows = [a for a in all_approvals if a.gate_id.strip().upper() in _G3_ALIASES]
+        if not g3_rows:
+            raise ApprovalInvalidError(f"No approval recorded for gate G3_RELEASE on run {run_id}")
+        latest_g3 = g3_rows[-1]
+        expected_digest = (
+            artifact_digest.strip() if artifact_digest is not None else latest_g3.artifact_digest
         )
-        g2_rows = self._approvals.list_approvals(request.run_id, gate_id="G2_REVIEW")
+        if not expected_digest.strip():
+            raise ApprovalInvalidError(
+                f"Gate {latest_g3.gate_id} requires a non-empty artifact_digest",
+            )
+        g3 = self._approvals.verify_approval(run_id, latest_g3.gate_id, expected_digest)
         if not g2_rows:
             raise SeparationOfDutiesError(
-                f"Run {request.run_id} requires an approved G2_REVIEW gate before G3_RELEASE",
+                f"Run {run_id} requires an approved G2_REVIEW gate before G3_RELEASE",
             )
-        g2 = self._approvals.verify_approval(
-            request.run_id,
-            "G2_REVIEW",
-            request.artifact_digest,
-        )
+        latest_g2 = g2_rows[-1]
+        g2 = self._approvals.verify_approval(run_id, latest_g2.gate_id, expected_digest)
         g2_principals = {g2.principal_id} | {
             apr.principal_id for apr in g2_rows if apr.decision == "approved"
         }
@@ -163,15 +181,25 @@ class ReleaseExecutor:
             raise SeparationOfDutiesError(
                 f"G3_RELEASE principal {g3.principal_id} must differ from G2_REVIEW approver",
             )
-        builder = request.builder_principal_id
-        if builder is not None and g3.principal_id == builder:
-            raise SeparationOfDutiesError(
-                f"Builder {builder} cannot approve G3_RELEASE",
-            )
-        if builder is not None and builder in g2_principals:
-            raise SeparationOfDutiesError(
-                f"Builder {builder} cannot approve G2_REVIEW",
-            )
+        builders = set(self._approvals.derive_run_builders(run_id))
+        if builder_principal_id is not None and builder_principal_id.strip():
+            builders.add(builder_principal_id.strip())
+        if g3.principal_id in builders:
+            raise SeparationOfDutiesError(f"Builder {g3.principal_id} cannot approve G3_RELEASE")
+        if g2.principal_id in builders or (g2_principals & builders):
+            offender = g2.principal_id if g2.principal_id in builders else sorted(
+                g2_principals & builders
+            )[0]
+            raise SeparationOfDutiesError(f"Builder {offender} cannot approve G2_REVIEW")
+        return g2, g3
+
+    def _verify_sod(self, request: ReleaseRequest) -> str:
+        """Verify G2_REVIEW & G3_RELEASE digest/expiry and G2_REVIEW != G3_RELEASE != builder."""
+        _, g3 = self.verify_deployment_gates(
+            request.run_id,
+            artifact_digest=request.artifact_digest,
+            builder_principal_id=request.builder_principal_id,
+        )
         return g3.approval_id
 
     def _record_release_evidence(
@@ -211,7 +239,7 @@ class ReleaseExecutor:
         release_id: str,
         commit_sha: str,
     ) -> tuple[dict[str, Any], str]:
-        signing_key = request.signing_key or Ed25519KeyPair.generate()
+        signing_key = request.signing_key or load_or_create_operator_key()
         bundle = build_flight_recorder_bundle(
             db=self._db,
             evidence=self._evidence,
@@ -260,6 +288,7 @@ class ReleaseExecutor:
                     "ref_name": ref_name,
                     "commit_sha": commit_sha,
                     "approval_id": approval_id,
+                    "artifact_digest": request.artifact_digest,
                     "attestation_digest": statement_digest,
                 },
             ),

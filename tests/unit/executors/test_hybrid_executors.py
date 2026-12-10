@@ -681,7 +681,13 @@ async def test_dag_scheduler_626_infra_failure_preserves_content_attempts(tmp_pa
         )
     )
     # Cancel the pre-leased helper task so DagScheduler only executes task_626.
-    store.transition_task(leased.task_id, TaskState.CANCELLED)
+    from raildeck.kernel import LeaseFence
+
+    store.transition_task(
+        leased.task_id,
+        TaskState.CANCELLED,
+        fence=LeaseFence(leased.lease_owner or "worker-1", leased.fencing_epoch),
+    )
 
     transport = _ScriptedTransport(
         [

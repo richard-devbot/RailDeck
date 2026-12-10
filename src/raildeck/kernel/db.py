@@ -19,6 +19,12 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.kernel._migrations import apply_all_migrations, ensure_approval_sig_columns
+from raildeck.kernel._schema import (
+    apply_fresh_v3_schema,
+    apply_migration_v3,
+    ensure_v3_triggers,
+    has_existing_kernel_tables,
+)
 from raildeck.kernel.os_compat import (
     ExclusiveFileLock,
     reject_symlink_or_foreign_owner,
@@ -26,7 +32,7 @@ from raildeck.kernel.os_compat import (
     set_private_file,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def ensure_utc(value: datetime) -> datetime:
@@ -123,9 +129,41 @@ class KernelDatabase:
     def _ensure_approval_sig_columns(conn: sqlite3.Connection) -> None:
         ensure_approval_sig_columns(conn)
 
+    def _current_schema_version_unlocked(self) -> int:
+        exists = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if exists is None:
+            return 0
+        row = self._conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
+        return int(row["v"]) if row is not None and row["v"] is not None else 0
+
+    def _run_v3_rebuild(self, now_iso: str) -> None:
+        self._conn.execute("PRAGMA foreign_keys=OFF")
+        self._conn.execute("PRAGMA legacy_alter_table=OFF")
+        try:
+            with self.transaction() as conn:
+                apply_migration_v3(conn, now_iso)
+        finally:
+            self._conn.execute("PRAGMA foreign_keys=ON")
+
     def _migrate(self) -> None:
-        with self.transaction() as conn:
-            apply_all_migrations(conn, dt_to_iso(utc_now()))
+        now_iso = dt_to_iso(utc_now())
+        with self._lock:
+            ver = self._current_schema_version_unlocked()
+            if ver == 0 and not has_existing_kernel_tables(self._conn):
+                with self.transaction() as conn:
+                    apply_fresh_v3_schema(conn, now_iso)
+                return
+            if ver < 2:
+                with self.transaction() as conn:
+                    apply_all_migrations(conn, now_iso)
+                ver = self._current_schema_version_unlocked()
+            if ver < 3:
+                self._run_v3_rebuild(now_iso)
+                return
+            with self.transaction() as conn:
+                ensure_v3_triggers(conn)
 
     def schema_version(self) -> int:
         """Return the highest applied migration version."""

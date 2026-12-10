@@ -7,31 +7,28 @@ import hashlib
 import os
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-DEFAULT_EXCLUDED_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".raildeck",
-    ".venv",
-    "venv",
-    "node_modules",
-    "target",
-    "dist",
-    "build",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-})
+ROOT_ONLY_EXCLUDED_DIRS: frozenset[str] = frozenset(
+    {".git", ".raildeck", "target", "dist", "build"}
+)
+ANY_DEPTH_EXCLUDED_DIRS: frozenset[str] = frozenset(
+    {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+)
+DEFAULT_EXCLUDED_DIRS: frozenset[str] = ROOT_ONLY_EXCLUDED_DIRS | ANY_DEPTH_EXCLUDED_DIRS
 _CHUNK_BYTES = 65_536
 _DIFF_PREVIEW_BYTES = 65_536
 
 CowStrategy = Literal["apfs_cow", "reflink_cow", "stdlib_copy", "empty"]
 DiffStatus = Literal["added", "modified", "deleted"]
+_ExcludedPair = tuple[frozenset[str], frozenset[str]]
+_TreeEntry = tuple[str, str, str, str]  # (rel, kind, mode_oct, val)
 
 
 class SymlinkEscapeError(ValueError):
@@ -69,6 +66,17 @@ class FileDiffEntry:
         return asdict(self)
 
 
+def _split_excluded_dirs(excluded_dirs: frozenset[str]) -> _ExcludedPair:
+    if excluded_dirs == DEFAULT_EXCLUDED_DIRS:
+        return ROOT_ONLY_EXCLUDED_DIRS, ANY_DEPTH_EXCLUDED_DIRS
+    return frozenset(), excluded_dirs
+
+
+def _is_excluded_dir(name: str, is_root: bool, excluded_pair: _ExcludedPair) -> bool:
+    root_only, any_depth = excluded_pair
+    return name in any_depth or (is_root and name in root_only)
+
+
 def _check_symlink_contained(link_path: Path, resolved_root: Path) -> Path:
     raw_target = Path(os.readlink(link_path))
     candidate = raw_target if raw_target.is_absolute() else (link_path.parent / raw_target)
@@ -80,35 +88,76 @@ def _check_symlink_contained(link_path: Path, resolved_root: Path) -> Path:
     return resolved_target
 
 
+def _normalized_link_target(link_path: Path, resolved_root: Path) -> str:
+    resolved_target = _check_symlink_contained(link_path, resolved_root)
+    raw = os.readlink(link_path)
+    if os.path.isabs(raw):
+        return os.path.relpath(str(resolved_target), start=str(link_path.parent))
+    return raw
+
+
+def _rmtree_readonly(path: Path) -> None:
+    """Recursively delete a directory tree that may contain read-only (0444/0555) entries."""
+    if not path.exists() and not path.is_symlink():
+        return
+
+    def _on_exc(func: Any, target: str, exc: BaseException) -> None:
+        if not isinstance(exc, PermissionError):
+            raise exc
+        target_path = Path(target)
+        if target_path.parent.exists():
+            with suppress(OSError):
+                os.chmod(target_path.parent, 0o700)
+        if not target_path.is_symlink():
+            with suppress(OSError):
+                os.chmod(target_path, 0o700 if target_path.is_dir() else 0o600)
+        func(target)
+
+    shutil.rmtree(path, onexc=_on_exc)
+
+
+def _validate_walk_dir_entry(
+    child: Path, resolved_root: Path, is_root: bool, excluded_pair: _ExcludedPair
+) -> tuple[bool, bool]:
+    mode = os.lstat(child).st_mode
+    if stat.S_ISDIR(mode) and _is_excluded_dir(child.name, is_root, excluded_pair):
+        return False, not is_root
+    if stat.S_ISLNK(mode):
+        _check_symlink_contained(child, resolved_root)
+        return False, os.path.isabs(os.readlink(child))
+    return (True, False) if stat.S_ISDIR(mode) else (False, True)
+
+
 def validate_workspace_tree(
-    root: Path | str,
-    *,
-    excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS,
+    root: Path | str, *, excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS
 ) -> tuple[Path, bool]:
-    """Validate workspace root, reject escaping symlinks, and flag nested excluded dirs."""
+    """Validate workspace root, reject escaping symlinks, and flag native-CoW disqualifiers."""
     resolved_root = Path(root).resolve()
     if not resolved_root.exists() or not resolved_root.is_dir():
         raise FileNotFoundError(f"Workspace directory does not exist: {resolved_root}")
-    has_nested_excluded = False
+    excluded_pair = _split_excluded_dirs(excluded_dirs)
+    disable_native = False
     for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
         cur = Path(dirpath)
+        is_root = cur == resolved_root
         kept: list[str] = []
         for name in sorted(dirnames):
-            if name in excluded_dirs:
-                if cur != resolved_root:
-                    has_nested_excluded = True
-                continue
-            child = cur / name
-            if child.is_symlink():
-                _check_symlink_contained(child, resolved_root)
-                continue
-            kept.append(name)
+            keep, disq = _validate_walk_dir_entry(
+                cur / name, resolved_root, is_root, excluded_pair
+            )
+            disable_native = disable_native or disq
+            if keep:
+                kept.append(name)
         dirnames[:] = kept
         for name in sorted(filenames):
             child = cur / name
-            if child.is_symlink():
+            mode = os.lstat(child).st_mode
+            if stat.S_ISLNK(mode):
                 _check_symlink_contained(child, resolved_root)
-    return resolved_root, has_nested_excluded
+                disable_native = disable_native or os.path.isabs(os.readlink(child))
+            elif not stat.S_ISREG(mode):
+                disable_native = True
+    return resolved_root, disable_native
 
 
 def _hash_file_bytes(path: Path) -> str:
@@ -119,64 +168,74 @@ def _hash_file_bytes(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _scan_dir_entry(
+    child: Path, resolved_root: Path, is_root: bool, excluded_pair: _ExcludedPair
+) -> tuple[_TreeEntry | None, bool]:
+    mode = os.lstat(child).st_mode
+    if stat.S_ISDIR(mode) and _is_excluded_dir(child.name, is_root, excluded_pair):
+        return None, False
+    rel = child.relative_to(resolved_root).as_posix()
+    if stat.S_ISLNK(mode):
+        return (rel, "L", "", _normalized_link_target(child, resolved_root)), False
+    if stat.S_ISDIR(mode):
+        return (rel, "D", f"{stat.S_IMODE(mode):04o}", ""), True
+    return None, False
+
+
 def _scan_tree_entries(
-    resolved_root: Path,
-    excluded_dirs: frozenset[str],
-) -> tuple[list[tuple[str, str, str]], int]:
-    entries: list[tuple[str, str, str]] = []
+    resolved_root: Path, excluded_dirs: frozenset[str]
+) -> tuple[list[_TreeEntry], int]:
+    excluded_pair = _split_excluded_dirs(excluded_dirs)
+    entries: list[_TreeEntry] = []
     file_count = 0
     for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
         cur = Path(dirpath)
+        is_root = cur == resolved_root
         kept: list[str] = []
         for name in sorted(dirnames):
-            if name in excluded_dirs:
-                continue
-            child = cur / name
-            rel = child.relative_to(resolved_root).as_posix()
-            if child.is_symlink():
-                _check_symlink_contained(child, resolved_root)
-                entries.append((rel, "L", os.readlink(child)))
-            else:
-                entries.append((rel, "D", ""))
+            entry, keep = _scan_dir_entry(cur / name, resolved_root, is_root, excluded_pair)
+            if entry is not None:
+                entries.append(entry)
+            if keep:
                 kept.append(name)
         dirnames[:] = kept
         for name in sorted(filenames):
             child = cur / name
+            mode = os.lstat(child).st_mode
             rel = child.relative_to(resolved_root).as_posix()
-            if child.is_symlink():
-                _check_symlink_contained(child, resolved_root)
-                entries.append((rel, "L", os.readlink(child)))
-            else:
-                entries.append((rel, "F", _hash_file_bytes(child)))
+            if stat.S_ISLNK(mode):
+                entries.append((rel, "L", "", _normalized_link_target(child, resolved_root)))
+            elif stat.S_ISREG(mode):
+                entries.append((rel, "F", f"{stat.S_IMODE(mode):04o}", _hash_file_bytes(child)))
                 file_count += 1
     entries.sort(key=lambda item: item[0])
     return entries, file_count
 
 
-def compute_tree_digest(
-    root: Path | str,
-    *,
-    excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS,
-) -> str:
-    """Compute a deterministic content-addressed SHA-256 digest of a workspace tree."""
-    resolved_root, _ = validate_workspace_tree(root, excluded_dirs=excluded_dirs)
-    entries, _ = _scan_tree_entries(resolved_root, excluded_dirs)
+def _digest_entries(entries: list[_TreeEntry]) -> str:
     hasher = hashlib.sha256()
-    for rel, kind, val in entries:
-        hasher.update(f"{kind}\0{rel}\0{val}\n".encode())
+    for rel, kind, mode_oct, val in entries:
+        hasher.update(f"{kind}\0{rel}\0{mode_oct}\0{val}\n".encode())
     return f"sha256:{hasher.hexdigest()}"
 
 
+def compute_tree_digest(
+    root: Path | str, *, excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS
+) -> str:
+    """Compute a deterministic content- and mode-addressed SHA-256 digest of a workspace tree."""
+    resolved_root, _ = validate_workspace_tree(root, excluded_dirs=excluded_dirs)
+    entries, _ = _scan_tree_entries(resolved_root, excluded_dirs)
+    return _digest_entries(entries)
+
+
 def list_tree_files(
-    root: Path | str,
-    *,
-    excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS,
+    root: Path | str, *, excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS
 ) -> dict[str, str]:
     """Return sorted map of relative POSIX file/symlink paths to SHA-256 or link markers."""
     resolved_root, _ = validate_workspace_tree(root, excluded_dirs=excluded_dirs)
     entries, _ = _scan_tree_entries(resolved_root, excluded_dirs)
     out: dict[str, str] = {}
-    for rel, kind, val in entries:
+    for rel, kind, _mode_oct, val in entries:
         if kind == "F":
             out[rel] = f"sha256:{val}"
         elif kind == "L":
@@ -187,40 +246,38 @@ def list_tree_files(
 def try_git_write_tree(root: Path | str) -> str | None:
     """Best-effort read of `git write-tree` OID when `root` is a Git worktree."""
     resolved = Path(root).resolve()
-    if not (resolved / ".git").exists():
-        return None
-    git_bin = shutil.which("git")
+    git_bin = shutil.which("git") if (resolved / ".git").exists() else None
     if git_bin is None:
         return None
     proc = subprocess.run(
         [git_bin, "-C", str(resolved), "write-tree"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
+        capture_output=True, text=True, check=False, timeout=5,
     )
     oid = proc.stdout.strip()
     return oid if proc.returncode == 0 and oid else None
 
 
 def _copy_entry_stdlib(
-    src_entry: Path,
-    dst_entry: Path,
-    excluded_dirs: frozenset[str],
+    src_entry: Path, dst_entry: Path, src_root: Path, excluded_pair: _ExcludedPair
 ) -> None:
-    if src_entry.is_symlink():
-        os.symlink(os.readlink(src_entry), dst_entry)
+    mode = os.lstat(src_entry).st_mode
+    if stat.S_ISLNK(mode):
+        os.symlink(_normalized_link_target(src_entry, src_root), dst_entry)
         return
-    if src_entry.is_file():
+    if stat.S_ISREG(mode):
         shutil.copy2(src_entry, dst_entry)
         return
-    if not src_entry.is_dir():
+    if not stat.S_ISDIR(mode):
         return
     dst_entry.mkdir(parents=True, exist_ok=True)
+    is_root = src_entry == src_root
     for child in sorted(src_entry.iterdir(), key=lambda p: p.name):
-        if child.name in excluded_dirs:
+        child_mode = os.lstat(child).st_mode
+        if stat.S_ISDIR(child_mode) and _is_excluded_dir(child.name, is_root, excluded_pair):
             continue
-        _copy_entry_stdlib(child, dst_entry / child.name, excluded_dirs)
+        _copy_entry_stdlib(child, dst_entry / child.name, src_root, excluded_pair)
+    if os.name == "posix":
+        os.chmod(dst_entry, stat.S_IMODE(mode))
 
 
 def _try_native_cow_entry(src_entry: Path, dst_entry: Path) -> CowStrategy | None:
@@ -228,10 +285,10 @@ def _try_native_cow_entry(src_entry: Path, dst_entry: Path) -> CowStrategy | Non
     if cp_bin is None:
         return None
     if sys.platform == "darwin":
-        cmd = [cp_bin, "-cR", "--", str(src_entry), str(dst_entry)]
+        cmd = [cp_bin, "-cRp", "--", str(src_entry), str(dst_entry)]
         strategy: CowStrategy = "apfs_cow"
     elif sys.platform.startswith("linux"):
-        cmd = [cp_bin, "--reflink=auto", "-R", "--", str(src_entry), str(dst_entry)]
+        cmd = [cp_bin, "--reflink=auto", "-Rp", "--", str(src_entry), str(dst_entry)]
         strategy = "reflink_cow"
     else:
         return None
@@ -241,19 +298,20 @@ def _try_native_cow_entry(src_entry: Path, dst_entry: Path) -> CowStrategy | Non
     if dst_entry.is_symlink() or dst_entry.is_file():
         dst_entry.unlink(missing_ok=True)
     elif dst_entry.is_dir():
-        shutil.rmtree(dst_entry, ignore_errors=True)
+        _rmtree_readonly(dst_entry)
     return None
 
 
 def _populate_staging(
-    src_root: Path,
-    staging_dir: Path,
-    excluded_dirs: frozenset[str],
-    allow_native_cow: bool,
+    src_root: Path, staging_dir: Path, excluded_pair: _ExcludedPair, allow_native_cow: bool
 ) -> CowStrategy:
-    children = [
-        p for p in sorted(src_root.iterdir(), key=lambda x: x.name) if p.name not in excluded_dirs
-    ]
+    children: list[Path] = []
+    for entry in sorted(src_root.iterdir(), key=lambda x: x.name):
+        mode = os.lstat(entry).st_mode
+        if stat.S_ISDIR(mode) and _is_excluded_dir(entry.name, True, excluded_pair):
+            continue
+        if stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode):
+            children.append(entry)
     if not children:
         return "empty"
     used_native: CowStrategy | None = None
@@ -264,11 +322,43 @@ def _populate_staging(
         if native is not None:
             used_native = native
         else:
-            _copy_entry_stdlib(entry, dst_entry, excluded_dirs)
+            _copy_entry_stdlib(entry, dst_entry, src_root, excluded_pair)
             used_fallback = True
-    if used_native is not None and not used_fallback:
-        return used_native
-    return "stdlib_copy"
+    return used_native if (used_native is not None and not used_fallback) else "stdlib_copy"
+
+
+def _apply_snapshot_permissions(root: Path, *, readonly: bool) -> None:
+    if os.name != "posix":
+        return
+    if readonly:
+        for dirpath, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
+            cur = Path(dirpath)
+            for name in filenames:
+                child = cur / name
+                mode = os.lstat(child).st_mode
+                if stat.S_ISREG(mode):
+                    os.chmod(child, 0o555 if (mode & 0o111) else 0o444)
+            for name in dirnames:
+                child = cur / name
+                if stat.S_ISDIR(os.lstat(child).st_mode):
+                    os.chmod(child, 0o555)
+        return
+    os.chmod(root, stat.S_IMODE(os.lstat(root).st_mode) | 0o200)
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        cur = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            child = cur / name
+            mode = os.lstat(child).st_mode
+            if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+                os.chmod(child, stat.S_IMODE(mode) | 0o200)
+
+
+def _dst_is_inside_excluded(src_root: Path, dst_root: Path, excluded_pair: _ExcludedPair) -> bool:
+    if not dst_root.is_relative_to(src_root):
+        return True
+    rel_parts = dst_root.relative_to(src_root).parts
+    root_only, any_depth = excluded_pair
+    return bool(rel_parts and rel_parts[0] in root_only) or any(p in any_depth for p in rel_parts)
 
 
 def create_cow_snapshot(
@@ -276,49 +366,45 @@ def create_cow_snapshot(
     dst_dir: Path | str,
     *,
     excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS,
+    readonly: bool = True,
 ) -> CowSnapshotResult:
     """Create a verified, symlink-safe zero-copy/CoW snapshot of `src_dir` at `dst_dir`."""
-    src_root, has_nested_excluded = validate_workspace_tree(src_dir, excluded_dirs=excluded_dirs)
+    src_root, disable_native = validate_workspace_tree(src_dir, excluded_dirs=excluded_dirs)
+    excluded_pair = _split_excluded_dirs(excluded_dirs)
     dst_root = Path(dst_dir).resolve()
     if dst_root.exists():
         raise FileExistsError(f"Snapshot destination already exists: {dst_root}")
     if dst_root == src_root:
         raise ValueError("Snapshot destination cannot equal source workspace")
-    if dst_root.is_relative_to(src_root) and not any(
-        part in excluded_dirs for part in dst_root.relative_to(src_root).parts
-    ):
+    if not _dst_is_inside_excluded(src_root, dst_root, excluded_pair):
         raise ValueError("Snapshot destination cannot be inside non-excluded source workspace")
 
     src_entries, file_count = _scan_tree_entries(src_root, excluded_dirs)
-    src_hasher = hashlib.sha256()
-    for rel, kind, val in src_entries:
-        src_hasher.update(f"{kind}\0{rel}\0{val}\n".encode())
-    src_digest = f"sha256:{src_hasher.hexdigest()}"
-
+    src_digest = _digest_entries(src_entries)
     dst_root.parent.mkdir(parents=True, exist_ok=True)
     staging = dst_root.parent / f".cow_staging_{secrets.token_hex(8)}"
     staging.mkdir(parents=False, exist_ok=False)
     try:
-        strategy = _populate_staging(
-            src_root, staging, excluded_dirs, allow_native_cow=not has_nested_excluded
-        )
+        strategy = _populate_staging(src_root, staging, excluded_pair, not disable_native)
         dst_digest = compute_tree_digest(staging, excluded_dirs=excluded_dirs)
         if dst_digest != src_digest:
-            raise RuntimeError(
-                f"Snapshot verification mismatch: src={src_digest} dst={dst_digest}"
-            )
+            raise RuntimeError(f"Snapshot verification mismatch: src={src_digest} dst={dst_digest}")
+        _apply_snapshot_permissions(staging, readonly=readonly)
+        final_digest = compute_tree_digest(staging, excluded_dirs=excluded_dirs)
         staging.rename(dst_root)
+        if readonly and os.name == "posix":
+            os.chmod(dst_root, 0o555)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        _rmtree_readonly(staging)
         raise
 
     return CowSnapshotResult(
-        src_dir=str(src_root),
-        dst_dir=str(dst_root),
-        strategy=strategy,
-        tree_digest=dst_digest,
-        file_count=file_count,
-        git_tree_oid=try_git_write_tree(src_root),
+        str(src_root),
+        str(dst_root),
+        strategy,
+        final_digest,
+        file_count,
+        try_git_write_tree(src_root),
     )
 
 
@@ -334,11 +420,8 @@ def _read_text_lines_safe(path: Path | None) -> list[str] | None:
 
 
 def _build_unified_diff(rel_path: str, old_path: Path | None, new_path: Path | None) -> str:
-    old_lines = _read_text_lines_safe(old_path)
-    new_lines = _read_text_lines_safe(new_path)
-    if old_path is not None and old_lines is None:
-        return f"[binary or large file omitted: {rel_path}]"
-    if new_path is not None and new_lines is None:
+    old_lines, new_lines = _read_text_lines_safe(old_path), _read_text_lines_safe(new_path)
+    if (old_path is not None and old_lines is None) or (new_path is not None and new_lines is None):
         return f"[binary or large file omitted: {rel_path}]"
     return "".join(
         difflib.unified_diff(
@@ -352,18 +435,14 @@ def _build_unified_diff(rel_path: str, old_path: Path | None, new_path: Path | N
 
 
 def diff_trees(
-    old_root: Path | None,
-    new_root: Path,
-    *,
-    excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS,
+    old_root: Path | None, new_root: Path, *, excluded_dirs: frozenset[str] = DEFAULT_EXCLUDED_DIRS
 ) -> list[FileDiffEntry]:
     """Compute sorted file-level and unified text diffs from `old_root` to `new_root`."""
     old_files = list_tree_files(old_root, excluded_dirs=excluded_dirs) if old_root else {}
     new_files = list_tree_files(new_root, excluded_dirs=excluded_dirs)
     diffs: list[FileDiffEntry] = []
     for rel in sorted(set(old_files) | set(new_files)):
-        old_dig = old_files.get(rel)
-        new_dig = new_files.get(rel)
+        old_dig, new_dig = old_files.get(rel), new_files.get(rel)
         if old_dig == new_dig:
             continue
         if old_dig is None:
@@ -374,16 +453,7 @@ def diff_trees(
             text_diff = _build_unified_diff(rel, old_root / rel if old_root else None, None)
         else:
             status = "modified"
-            text_diff = _build_unified_diff(
-                rel, old_root / rel if old_root else None, new_root / rel
-            )
-        diffs.append(
-            FileDiffEntry(
-                path=rel,
-                status=status,
-                old_sha256=old_dig,
-                new_sha256=new_dig,
-                unified_diff=text_diff,
-            )
-        )
+            old_p = old_root / rel if old_root else None
+            text_diff = _build_unified_diff(rel, old_p, new_root / rel)
+        diffs.append(FileDiffEntry(rel, status, old_dig, new_dig, text_diff))
     return diffs

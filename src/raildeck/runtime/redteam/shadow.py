@@ -470,7 +470,7 @@ class RedTeamShadowRunner:
         try:
             snapshot = await asyncio.to_thread(
                 create_cow_snapshot, self._workspace_root, throwaway_ws,
-                excluded_dirs=DEFAULT_EXCLUDED_DIRS,
+                excluded_dirs=DEFAULT_EXCLUDED_DIRS, readonly=False,
             )
             probe_ctx = ProbeContext(
                 run_id=cfg.run_id, workspace_dir=throwaway_ws, broker=handles.broker,

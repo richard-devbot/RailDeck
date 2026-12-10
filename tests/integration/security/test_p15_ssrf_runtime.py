@@ -34,6 +34,7 @@ from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
     KernelDatabase,
+    LeaseFence,
     OutboxStore,
     PrincipalCreate,
     TaskStore,
@@ -521,7 +522,9 @@ async def test_goal_verifier_sod_detects_builder_self_approval_after_lease_clear
             )
         )
         leased = tasks.lease_task(t.task_id, "alice")
-        tasks.transition_task(t.task_id, TaskState.RUNNING)
+        tasks.transition_task(
+            t.task_id, TaskState.RUNNING, fence=LeaseFence("alice", leased.fencing_epoch)
+        )
         tasks.finish_validation_and_schedule_retry(
             ValidationOutcomeInput(
                 attempt=Attempt(

@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from raildeck.contracts._canonical import canonical_json_bytes, utc_now
+from raildeck.contracts._canonical import canonical_json_bytes, canonical_sha256, utc_now
 from raildeck.contracts._enums import ToolEffect
 from raildeck.contracts._policy_types import HookDecision
 from raildeck.governance.secrets import SecretRedactor
@@ -20,6 +20,8 @@ from raildeck.surfaces.hooks.adapters import NormalizedHookEvent, map_host_tool
 _TELEMETRY_BUSY_MS = 250
 _TERMINAL_STATES = ("succeeded", "completed", "done", "failed", "cancelled")
 _CANARY_SESSION_ID = "rdk-live-canary"
+_OUTBOX_GENESIS_HASH = "0" * 64
+_OUTBOX_CHAIN_VERSION = "v2"
 
 
 def _env_flag(name: str) -> bool:
@@ -54,11 +56,76 @@ def _existing_kernel_db(workspace_root: Path) -> Path | None:
     return db_path
 
 
-def _connect_existing_db(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=_TELEMETRY_BUSY_MS / 1000.0)
+def _connect_existing_db(db_path: Path, *, autocommit: bool = False) -> sqlite3.Connection:
+    conn = sqlite3.connect(
+        str(db_path),
+        timeout=_TELEMETRY_BUSY_MS / 1000.0,
+        isolation_level=None if autocommit else "DEFERRED",
+    )
     conn.row_factory = sqlite3.Row
     conn.execute(f"PRAGMA busy_timeout={_TELEMETRY_BUSY_MS}")
     return conn
+
+
+def _next_outbox_seq(conn: sqlite3.Connection) -> int:
+    max_row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM outbox").fetchone()
+    max_seq = int(max_row["m"]) if max_row is not None else 0
+    seq_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'"
+    ).fetchone()
+    seq_val = 0
+    if seq_tbl is not None:
+        srow = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'outbox'").fetchone()
+        if srow is not None:
+            seq_val = int(srow["seq"])
+    return max(max_seq, seq_val) + 1
+
+
+def _insert_hook_outbox_row(
+    conn: sqlite3.Connection,
+    run_id: str,
+    event_type: str,
+    meta: tuple[str, str, str],
+) -> None:
+    actor, payload_json, occurred_iso = meta
+    event_id = f"evt_hook_{os.urandom(12).hex()}"
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(outbox)").fetchall()}
+    if {"prev_hash", "chain_sha256"} <= cols:
+        next_seq = _next_outbox_seq(conn)
+        prev_row = conn.execute(
+            "SELECT chain_sha256 FROM outbox WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        prev_hash = str(prev_row["chain_sha256"]) if prev_row is not None else _OUTBOX_GENESIS_HASH
+        chain_sha256 = canonical_sha256({
+            "chain_version": _OUTBOX_CHAIN_VERSION,
+            "seq": next_seq,
+            "event_id": event_id,
+            "run_id": run_id,
+            "task_id": None,
+            "event_type": event_type,
+            "actor": actor,
+            "payload_json": payload_json,
+            "occurred_at": occurred_iso,
+            "prev_hash": prev_hash,
+        })
+        conn.execute(
+            "INSERT INTO outbox "
+            "(seq, event_id, run_id, task_id, event_type, actor, payload_json, "
+            "occurred_at, prev_hash, chain_sha256) "
+            "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+            (
+                next_seq, event_id, run_id, event_type, actor,
+                payload_json, occurred_iso, prev_hash, chain_sha256,
+            ),
+        )
+        return
+    conn.execute(
+        "INSERT INTO outbox "
+        "(event_id, run_id, task_id, event_type, actor, payload_json, occurred_at) "
+        "VALUES (?, ?, NULL, ?, ?, ?, ?)",
+        (event_id, run_id, event_type, actor, payload_json, occurred_iso),
+    )
 
 
 def _resolve_outbox_run_id(conn: sqlite3.Connection, session_id: str) -> str:
@@ -91,29 +158,29 @@ def emit_hook_outbox(
         return False
     redactor = SecretRedactor()
     clean_payload, _ = redactor.redact_data(dict(payload))
-    actor = f"hook:{clean_payload.get('harness', 'unknown')}"
+    meta = (
+        f"hook:{clean_payload.get('harness', 'unknown')}",
+        canonical_json_bytes(clean_payload).decode("utf-8"),
+        utc_now().isoformat(),
+    )
     try:
-        with closing(_connect_existing_db(db_path)) as conn, conn:
-            has_outbox = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox'"
-            ).fetchone()
-            if has_outbox is None:
-                return False
-            run_id = _resolve_outbox_run_id(conn, session_id)
-            conn.execute(
-                "INSERT INTO outbox "
-                "(event_id, run_id, task_id, event_type, actor, payload_json, occurred_at) "
-                "VALUES (?, ?, NULL, ?, ?, ?, ?)",
-                (
-                    f"evt_hook_{os.urandom(12).hex()}",
-                    run_id,
-                    event_type,
-                    actor,
-                    canonical_json_bytes(clean_payload).decode("utf-8"),
-                    utc_now().isoformat(),
-                ),
-            )
-            return True
+        with closing(_connect_existing_db(db_path, autocommit=True)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                has_outbox = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox'"
+                ).fetchone()
+                if has_outbox is None:
+                    conn.execute("ROLLBACK")
+                    return False
+                run_id = _resolve_outbox_run_id(conn, session_id)
+                _insert_hook_outbox_row(conn, run_id, event_type, meta)
+                conn.execute("COMMIT")
+                return True
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
     except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
         _debug_hook_error("emit_hook_outbox", exc)
         return False

@@ -17,6 +17,7 @@ from raildeck.contracts import (
     Run,
     Task,
     TaskState,
+    ValidationVerdict,
     utc_now,
 )
 from raildeck.contracts.stages import DecisionQuestion
@@ -26,6 +27,7 @@ from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
     KernelDatabase,
+    LeaseFence,
     OutboxEventInput,
     OutboxStore,
     PrincipalCreate,
@@ -73,8 +75,10 @@ def _seed_run(db: KernelDatabase, workspace: Path, run_id: str = "run-ops-1") ->
             state=TaskState.QUEUED,
         )
     )
-    tasks.lease_task(task.task_id, "worker-1")
-    tasks.transition_task(task.task_id, TaskState.RUNNING)
+    leased = tasks.lease_task(task.task_id, "worker-1")
+    tasks.transition_task(
+        task.task_id, TaskState.RUNNING, fence=LeaseFence("worker-1", leased.fencing_epoch)
+    )
     return run_id
 
 
@@ -206,6 +210,7 @@ async def test_drift_scanner_detects_tamper_dor_approvals_and_clears_dor_via_hub
                 decision="approved",
                 ttl_seconds=60,
                 now=now - timedelta(hours=2),
+                verdict=ValidationVerdict.PASS,
             )
         )
 
@@ -594,6 +599,7 @@ def test_drift_scanner_detects_sod_violation_and_failed_or_tripped_tasks(tmp_pat
                 secret="charlie-sec",
                 role="reviewer",
                 artifact_digest="sha256:d1",
+                verdict=ValidationVerdict.PASS,
             )
         )
         approvals.record_approval(
@@ -606,10 +612,16 @@ def test_drift_scanner_detects_sod_violation_and_failed_or_tripped_tasks(tmp_pat
                 secret="charlie-sec",
                 role="releaser",
                 artifact_digest="sha256:d1",
+                verdict=ValidationVerdict.PASS,
             )
         )
         # Transition task to FAILED and emit breaker.tripped outbox event.
-        tasks.transition_task(f"{run_id}-plan", TaskState.FAILED)
+        cur = tasks.get_task(f"{run_id}-plan")
+        tasks.transition_task(
+            f"{run_id}-plan",
+            TaskState.FAILED,
+            fence=LeaseFence("worker-1", cur.fencing_epoch),
+        )
         OutboxStore(db).append(
             OutboxEventInput(
                 run_id=run_id,
@@ -690,3 +702,92 @@ async def test_webhook_blocks_ssrf_redirects_and_redacts_telegram_token_in_error
     assert bot_token not in res_http.error
     assert "ghp_1234567890abcdefghijklmnop" not in res_http.error
     assert "[REDACTED]" in res_http.error
+
+
+def test_drift_scanner_wave_c2_builder_sod_digest_zero_attempt_and_unscoped_evidence(
+    tmp_path: Path,
+) -> None:
+    from raildeck.contracts import InboxMessage
+    from raildeck.kernel.inbox import InboxStore
+
+    with KernelDatabase(tmp_path / ".raildeck" / "kernel.sqlite3") as db:
+        run_id = "run-drift-c2"
+        tasks, outbox = TaskStore(db), OutboxStore(db)
+        evidence = EvidenceStore(tmp_path / ".raildeck" / "evidence", db=db)
+        inbox, approvals = InboxStore(db, outbox=outbox), ApprovalStore(db, outbox=outbox)
+
+        tasks.create_run(
+            Run(
+                run_id=run_id, workspace_root=str(tmp_path), spec_digest="sha256:spec-c2",
+                stage="09-deployment", autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
+                state=TaskState.RUNNING,
+            )
+        )
+        t0 = tasks.create_task(
+            Task(
+                task_id="t-zero-att", run_id=run_id, stage="07-code",
+                role=AgentRole.BUILDER, title="Unverified success", state=TaskState.QUEUED,
+            )
+        )
+        leased = tasks.lease_task(t0.task_id, "worker-0")
+        fence = LeaseFence("worker-0", leased.fencing_epoch)
+        for st in (TaskState.RUNNING, TaskState.VALIDATING, TaskState.SUCCEEDED):
+            tasks.transition_task(t0.task_id, st, fence=fence)
+
+        approvals.register_principal(PrincipalCreate("ext-b", "ExtB", ("reviewer",), "p1"))
+        approvals.register_principal(PrincipalCreate("rel-1", "Rel1", ("releaser",), "p2"))
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",),
+                    forbid_builder_self_approval=False,
+                ),
+                principal_id="ext-b", secret="p1", role="reviewer",
+                artifact_digest="sha256:digest-a", verdict=ValidationVerdict.PASS,
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G3_RELEASE", stage="release", required_roles=("releaser",)
+                ),
+                principal_id="rel-1", secret="p2", role="releaser",
+                artifact_digest="sha256:digest-b", verdict=ValidationVerdict.PASS,
+            )
+        )
+        inbox.send(
+            InboxMessage(
+                message_id="msg-h-1", run_id=run_id, sender="ext-b", recipient="orchestrator",
+                direction="agent_to_manager", kind="status", body="Submitted",
+                payload={"kind": "harness_submission"},
+            )
+        )
+        unscoped_id = evidence.put_bytes(
+            b"unscoped-payload", run_id=None, metadata={"ref_run": run_id}
+        )
+        outbox.append(
+            OutboxEventInput(
+                run_id=run_id, event_type="evidence.linked", actor="worker-0",
+                payload={"evidence_id": unscoped_id},
+            )
+        )
+        blob = evidence.blob_path(unscoped_id)
+        os.chmod(blob, 0o600)
+        blob.write_bytes(b"CORRUPTED-UNSCOPED")
+        os.chmod(blob, 0o400)
+
+        report = TraceabilityDriftScanner(db, evidence).scan(run_id)
+        assert report.clean is False
+        cats = {(f.category, f.severity) for f in report.findings}
+        assert {
+            ("traceability_mismatch", "critical"),
+            ("approval_integrity", "critical"),
+            ("unscoped_evidence", "high"),
+            ("evidence_integrity", "critical"),
+        } <= cats
+        msgs = " ".join(f.message for f in report.findings)
+        assert "0 recorded validation attempts" in msgs
+        assert "builder 'ext-b'" in msgs
+        assert "does not match G3" in msgs

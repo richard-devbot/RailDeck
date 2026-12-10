@@ -29,6 +29,7 @@ from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
     InboxStore,
+    LeaseFence,
     OutboxEventInput,
     PrincipalCreate,
     TaskStore,
@@ -483,8 +484,10 @@ async def test_phase7_pillar2_drift_and_decision_queue_e2e(tmp_path: Path) -> No
                 state=TaskState.QUEUED,
             )
         )
-        tasks.lease_task(t.task_id, "worker-drift")
-        tasks.transition_task(t.task_id, TaskState.RUNNING)
+        leased = tasks.lease_task(t.task_id, "worker-drift")
+        tasks.transition_task(
+            t.task_id, TaskState.RUNNING, fence=LeaseFence("worker-drift", leased.fencing_epoch)
+        )
         hub.stores.approvals.register_principal(
             PrincipalCreate("alice", "Alice Adjudicator", ("reviewer", "adjudicator"), "alice-dor!")
         )
@@ -831,8 +834,10 @@ async def test_phase7_pillar4_studio2d_islands_wcag_and_studio3d_v3_e2e(
                 state=TaskState.QUEUED,
             )
         )
-        tasks.lease_task(t.task_id, "worker-ui")
-        tasks.transition_task(t.task_id, TaskState.RUNNING)
+        leased = tasks.lease_task(t.task_id, "worker-ui")
+        tasks.transition_task(
+            t.task_id, TaskState.RUNNING, fence=LeaseFence("worker-ui", leased.fencing_epoch)
+        )
 
         cookie = await _login_cookie(hub)
         hdrs = {"host": _HOST_HDR, "cookie": cookie}

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from raildeck.contracts import TaskState, utc_now
+from raildeck.contracts import Task, TaskState, utc_now
 from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc, iso_to_dt
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 from raildeck.kernel.tasks import TaskStore
@@ -32,7 +32,6 @@ _NON_RETRYABLE_TOKENS: tuple[str, ...] = (
 )
 _HUMAN_ESCALATE = frozenset({ErrorClass.BILLING_QUOTA, ErrorClass.AUTH_ERROR})
 _BLOCKED_STATES = frozenset({TaskState.INPUT_REQUIRED, TaskState.FAILED, TaskState.CANCELLED})
-_TERMINAL_FAIL = frozenset({TaskState.FAILED, TaskState.CANCELLED})
 OutcomeInput = BaseException | int | str | TaskState | ClassifiedError
 
 
@@ -217,6 +216,19 @@ def _row_to_schedule(row: sqlite3.Row) -> ScheduleRecord:
     )
 
 
+def _propagate_blocked_ids(tasks: list[Task]) -> set[str]:
+    blocked_ids = {t.task_id for t in tasks if t.state in _BLOCKED_STATES}
+    queued = [t for t in tasks if t.state is TaskState.QUEUED]
+    changed = True
+    while changed:
+        changed = False
+        for task in queued:
+            if task.task_id not in blocked_ids and any(d in blocked_ids for d in task.depends_on):
+                blocked_ids.add(task.task_id)
+                changed = True
+    return blocked_ids
+
+
 class PipelineRecoveryManager:
     """Computes deterministic startup recovery plans and tracks missed schedules in SQLite."""
 
@@ -246,14 +258,13 @@ class PipelineRecoveryManager:
 
         tasks = self._task_store.list_tasks(run_id)
         completed = tuple(t.task_id for t in tasks if t.state is TaskState.SUCCEEDED)
-        failed_ids = {t.task_id for t in tasks if t.state in _TERMINAL_FAIL}
-        blocked = [t.task_id for t in tasks if t.state in _BLOCKED_STATES]
-        resumable: list[str] = []
-        for task in tasks:
-            if task.state is not TaskState.QUEUED:
-                continue
-            target = blocked if any(d in failed_ids for d in task.depends_on) else resumable
-            target.append(task.task_id)
+        blocked_ids = _propagate_blocked_ids(tasks)
+        blocked = [t.task_id for t in tasks if t.task_id in blocked_ids]
+        resumable = [
+            t.task_id
+            for t in tasks
+            if t.state is TaskState.QUEUED and t.task_id not in blocked_ids
+        ]
 
         plan = RecoveryPlan(run_id, completed, tuple(resumable), tuple(blocked), reclaimed_ids)
         if reclaimed_ids:

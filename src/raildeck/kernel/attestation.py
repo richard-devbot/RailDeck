@@ -6,33 +6,36 @@ import base64
 import binascii
 import hmac
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any, Required, TypedDict, Unpack
 
 from raildeck.contracts import (
+    Attempt,
     Run,
+    Task,
     TaskState,
     ValidationVerdict,
     canonical_json_bytes,
     sha256_hex,
-    utc_now,
 )
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.budgets import BudgetLedger
-from raildeck.kernel.db import KernelDatabase, dt_to_iso
+from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc, iso_to_dt
 from raildeck.kernel.ed25519 import Ed25519KeyPair, key_id_from_public_bytes, verify_signature
 from raildeck.kernel.evidence import EvidenceStore
-from raildeck.kernel.outbox import OutboxStore
+from raildeck.kernel.outbox import OUTBOX_CHAIN_VERSION, OutboxStore
 from raildeck.kernel.tasks import TaskStore
 
 IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 RAILD_PREDICATE_TYPE = "https://raildeck.dev/attestation/flight-recorder/v1"
 DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 MAX_DSSE_SIGNATURES = 16
-
-_OPTION_KEYS = frozenset(
-    {"signing_key", "base_commit", "diff_sha256", "enforcement_tier", "policy_digest"}
-)
+_OPTION_KEYS = frozenset({
+    "signing_key", "base_commit", "diff_sha256",
+    "enforcement_tier", "policy_digest", "generated_at",
+})
 
 
 class FlightRecorderOptions(TypedDict, total=False):
@@ -43,6 +46,16 @@ class FlightRecorderOptions(TypedDict, total=False):
     diff_sha256: str
     enforcement_tier: str
     policy_digest: str
+    generated_at: datetime | None
+
+
+@dataclass(frozen=True)
+class _BundleMeta:
+    base_commit: str
+    diff_sha256: str
+    enforcement_tier: str
+    policy_digest: str
+    generated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -67,19 +80,23 @@ def dsse_pae(payload_type: str, payload: bytes) -> bytes:
     return head + payload
 
 
-def _extract_options(options: FlightRecorderOptions) -> tuple[Ed25519KeyPair, dict[str, str]]:
+def _extract_options(options: FlightRecorderOptions) -> tuple[Ed25519KeyPair, _BundleMeta]:
     unknown = set(options) - _OPTION_KEYS
     if unknown:
         raise TypeError(f"Unexpected keyword argument(s): {', '.join(sorted(unknown))}")
     signing_key = options.get("signing_key")
     if not isinstance(signing_key, Ed25519KeyPair):
         raise TypeError("build_flight_recorder_bundle requires signing_key: Ed25519KeyPair")
-    return signing_key, {
-        "base_commit": str(options.get("base_commit", "HEAD")),
-        "diff_sha256": str(options.get("diff_sha256", "")),
-        "enforcement_tier": str(options.get("enforcement_tier", "tier_1_kernel")),
-        "policy_digest": str(options.get("policy_digest", "")),
-    }
+    raw_gen = options.get("generated_at")
+    if raw_gen is not None and not isinstance(raw_gen, datetime):
+        raise TypeError("generated_at must be a datetime or None")
+    return signing_key, _BundleMeta(
+        str(options.get("base_commit", "HEAD")),
+        str(options.get("diff_sha256", "")),
+        str(options.get("enforcement_tier", "tier_1_kernel")),
+        str(options.get("policy_digest", "")),
+        raw_gen,
+    )
 
 
 def _resolve_subject_sha256(run: Run, diff_sha256: str) -> str:
@@ -89,35 +106,47 @@ def _resolve_subject_sha256(run: Run, diff_sha256: str) -> str:
     return sha256_hex(f"{run.run_id}:{run.spec_digest}:{diff_sha256}".encode())
 
 
-def _resolve_overall_verdict(run: Run, verdicts: list[ValidationVerdict]) -> str:
-    if verdicts:
-        return ValidationVerdict.combine(verdicts).value
-    if run.state is TaskState.SUCCEEDED:
-        return ValidationVerdict.PASS.value
-    if run.state is TaskState.FAILED:
-        return ValidationVerdict.FAIL.value
-    return ValidationVerdict.UNAVAILABLE.value
+def compute_run_verdict(
+    run: Run, tasks: Sequence[Task], attempts_by_task: Mapping[str, Sequence[Attempt]]
+) -> ValidationVerdict:
+    """Compute fail-closed overall verdict from latest attempt per task and run/task states."""
+    if run.state is TaskState.FAILED or any(t.state is TaskState.FAILED for t in tasks):
+        return ValidationVerdict.FAIL
+    latest_verdicts: list[ValidationVerdict] = []
+    for t in tasks:
+        attempts = attempts_by_task.get(t.task_id, ())
+        if attempts:
+            last = attempts[-1]
+            latest_verdicts.append(
+                last.verdict if last.verdict is not None else ValidationVerdict.UNAVAILABLE
+            )
+        elif t.state is TaskState.SUCCEEDED:
+            latest_verdicts.append(ValidationVerdict.UNAVAILABLE)
+    if latest_verdicts:
+        return ValidationVerdict.combine(latest_verdicts)
+    return ValidationVerdict.UNAVAILABLE
 
 
 def _collect_tasks_and_attempts(
-    task_store: TaskStore, run_id: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[ValidationVerdict]]:
+    task_store: TaskStore, run: Run
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], ValidationVerdict]:
+    tasks = task_store.list_tasks(run.run_id)
     tasks_out: list[dict[str, Any]] = []
     attempts_out: list[dict[str, Any]] = []
-    verdicts: list[ValidationVerdict] = []
-    for t in task_store.list_tasks(run_id):
+    attempts_by_task: dict[str, list[Attempt]] = {}
+    for t in tasks:
         tasks_out.append(t.model_dump(mode="json", exclude={"run_id", "budget_ceiling"}))
-        for a in task_store.list_attempts(t.task_id):
-            if a.verdict is not None:
-                verdicts.append(a.verdict)
+        t_attempts = task_store.list_attempts(t.task_id)
+        attempts_by_task[t.task_id] = t_attempts
+        for a in t_attempts:
             dump = a.model_dump(mode="json", exclude={"run_id", "cost_usd"})
             dump["cost_display"] = a.cost_display
             attempts_out.append(dump)
-    return tasks_out, attempts_out, verdicts
+    return tasks_out, attempts_out, compute_run_verdict(run, tasks, attempts_by_task)
 
 
 def _collect_verified_evidence(
-    db: KernelDatabase, evidence: EvidenceStore, run_id: str,
+    db: KernelDatabase, evidence: EvidenceStore, run_id: str
 ) -> list[dict[str, Any]]:
     rows = db.query_all(
         "SELECT evidence_id, kind, metadata_json FROM evidence_index "
@@ -127,11 +156,12 @@ def _collect_verified_evidence(
     verified: list[dict[str, Any]] = []
     for row in rows:
         eid = str(row["evidence_id"])
-        # Re-read and SHA-256 verify every 0400 evidence blob; fails closed on tamper.
         blob = evidence.get_bytes(eid)
         entry: dict[str, Any] = {
-            "evidence_id": eid, "sha256": sha256_hex(blob),
-            "byte_length": len(blob), "kind": str(row["kind"]),
+            "evidence_id": eid,
+            "sha256": sha256_hex(blob),
+            "byte_length": len(blob),
+            "kind": str(row["kind"]),
         }
         meta = json.loads(str(row["metadata_json"]))
         if isinstance(meta, dict) and "exit_code" in meta:
@@ -140,50 +170,97 @@ def _collect_verified_evidence(
     return verified
 
 
-def _collect_outbox_summary(db: KernelDatabase, run_id: str) -> dict[str, Any]:
-    rows = db.query_all(
-        "SELECT seq, event_id, event_type, actor, payload_json FROM outbox "
-        "WHERE run_id = ? ORDER BY seq ASC",
-        (run_id,),
-    )
-    chain: list[dict[str, Any]] = []
-    exit_codes: list[dict[str, Any]] = []
-    for row in rows:
-        seq, etype = int(row["seq"]), str(row["event_type"])
-        chain.append({
-            "seq": seq, "event_id": str(row["event_id"]),
-            "event_type": etype, "actor": str(row["actor"]),
-        })
-        payload = json.loads(str(row["payload_json"]))
-        if isinstance(payload, dict) and "exit_code" in payload:
-            exit_codes.append({"seq": seq, "event_type": etype, "exit_code": payload["exit_code"]})
+def _extract_checkpoint_entry(seq: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    cp_id, digest = payload.get("checkpoint_id"), payload.get("tree_digest")
+    if not isinstance(cp_id, str) or not cp_id or not isinstance(digest, str) or not digest:
+        return None
+    raw_step, raw_files = payload.get("step_seq", seq), payload.get("file_count", 0)
     return {
-        "high_water_seq": OutboxStore(db).latest_seq(run_id),
-        "event_count": len(rows),
-        "chain_sha256": sha256_hex(canonical_json_bytes(chain)),
-        "verification_exit_codes": exit_codes,
+        "checkpoint_id": cp_id,
+        "step_seq": int(raw_step) if isinstance(raw_step, int) else seq,
+        "tree_digest": digest,
+        "file_count": int(raw_files) if isinstance(raw_files, int) else 0,
+        "strategy": str(payload.get("strategy", "")),
+        "stage": str(payload.get("stage", "")),
+        "label": str(payload.get("label", "")),
     }
 
 
+def _collect_outbox_and_checkpoints(
+    db: KernelDatabase, run_id: str
+) -> tuple[dict[str, Any], list[dict[str, Any]], datetime | None]:
+    verification = OutboxStore(db).verify_chain(run_id)
+    if not verification.ok:
+        detail = "; ".join(verification.errors) or "outbox hash chain mismatch"
+        raise RuntimeError(f"Outbox hash chain verification failed for run {run_id}: {detail}")
+    rows = db.query_all(
+        "SELECT seq, event_type, payload_json, occurred_at FROM outbox "
+        "WHERE run_id = ? ORDER BY seq ASC",
+        (run_id,),
+    )
+    exit_codes: list[dict[str, Any]] = []
+    checkpoints: list[dict[str, Any]] = []
+    latest_dt: datetime | None = None
+    for row in rows:
+        seq, etype = int(row["seq"]), str(row["event_type"])
+        ev_dt = iso_to_dt(str(row["occurred_at"]))
+        if latest_dt is None or ev_dt > latest_dt:
+            latest_dt = ev_dt
+        payload = json.loads(str(row["payload_json"]))
+        if isinstance(payload, dict) and "exit_code" in payload:
+            exit_codes.append({"seq": seq, "event_type": etype, "exit_code": payload["exit_code"]})
+        if etype == "checkpoint.recorded" and isinstance(payload, dict):
+            cp = _extract_checkpoint_entry(seq, payload)
+            if cp is not None:
+                checkpoints.append(cp)
+    summary = {
+        "chain_version": OUTBOX_CHAIN_VERSION,
+        "high_water_seq": verification.high_water_seq,
+        "event_count": verification.event_count,
+        "chain_sha256": verification.head_hash,
+        "verification_exit_codes": exit_codes,
+    }
+    return summary, checkpoints, latest_dt
+
+
 def _assemble_statement(
-    db: KernelDatabase, evidence: EvidenceStore, run_id: str, meta: dict[str, str],
+    db: KernelDatabase, evidence: EvidenceStore, run_id: str, meta: _BundleMeta
 ) -> dict[str, Any]:
     task_store = TaskStore(db)
     run = task_store.get_run(run_id)
-    tasks_out, attempts_out, verdicts = _collect_tasks_and_attempts(task_store, run_id)
+    tasks_out, attempts_out, overall_verdict = _collect_tasks_and_attempts(task_store, run)
     approvals = ApprovalStore(db).list_approvals(run_id)
     approvals_out = [apr.model_dump(mode="json", exclude={"run_id"}) for apr in approvals]
     sod_gate_ids = sorted({apr.gate_id for apr in approvals if apr.decision == "approved"})
     verified_evidence = _collect_verified_evidence(db, evidence, run_id)
+    outbox_summary, checkpoints, latest_outbox_dt = _collect_outbox_and_checkpoints(db, run_id)
     budget = BudgetLedger(db).summarize(run_id)
-    run_sha = _resolve_subject_sha256(run, meta["diff_sha256"])
-    subjects: list[dict[str, Any]] = [{
-        "name": f"raildeck:run/{run.run_id}",
-        "digest": {"sha256": run_sha, "gitCommit": meta["base_commit"]},
-    }]
-    subjects.extend(
-        {"name": f"raildeck:evidence/{item['evidence_id']}", "digest": {"sha256": item["sha256"]}}
-        for item in verified_evidence
+    run_sha = _resolve_subject_sha256(run, meta.diff_sha256)
+    subjects: list[dict[str, Any]] = [
+        {
+            "name": f"raildeck:run/{run.run_id}",
+            "digest": {"sha256": run_sha, "gitCommit": meta.base_commit},
+        },
+        *(
+            {
+                "name": f"raildeck:evidence/{item['evidence_id']}",
+                "digest": {"sha256": item["sha256"]},
+            }
+            for item in verified_evidence
+        ),
+        *(
+            {
+                "name": f"raildeck:checkpoint/{cp['checkpoint_id']}",
+                "digest": {"sha256": str(cp["tree_digest"]).removeprefix("sha256:")},
+            }
+            for cp in checkpoints
+        ),
+    ]
+    run_updated = ensure_utc(run.updated_at)
+    resolved_gen = (
+        ensure_utc(meta.generated_at)
+        if meta.generated_at is not None
+        else (max(latest_outbox_dt, run_updated) if latest_outbox_dt is not None else run_updated)
     )
     return {
         "_type": IN_TOTO_STATEMENT_TYPE,
@@ -191,16 +268,16 @@ def _assemble_statement(
         "predicateType": RAILD_PREDICATE_TYPE,
         "predicate": {
             "schema_version": "1.0",
-            "generated_at": dt_to_iso(utc_now()),
+            "generated_at": dt_to_iso(resolved_gen),
             "run": run.model_dump(mode="json", exclude={"budget_ceiling"}),
-            "git": {"base_commit": meta["base_commit"], "diff_sha256": meta["diff_sha256"]},
+            "git": {"base_commit": meta.base_commit, "diff_sha256": meta.diff_sha256},
             "governance": {
                 "isolation_tier": run.isolation_tier.value,
-                "enforcement_tier": meta["enforcement_tier"],
+                "enforcement_tier": meta.enforcement_tier,
                 "autonomy_level": run.autonomy_level.value,
-                "policy_digest": meta["policy_digest"],
+                "policy_digest": meta.policy_digest,
             },
-            "verdict": _resolve_overall_verdict(run, verdicts),
+            "verdict": overall_verdict.value,
             "telemetry": {
                 **asdict(budget),
                 "total_cost_usd": (
@@ -209,8 +286,12 @@ def _assemble_statement(
                 ),
                 "cost_display": budget.cost_display,
             },
-            "tasks": tasks_out, "attempts": attempts_out, "approvals": approvals_out,
-            "sod_gate_ids": sod_gate_ids, "outbox": _collect_outbox_summary(db, run_id),
+            "tasks": tasks_out,
+            "attempts": attempts_out,
+            "approvals": approvals_out,
+            "sod_gate_ids": sod_gate_ids,
+            "outbox": outbox_summary,
+            "checkpoints": checkpoints,
             "evidence": verified_evidence,
         },
     }
@@ -242,7 +323,6 @@ def _decode_strict_b64(raw: Any, field: str) -> tuple[bytes | None, str | None]:
         decoded = base64.b64decode(raw.encode("ascii"), validate=True)
     except (UnicodeEncodeError, binascii.Error, ValueError):
         return None, f"DSSE field '{field}' contains invalid base64"
-    # Canonical round-trip check catches 1-bit flips even in unused base64 padding bits.
     if base64.b64encode(decoded).decode("ascii") != raw:
         return None, f"DSSE field '{field}' is non-canonical base64 (possible bit tamper)"
     return decoded, None
@@ -351,9 +431,7 @@ def verify_flight_recorder_bundle(
     if not isinstance(sigs, list) or not sigs:
         errors.append("DSSE envelope must contain at least one signature")
     elif len(sigs) > MAX_DSSE_SIGNATURES:
-        errors.append(
-            f"DSSE envelope exceeds max signatures ({len(sigs)} > {MAX_DSSE_SIGNATURES})"
-        )
+        errors.append(f"DSSE envelope exceeds max signatures ({len(sigs)} > {MAX_DSSE_SIGNATURES})")
     else:
         pae = dsse_pae(DSSE_PAYLOAD_TYPE, payload_bytes)
         for entry in sigs:
@@ -367,17 +445,11 @@ def _safe_md(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
 
-def render_pr_badge(
-    bundle: dict[str, Any],
-    *,
-    public_key_hex: str | None = None,
-) -> str:
+def render_pr_badge(bundle: dict[str, Any], *, public_key_hex: str | None = None) -> str:
     """Render a concise Markdown PR Verification Badge (refusing fake VERIFIED without a key)."""
     trusted = public_key_hex is not None
     result = verify_flight_recorder_bundle(
-        bundle,
-        public_key_hex=public_key_hex,
-        allow_untrusted_embedded_key=not trusted,
+        bundle, public_key_hex=public_key_hex, allow_untrusted_embedded_key=not trusted
     )
     if not result.ok:
         reasons = "; ".join(_safe_md(err) for err in result.errors) or "verification failed"
@@ -407,9 +479,7 @@ def render_pr_badge(
         else "| **Trust** | `UNVERIFIED (self-signed; no trusted public key pinned)` |\n"
     )
     return (
-        f"{heading}"
-        "| Field | Value |\n| :--- | :--- |\n"
-        f"{trust_row}"
+        f"{heading}| Field | Value |\n| :--- | :--- |\n{trust_row}"
         f"| **Run ID** | `{_safe_md(result.run_id)}` |\n"
         f"| **Verdict** | `{_safe_md(verdict)}` |\n"
         f"| **Isolation / Enforcement** | `{iso}` / `{enf}` |\n"
@@ -423,6 +493,6 @@ def render_pr_badge(
 __all__ = [
     "DSSE_PAYLOAD_TYPE", "IN_TOTO_STATEMENT_TYPE", "MAX_DSSE_SIGNATURES",
     "RAILD_PREDICATE_TYPE", "AttestationVerifyResult", "Ed25519KeyPair",
-    "FlightRecorderOptions", "build_flight_recorder_bundle", "dsse_pae",
-    "render_pr_badge", "verify_flight_recorder_bundle",
+    "FlightRecorderOptions", "build_flight_recorder_bundle", "compute_run_verdict",
+    "dsse_pae", "render_pr_badge", "verify_flight_recorder_bundle",
 ]

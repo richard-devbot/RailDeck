@@ -27,6 +27,7 @@ from raildeck.contracts import (
 from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
+    LeaseFence,
     PrincipalCreate,
     TaskStore,
     ValidationOutcomeInput,
@@ -136,7 +137,11 @@ def _execute_repo_delegation(
         )
     )
     leased = tasks.lease_task(task.task_id, f"worker-{repo_id}")
-    tasks.transition_task(leased.task_id, TaskState.RUNNING)
+    tasks.transition_task(
+        leased.task_id,
+        TaskState.RUNNING,
+        fence=LeaseFence(f"worker-{repo_id}", leased.fencing_epoch),
+    )
 
     ev_rec = EvidenceRecord(
         subject={"repo_id": repo_id, "artifact": "contract"},

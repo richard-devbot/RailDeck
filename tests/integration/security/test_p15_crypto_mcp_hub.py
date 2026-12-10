@@ -643,11 +643,27 @@ def test_server_side_sod_bidirectional_gates_reject_allowed_and_min_verdict(tmp_
             Run(run_id="run-sod-rev", workspace_root=str(tmp_path), spec_digest="f" * 64)
         )
         store.record_approval(
-            ApprovalRequest("run-sod-rev", g3, "bob", "bob-sec", "releaser", "sha256:d2")
+            ApprovalRequest(
+                "run-sod-rev",
+                g3,
+                "bob",
+                "bob-sec",
+                "releaser",
+                "sha256:d2",
+                verdict=ValidationVerdict.PASS,
+            )
         )
         with pytest.raises(SeparationOfDutiesError):
             store.record_approval(
-                ApprovalRequest("run-sod-rev", g2, "bob", "bob-sec", "reviewer", "sha256:d2")
+                ApprovalRequest(
+                    "run-sod-rev",
+                    g2,
+                    "bob",
+                    "bob-sec",
+                    "reviewer",
+                    "sha256:d2",
+                    verdict=ValidationVerdict.PASS,
+                )
             )
 
         # 5. require_verdict=True fails closed when no verdict was recorded.

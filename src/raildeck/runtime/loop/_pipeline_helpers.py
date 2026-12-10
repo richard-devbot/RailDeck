@@ -1,0 +1,266 @@
+"""Extracted executors, hardened workspace read tool, and stage-validator helpers (Layer 4)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shlex
+import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import raildeck.contracts as rc
+import raildeck.kernel as rk
+import raildeck.runtime as rr
+import raildeck.runtime.executors as rx
+import raildeck.runtime.loop as rl
+import raildeck.runtime.loop.retry_scheduler as rrs
+import raildeck.runtime.stages as rs
+import raildeck.runtime.stages.env_adopt as rea
+from raildeck.governance import is_read_protected_path
+from raildeck.kernel.okf_fts5 import OkfKnowledgeStore
+from raildeck.profiles.loader import expand_dag_to_tasks
+from raildeck.runtime.context.compiler import ContextCompiler
+
+_MAX_READ_TOOL_BYTES = 65_536
+_LLM_READ_BLOCKED_PREFIXES: tuple[str, ...] = (
+    ".raildeck/evidence", ".raildeck/validators", ".raildeck/policy", ".raildeck/state",
+    ".raildeck/kernel.sqlite3", ".raildeck/okf.sqlite3", ".raildeck/a2a_node_key.json",
+)
+
+
+@dataclass(frozen=True)
+class CommandCheckOptions:
+    """Inputs controlling auto-detected stage command checks across execution modes."""
+
+    mode: str
+    command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None
+    allow_host_test_commands: bool = False
+    docker_configured: bool = False
+
+
+def make_context_compiler(
+    db: rk.KernelDatabase, evidence: rk.EvidenceStore, okf: OkfKnowledgeStore
+) -> ContextCompiler:
+    """Construct a `ContextCompiler` bound to the driver's SQLite, evidence, and OKF stores."""
+    return ContextCompiler(db=db, evidence_store=evidence, okf_store=okf)
+
+
+def create_run_safe(
+    db: rk.KernelDatabase, task_store: rk.TaskStore,
+    orch: rs.SdlcStageOrchestrator, launch: rs.RunLaunchSpec,
+) -> None:
+    """Create a run with multi-run task ID namespacing when canonical IDs already exist."""
+    raw = expand_dag_to_tasks(
+        launch.run_id, express=launch.express, profile=launch.profile, packs=launch.packs
+    )
+    if not raw or not db.query_one("SELECT 1 FROM tasks WHERE task_id=?", (raw[0].task_id,)):
+        orch.create_run(launch)
+        return
+    m = {t.task_id: f"{launch.run_id}:{t.task_id}" for t in raw}
+    tasks = [t.model_copy(update={"task_id": m[t.task_id], "depends_on": tuple(
+        m.get(d, d) for d in t.depends_on)}) for t in raw]
+    eff = {rc.ToolEffect.READ} | {e for t in tasks for e in t.budget_ceiling.allowed_effects}
+    task_store.create_run(rc.Run(
+        run_id=launch.run_id, workspace_root=str(launch.workspace_root.resolve()),
+        spec_digest=launch.spec_digest, stage=tasks[0].stage,
+        budget_ceiling=rc.BudgetCeiling(allowed_effects=frozenset(eff)),
+    ))
+    task_store.create_tasks(tasks)
+
+
+def _detect_stage_command_checks(
+    ws: Path, options: CommandCheckOptions
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    if options.command_checks is not None:
+        return {s: {n: tuple(a) for n, a in c.items()} for s, c in options.command_checks.items()}
+    if options.mode == "dry-run" or not ws.is_dir():
+        return {}
+    if options.mode == "llm" and not (
+        options.allow_host_test_commands or options.docker_configured
+    ):
+        return {}
+    detected: dict[str, tuple[str, ...]] = {}
+    for idx, raw_cmd in enumerate(rea.probe_environment(ws).test_commands, 1):
+        argv = tuple(shlex.split(raw_cmd, posix=os.name != "nt"))
+        if argv and (options.docker_configured or shutil.which(argv[0]) is not None):
+            detected[f"detected_test_{idx}"] = argv
+    return {"08-testing": detected} if detected else {}
+
+
+def _reject_symlink_ancestors(candidate: Path, stop_root: Path) -> None:
+    cur = candidate
+    while cur != stop_root:
+        if cur.is_symlink():
+            raise PermissionError(f"Symlink read rejected: {cur.name!r}")
+        if (parent := cur.parent) == cur:
+            break
+        cur = parent
+
+
+def _is_llm_read_blocked(rel_posix: str) -> bool:
+    return any(
+        rel_posix == p or rel_posix.startswith(f"{p}/") for p in _LLM_READ_BLOCKED_PREFIXES
+    )
+
+
+def _workspace_read_tool(ws: Path) -> rx.LlmToolSpec:
+    resolved_ws = ws.resolve()
+
+    def _read_handler(action: rc.ToolAction) -> dict[str, Any]:
+        raw = str(action.arguments.get("path") or "")
+        if not raw or "\x00" in raw:
+            raise PermissionError(f"Invalid read path rejected: {raw!r}")
+        p = Path(raw)
+        raw_cand = (
+            (resolved_ws / p.relative_to(ws) if p.is_relative_to(ws) else p)
+            if p.is_absolute() else (resolved_ws / p)
+        )
+        if raw_cand.is_relative_to(resolved_ws):
+            _reject_symlink_ancestors(raw_cand, resolved_ws)
+        target = raw_cand.resolve()
+        if resolved_ws != target and resolved_ws not in target.parents:
+            raise ValueError(f"Path outside workspace root: {raw!r}")
+        rel = target.relative_to(resolved_ws).as_posix().lower()
+        if is_read_protected_path(str(target), str(resolved_ws)) or _is_llm_read_blocked(rel):
+            raise PermissionError(f"Protected path read rejected: {raw!r}")
+        if not target.is_file():
+            raise FileNotFoundError(f"File not found: {raw!r}")
+        data = target.read_bytes()[:_MAX_READ_TOOL_BYTES]
+        return {"path": str(target), "content": data.decode("utf-8", errors="replace")}
+
+    return rx.LlmToolSpec(
+        tool_name="fs.read", effect=rc.ToolEffect.READ, handler=_read_handler,
+        description="Read a UTF-8 file inside the workspace root (bounded to 64 KiB).",
+        parameters_schema={
+            "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"],
+        },
+    )
+
+
+class _StageValidatorBackend:
+    name: str = "raildeck.runtime.loop.stage_validator"
+    isolation_tier: rc.IsolationTier = rc.IsolationTier.TIER_0_WORKTREE
+
+    def __init__(
+        self, runner: rl.StageValidatorRunner,
+        command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
+        *, docker_backend: rr.DockerValidatorBackend | None = None,
+    ) -> None:
+        self._runner, self._command_checks = runner, command_checks or {}
+        self._docker_backend = docker_backend
+
+    async def validate(self, req: rr.ValidationRequest) -> rr.ValidationOutcome:
+        args = req.action.arguments if req.action else {}
+        omap = dict(args["output"]) if isinstance(args.get("output"), Mapping) else {}
+        r1, r2 = args.get("evidence_refs", ()), omap.get("evidence_refs") or ()
+        refs = list(dict.fromkeys([*(str(r) for r in r1 if r), *(str(r) for r in r2 if r)]))
+        body = {**omap, "summary": str(args.get("summary") or omap.get("summary") or ""),
+                "evidence_refs": refs}
+        stg = str(args.get("stage_id") or req.policy_ctx.stage)
+        stage_cmds = dict(self._command_checks.get(stg, {}))
+        host_cmds = {} if self._docker_backend is not None else stage_cmds
+        res = await self._runner.validate(rl.StageValidationInput(
+            req.run_id, req.task_id, stg, body, req.workspace_dir, host_cmds, req.timeout_seconds
+        ))
+        dout: list[rr.ValidationOutcome] = []
+        if self._docker_backend is not None and stage_cmds:
+            for cname, argv in stage_cmds.items():
+                dreq = rr.ValidationRequest(
+                    req.run_id, req.task_id, cname, argv, req.workspace_dir,
+                    req.policy_ctx, timeout_seconds=req.timeout_seconds,
+                )
+                dout.append(await self._docker_backend.validate(dreq))
+        verdict = rc.reduce_verdicts([res.verdict, *(o.verdict for o in dout)])
+        issues = [*res.issues, *(o.stderr or o.summary for o in dout
+                                 if o.verdict is not rc.ValidationVerdict.PASS)]
+        tier = rc.IsolationTier.TIER_2_CONTAINER if dout else self.isolation_tier
+        elapsed = sum(c.elapsed_ms for c in res.checks) + sum(o.elapsed_ms for o in dout)
+        infra = verdict is rc.ValidationVerdict.UNAVAILABLE and (
+            res.is_infra_failure or any(o.is_infra_failure for o in dout)
+        )
+        msg = f"{res.profile.validator_id}: {verdict.value} ({len(res.checks) + len(dout)} checks)"
+        return rr.ValidationOutcome(
+            req.check_name, verdict, tier, msg, stderr="; ".join(issues),
+            elapsed_ms=elapsed, evidence_id=res.evidence_id, is_infra_failure=infra,
+        )
+
+
+class _DryRunStepExecutor:
+    def __init__(self, obj: str, ws: Path, needs: tuple[rea.SetupNeed, ...]) -> None:
+        self._obj, self._ws, self._needs = obj, ws, needs
+
+    async def execute(self, ctx: rr.WorkerStepContext) -> rr.StepResult:
+        out: dict[str, Any] = {
+            "stage": ctx.task.stage, "task_id": ctx.task.task_id,
+            "mode": "dry-run", "objective": self._obj,
+        }
+        if ctx.task.stage == "00-environment" and self._ws.is_dir():
+            out["environment"] = rea.probe_environment(self._ws).model_dump(mode="json")
+            out["setup_needs"] = [n.to_dict() for n in self._needs]
+        return rr.StepResult(f"[dry-run] {ctx.task.stage}: {ctx.task.title}", True, out)
+
+
+class _MeteredRetryExecutor:
+    def __init__(self, inner: rr.StepExecutor, pm: tuple[str, str], pol: rrs.RetryPolicy) -> None:
+        self._inner, self._pol, (self._prov, self._mod) = inner, pol, pm
+        self._ctx: dict[str, rs.StageContext] = {}
+        self.attempt_meta: dict[str, tuple[str, str]] = {}
+
+    def on_stage_context(self, task_id: str, stage_ctx: rs.StageContext) -> None:
+        self._ctx[task_id] = stage_ctx
+        if callable(hook := getattr(self._inner, "on_stage_context", None)):
+            hook(task_id, stage_ctx)
+
+    async def execute(self, ctx: rr.WorkerStepContext) -> rr.StepResult:
+        self.attempt_meta[ctx.attempt_id], attempt, compactions = (self._prov, self._mod), 1, 0
+        max_compactions = max(1, self._pol.max_infra_retries)
+        while True:
+            try:
+                res, err = await self._inner.execute(ctx), None
+            except Exception as exc:  # noqa: BLE001
+                res, err = rr.StepResult(str(exc), False, error=str(exc)), exc
+            mod = str(res.output.get("model") or self._mod)
+            self.attempt_meta[ctx.attempt_id] = (self._prov, mod)
+            if (sc := self._ctx.get(ctx.task.task_id)) and sc.compiled_pack:
+                res.output.setdefault("playbook_uris", list(sc.compiled_pack.playbook_uris))
+            if res.succeeded or res.requires_input:
+                return res
+            dec = self._pol.decide(
+                err or res.error or res.summary, attempt=attempt, jitter_seed=ctx.attempt_id
+            )
+            if dec.action is rrs.RetryAction.COMPACT_AND_RETRY:
+                if compactions >= max_compactions:
+                    return replace(res, succeeded=False, requires_input=True)
+                compactions += 1
+                if len(ctx.unread_messages) > 2:
+                    ctx.unread_messages = ctx.unread_messages[-2:]
+                if callable(hook := getattr(self._inner, "compact", None)):
+                    hook()
+                attempt += 1
+                continue
+            if not (dec.should_retry and dec.action is rrs.RetryAction.RETRY):
+                esc = dec.action is rrs.RetryAction.ESCALATE_HUMAN
+                return replace(res, succeeded=False, requires_input=esc)
+            await asyncio.sleep(dec.delay_seconds)
+            attempt = dec.attempt_next
+
+
+def _stage_val_req(run: rc.Run, task: rc.Task, res: rr.WorkerResult) -> rr.ValidationRequest:
+    ctx = rc.PolicyContext(
+        run_id=run.run_id, task_id=task.task_id, stage=task.stage, actor_id="validator",
+        role=rc.AgentRole.VALIDATOR, autonomy_level=run.autonomy_level,
+        isolation_tier=run.isolation_tier, workspace_root=run.workspace_root,
+        budget_ceiling=rc.BudgetCeiling(allowed_effects=frozenset({rc.ToolEffect.READ})),
+        registered_tools=frozenset({"validator.stage"}),
+    )
+    act = rc.ToolAction(
+        tool_name="validator.stage", effect=rc.ToolEffect.READ, target_paths=(run.workspace_root,),
+        arguments={"stage_id": task.stage, "summary": res.summary,
+                   "evidence_refs": list(res.evidence_ids), "output": dict(res.output)},
+    )
+    return rr.ValidationRequest(
+        run.run_id, task.task_id, f"stage:{task.stage}", (), Path(run.workspace_root), ctx, act
+    )

@@ -30,6 +30,7 @@ from raildeck.contracts import (
     Run,
     ToolAction,
     ToolEffect,
+    ValidationVerdict,
     sha256_hex,
     utc_now,
 )
@@ -108,6 +109,7 @@ def _seed_signed_approval(
                 decision="approved",
                 reason="Looks good",
                 ttl_seconds=ttl_seconds,
+                verdict=ValidationVerdict.PASS,
             )
         )
     return db_path, apr.approval_id
@@ -278,15 +280,48 @@ def test_signed_approvals_verify_and_reject_tamper_cross_repo_unsigned_expired(
     shutil.copy2(db_a, ws_b / ".raildeck" / "kernel.sqlite3")
     assert has_verified_approval(ws_b, digest) is False
 
-    # Tampering with expires_at in SQLite invalidates signature -> REJECTED!
+    # V3 append-only trigger blocks direct SQL UPDATE on approvals.
     conn = sqlite3.connect(str(db_a))
-    conn.execute(
-        "UPDATE approvals SET expires_at = ? WHERE approval_id = ?",
-        ("2099-01-01T00:00:00+00:00", apr_id),
-    )
-    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute(
+            "UPDATE approvals SET expires_at = ? WHERE approval_id = ?",
+            ("2099-01-01T00:00:00+00:00", apr_id),
+        )
+    # Inserting a tampered row (mutated expires_at reusing original Ed25519 signature) -> REJECTED!
+    orig = conn.execute(
+        "SELECT run_id, gate_id, principal_id, role, artifact_digest, decision, reason, "
+        "created_at, operator_key_id, operator_sig_hex FROM approvals WHERE approval_id = ?",
+        (apr_id,),
+    ).fetchone()
     conn.close()
-    assert has_verified_approval(ws_a, digest) is False
+    assert orig is not None
+    ws_tamper = tmp_path / "tampered_sig_repo"
+    (ws_tamper / ".raildeck").mkdir(parents=True)
+    with KernelDatabase(ws_tamper / ".raildeck" / "kernel.sqlite3") as tdb:
+        TaskStore(tdb).create_run(
+            Run(
+                run_id="run-1",
+                workspace_root=str(ws_tamper),
+                spec_digest="a" * 64,
+                stage="07-code",
+                autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
+                budget_ceiling=BudgetCeiling(),
+            )
+        )
+        ApprovalStore(tdb).register_principal(
+            PrincipalCreate("human-op", "Operator", ("operator",), "op-secret-123")
+        )
+        with tdb.transaction() as tconn:
+            tconn.execute(
+                "INSERT INTO approvals (approval_id, run_id, gate_id, principal_id, role, "
+                "artifact_digest, decision, reason, created_at, expires_at, operator_key_id, "
+                "operator_sig_hex) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "apr_tampered_1", orig[0], orig[1], orig[2], orig[3], orig[4], orig[5],
+                    orig[6], orig[7], "2099-01-01T00:00:00+00:00", orig[8], orig[9],
+                ),
+            )
+    assert has_verified_approval(ws_tamper, digest) is False
 
     # Crafted unsigned approvals table (no operator_key_id / operator_sig_hex columns) -> REJECTED!
     ws_forged = tmp_path / "forged_repo"

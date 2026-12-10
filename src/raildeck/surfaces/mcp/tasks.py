@@ -193,10 +193,14 @@ class McpTaskManager:
             raise InvalidTransitionError(
                 f"Cannot cancel terminal task {task_id} in state {task.state.value}"
             )
-        cancelled = self._tasks.transition_task(task_id, TaskState.CANCELLED)
+        cancelled = self._tasks.transition_task(
+            task_id, TaskState.CANCELLED, allow_admin_override=True
+        )
         return serialize_mcp_task(cancelled, status_message=reason)
 
     def suspend_for_input(self, task_id: str, reason: str) -> dict[str, Any]:
         """Suspend an active task into inputRequired status (mapping TaskState.INPUT_REQUIRED)."""
-        suspended = self._tasks.suspend_for_input(task_id, reason)
+        suspended = self._tasks.suspend_for_input(
+            task_id, reason, suspension_kind="manual", allow_admin_override=True
+        )
         return serialize_mcp_task(suspended, status_message=reason)

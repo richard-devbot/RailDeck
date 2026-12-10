@@ -12,11 +12,13 @@ import pytest
 
 from raildeck.contracts import (
     AgentRole,
+    Attempt,
     AutonomyLevel,
     BudgetCeiling,
     EvidenceAuthority,
     EvidenceRecord,
     GatePolicy,
+    InboxMessage,
     IsolationTier,
     Run,
     Task,
@@ -30,8 +32,9 @@ from raildeck.kernel.approvals import ApprovalRequest, ApprovalStore, PrincipalC
 from raildeck.kernel.db import KernelDatabase, dt_to_iso
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
+from raildeck.kernel.inbox import InboxStore
 from raildeck.kernel.outbox import OutboxStore
-from raildeck.kernel.tasks import LeaseFence, TaskStore
+from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.playbooks.loader import CANONICAL_STAGE_IDS, RubricAccessError, load_stage_rubric
 from raildeck.runtime.loop import (
     CheckResult,
@@ -82,8 +85,18 @@ def _setup_run(
         leased = tasks.lease_task(t.task_id, "worker-1")
         fence = LeaseFence("worker-1", leased.fencing_epoch)
         tasks.transition_task(t.task_id, TaskState.RUNNING, fence=fence)
-        tasks.transition_task(t.task_id, TaskState.VALIDATING, fence=fence)
-        tasks.transition_task(t.task_id, TaskState.SUCCEEDED, fence=fence)
+        tasks.finish_validation_and_schedule_retry(
+            ValidationOutcomeInput(
+                attempt=Attempt(
+                    attempt_id=f"att-{run_id}-07",
+                    task_id=t.task_id,
+                    run_id=run_id,
+                    fencing_epoch=leased.fencing_epoch,
+                    verdict=ValidationVerdict.PASS,
+                ),
+                lease_owner="worker-1",
+            )
+        )
     return db, evidence, tasks, decisions, outbox
 
 
@@ -376,16 +389,58 @@ async def test_goal_verifier_all_predicates_and_bounded_outer_loop(tmp_path: Pat
         assert ev_only[0].passed is False
 
         # Outer loop remediation via async step_callback converges on iteration 3!
+        approvals = ApprovalStore(db, outbox=outbox)
+        approvals.register_principal(PrincipalCreate("rev-goal", "Reviewer", ("reviewer",), "r1"))
+        approvals.register_principal(PrincipalCreate("rel-goal", "Releaser", ("release",), "r2"))
+
         async def _remediate(iteration: int, _results: tuple[PredicateResult, ...]) -> None:
             if iteration == 1:
                 leased = tasks.lease_task(task_id, "worker-1")
                 fence = LeaseFence("worker-1", leased.fencing_epoch)
                 tasks.transition_task(task_id, TaskState.RUNNING, fence=fence)
-                tasks.transition_task(task_id, TaskState.VALIDATING, fence=fence)
-                tasks.transition_task(task_id, TaskState.SUCCEEDED, fence=fence)
+                tasks.finish_validation_and_schedule_retry(
+                    ValidationOutcomeInput(
+                        attempt=Attempt(
+                            attempt_id="att-goal-1",
+                            task_id=task_id,
+                            run_id="run-goal-1",
+                            fencing_epoch=leased.fencing_epoch,
+                            verdict=ValidationVerdict.PASS,
+                        ),
+                        lease_owner="worker-1",
+                    )
+                )
                 _seal_stage_evidence(evidence, "run-goal-1", "07-code")
             elif iteration == 2:
                 decisions.answer("dq-block-1", answer="OIDC", answered_by="human-lead")
+                digest = "sha256:" + "d" * 64
+                approvals.record_approval(
+                    ApprovalRequest(
+                        run_id="run-goal-1",
+                        policy=GatePolicy(
+                            gate_id="G2_REVIEW", stage="08-testing", required_roles=("reviewer",)
+                        ),
+                        principal_id="rev-goal",
+                        secret="r1",
+                        role="reviewer",
+                        artifact_digest=digest,
+                    )
+                )
+                approvals.record_approval(
+                    ApprovalRequest(
+                        run_id="run-goal-1",
+                        policy=GatePolicy(
+                            gate_id="G3_RELEASE",
+                            stage="09-deployment",
+                            required_roles=("release",),
+                            distinct_from_gates=("G2_REVIEW",),
+                        ),
+                        principal_id="rel-goal",
+                        secret="r2",
+                        role="release",
+                        artifact_digest=digest,
+                    )
+                )
 
         receipt = await verifier.verify_until_met(spec, step_callback=_remediate, max_iterations=3)
         assert receipt.met is True
@@ -484,5 +539,104 @@ async def test_goal_verifier_catches_sod_violation_and_command_failure(tmp_path:
         assert bad_res.predicate_results[0].passed is False
         assert bad_res.predicate_results[1].passed is False
         assert bad_res.predicate_results[2].verdict is ValidationVerdict.UNAVAILABLE
+    finally:
+        db.close()
+
+
+@pytest.mark.integration
+async def test_goal_verifier_wave_c2_requires_unexpired_g2_g3_and_blocks_inbox_builders(
+    tmp_path: Path,
+) -> None:
+    db, evidence, _, decisions, outbox = _setup_run(
+        tmp_path, run_id="run-sod-c2", succeed_tasks=True
+    )
+    try:
+        verifier = GoalVerifier(db, evidence, decisions=decisions, outbox=outbox)
+        approvals = ApprovalStore(db, outbox=outbox)
+        inbox = InboxStore(db, outbox=outbox)
+
+        # 1. Zero approvals MUST fail sod_clean().
+        zero_res = await verifier.evaluate(
+            GoalSpec("g-zero", "run-sod-c2", (GoalPredicate.sod_clean(),))
+        )
+        assert zero_res[0].passed is False
+        assert "missing_approval:G2" in zero_res[0].detail
+        assert "missing_approval:G3" in zero_res[0].detail
+
+        # 2. Expired G2 + mismatched G3 digest -> fails.
+        approvals.register_principal(PrincipalCreate("rev-c2", "Rev", ("reviewer",), "s1"))
+        approvals.register_principal(PrincipalCreate("rel-c2", "Rel", ("release",), "s2"))
+        past = utc_now() - timedelta(hours=2)
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id="run-sod-c2",
+                policy=GatePolicy(
+                    gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",)
+                ),
+                principal_id="rev-c2",
+                secret="s1",
+                role="reviewer",
+                artifact_digest="sha256:d1",
+                ttl_seconds=60,
+                now=past,
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id="run-sod-c2",
+                policy=GatePolicy(
+                    gate_id="G3_RELEASE",
+                    stage="release",
+                    required_roles=("release",),
+                    distinct_from_gates=("G2_REVIEW",),
+                ),
+                principal_id="rel-c2",
+                secret="s2",
+                role="release",
+                artifact_digest="sha256:d2",
+            )
+        )
+        bad_gate_res = await verifier.evaluate(
+            GoalSpec("g-bad", "run-sod-c2", (GoalPredicate.sod_clean(),))
+        )
+        assert bad_gate_res[0].passed is False
+        assert "expired_approval:G2" in bad_gate_res[0].detail
+        assert "digest_mismatch:G2_G3" in bad_gate_res[0].detail
+
+        # 3. Fresh matching G2 + G3 passes, until inbox harness_submission reveals rev-c2!
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id="run-sod-c2",
+                policy=GatePolicy(
+                    gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",)
+                ),
+                principal_id="rev-c2",
+                secret="s1",
+                role="reviewer",
+                artifact_digest="sha256:d2",
+            )
+        )
+        ok_res = await verifier.evaluate(
+            GoalSpec("g-ok", "run-sod-c2", (GoalPredicate.sod_clean(),))
+        )
+        assert ok_res[0].passed is True
+
+        inbox.send(
+            InboxMessage(
+                message_id="msg-gv-sub",
+                run_id="run-sod-c2",
+                sender="kernel",
+                recipient="orchestrator",
+                direction="agent_to_manager",
+                kind="status",
+                body="Patch",
+                payload={"kind": "harness_submission", "harness_id": "rev-c2"},
+            )
+        )
+        inbox_sod_res = await verifier.evaluate(
+            GoalSpec("g-inbox", "run-sod-c2", (GoalPredicate.sod_clean(),))
+        )
+        assert inbox_sod_res[0].passed is False
+        assert "builder_self_approval:rev-c2" in inbox_sod_res[0].detail
     finally:
         db.close()

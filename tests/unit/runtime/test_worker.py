@@ -298,8 +298,115 @@ async def test_worker_honors_inbox_pause_before_executing(tmp_path: Path) -> Non
         assert not executed
         assert res.suspended_for_input is True
         assert store.get_task(leased.task_id).state is TaskState.INPUT_REQUIRED
+        assert store.get_task(leased.task_id).suspension_kind == "manager_pause"
         replies = inbox.list_messages(run.run_id, recipient="manager")
         assert any(m.payload.get("paused") is True for m in replies)
+    finally:
+        db.close()
+
+
+async def test_worker_replayable_tool_call_and_policy_replay(tmp_path: Path) -> None:
+    from raildeck.contracts import Decision, PolicyContext
+    from raildeck.governance import compute_policy_digest
+    from raildeck.governance.broker import decide
+
+    db, _store, _inbox, evidence, worker, run, leased = _setup_worker(tmp_path)
+
+    class _ReadSecretArgExecutor:
+        async def execute(self, ctx: WorkerStepContext) -> StepResult:
+            await ctx.invoke_tool(
+                ToolAction(
+                    tool_name="fs.read",
+                    effect=ToolEffect.READ,
+                    arguments={"path": "README.md", "note": "top-secret-token-xyz"},
+                    target_paths=(str(Path(run.workspace_root) / "README.md"),),
+                ),
+                lambda _a: {"ok": True},
+            )
+            return StepResult(summary="Read completed", succeeded=True, output={"ok": True})
+
+    try:
+        res = await worker.execute_task(run, leased, _ReadSecretArgExecutor())
+        assert len(res.tool_calls) == 1
+        rec = evidence.get_record(res.tool_calls[0].evidence_id or "")
+        assert rec.predicate_type == "raildeck.tool_call.v1"
+        assert rec.subject["stage"] == "implement"
+        params, norm = rec.parameters, rec.normalized_result
+        assert params["arguments_redacted"] is True
+        assert "top-secret-token-xyz" not in str(params["tool_action"])
+        assert params["raw_action_digest"] != params["redacted_action_digest"]
+        action = ToolAction.model_validate(params["tool_action"])
+        pctx = PolicyContext.model_validate(params["policy_context"])
+        recorded_dec = Decision.model_validate(norm["decision"])
+        assert params["policy_digest"] == compute_policy_digest(pctx, ())
+        replayed = decide(action, pctx)
+        assert (replayed.outcome, replayed.rule_id, replayed.blast_radius) == (
+            recorded_dec.outcome, recorded_dec.rule_id, recorded_dec.blast_radius
+        )
+    finally:
+        db.close()
+
+
+async def test_worker_hydrates_breaker_persists_suspended_spend_and_keeps_harness_submission(
+    tmp_path: Path,
+) -> None:
+    from raildeck.kernel import BudgetLedger
+
+    ws = tmp_path / "ws"
+    ceiling = BudgetCeiling(
+        max_cost_usd=Decimal("0.50"),
+        max_tokens=100,
+        allowed_effects=frozenset({ToolEffect.READ}),
+        allowed_paths=(str(ws),),
+    )
+    db, store, inbox, _evidence, worker, run, leased = _setup_worker(tmp_path, ceiling=ceiling)
+    inbox.send(
+        InboxMessage(
+            message_id="msg_hsub_keep",
+            run_id=run.run_id,
+            sender="harness:antigravity",
+            recipient=leased.task_id,
+            direction="agent_to_manager",
+            kind="status",
+            body="submission",
+            payload={"kind": "harness_submission", "assignment_id": "assign_future"},
+        )
+    )
+    exec_calls = 0
+
+    class _ExpensiveOnce:
+        async def execute(self, _ctx: WorkerStepContext) -> StepResult:
+            nonlocal exec_calls
+            exec_calls += 1
+            return StepResult(
+                summary="Burned budget",
+                succeeded=True,
+                cost_usd=Decimal("0.75"),
+                input_tokens=80,
+                output_tokens=50,
+            )
+
+    try:
+        res1 = await worker.execute_task(run, leased, _ExpensiveOnce())
+        assert res1.suspended_for_input is True
+        assert res1.breaker_tripped is True
+        assert store.get_task(leased.task_id).suspension_kind == "circuit_breaker"
+        # harness_submission was NOT acked by _drain_inbox!
+        unread = inbox.receive_unread(run.run_id, leased.task_id)
+        assert [m.message_id for m in unread] == ["msg_hsub_keep"]
+        # Suspended spend persisted to BudgetLedger.
+        summary = BudgetLedger(db).summarize(run.run_id, task_id=leased.task_id)
+        assert summary.total_cost_usd == Decimal("0.75")
+        assert summary.total_tokens == 130
+
+        # Resume without raising budget ceiling -> hydration immediately re-trips without executing!
+        store.resume_from_input(leased.task_id, actor="human", reason="retry")
+        leased2 = store.lease_task(leased.task_id, "worker-1")
+        res2 = await worker.execute_task(run, leased2, _ExpensiveOnce())
+        assert exec_calls == 1
+        assert res2.suspended_for_input is True
+        assert res2.breaker_tripped is True
+        assert store.get_task(leased.task_id).suspension_kind == "circuit_breaker"
     finally:
         db.close()
 

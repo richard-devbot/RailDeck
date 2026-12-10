@@ -408,6 +408,7 @@ def test_issue_2_hub_approvals_unlock_supervised_writes_and_reject_expired_or_re
                 decision="approved",
                 reason="approved in Hub",
                 ttl_seconds=3600,
+                verdict=ValidationVerdict.PASS,
             )
         )
 

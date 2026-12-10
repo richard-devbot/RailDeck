@@ -368,7 +368,7 @@ class EvidenceStore:
         target = self._blobs_dir / f"{evidence_id}.blob"
         self._write_immutable_blob(target, data, digest)
         meta = dict(metadata) if metadata is not None else {}
-        meta["kind"] = "blob"
+        meta.setdefault("kind", "blob")
         if run_id is not None:
             meta["run_id"] = run_id
         eff_scope = _derive_bytes_scope(meta, scope)

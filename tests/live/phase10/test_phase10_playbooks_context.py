@@ -376,6 +376,7 @@ def _seed_recovery_state(
             secret="top-secret-passphrase",
             role="reviewer",
             artifact_digest=g2_digest,
+            verdict=ValidationVerdict.PASS,
         )
     )
     inbox.send(

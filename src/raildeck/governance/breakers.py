@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -128,6 +129,44 @@ class CircuitBreaker:
         self._used_tokens += tokens
         self._agent_exec_ms += agent_exec_ms
         return self._check_caps()
+
+    def hydrate(
+        self,
+        *,
+        spent_usd: Decimal | None = None,
+        used_tokens: int = 0,
+        agent_exec_ms: int = 0,
+        failure_counts: Mapping[str, int] | None = None,
+    ) -> BreakerTrip:
+        """Seed cumulative task spend, tokens, exec time, and prior failure signature counts."""
+        if used_tokens < 0 or agent_exec_ms < 0:
+            raise ValueError("used_tokens and agent_exec_ms must be non-negative")
+        if spent_usd is not None:
+            if not spent_usd.is_finite() or spent_usd < Decimal("0"):
+                raise ValueError("spent_usd must be finite and non-negative")
+            self._spent_usd += spent_usd
+        self._used_tokens += used_tokens
+        self._agent_exec_ms += agent_exec_ms
+        if failure_counts is not None:
+            for sig, count in failure_counts.items():
+                if count < 0:
+                    raise ValueError("failure_counts values must be non-negative")
+                if count > 0:
+                    self._failure_counts[sig] = self._failure_counts.get(sig, 0) + count
+        if self._trip is not None:
+            return self._trip
+        cap_trip = self._check_caps()
+        if cap_trip.tripped:
+            return cap_trip
+        for sig, count in self._failure_counts.items():
+            if count >= self._failure_cutoff:
+                return self._trip_now(
+                    "FAILURE_SIGNATURE_CUTOFF",
+                    f"Failure signature {sig} repeated {count} times "
+                    f"(cutoff {self._failure_cutoff}).",
+                    signature=sig,
+                )
+        return self.check()
 
     def _check_caps(self) -> BreakerTrip:
         max_cost = self._ceiling.max_cost_usd

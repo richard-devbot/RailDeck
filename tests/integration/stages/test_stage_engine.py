@@ -22,6 +22,7 @@ from raildeck.contracts import (
     Task,
     TaskState,
     ToolEffect,
+    ValidationVerdict,
     sha256_hex,
     utc_now,
 )
@@ -182,6 +183,7 @@ def _seed_sod_approvals(
             role="reviewer",
             artifact_digest=artifact_digest,
             builder_principal_id="builder-1",
+            verdict=ValidationVerdict.PASS,
         )
     )
     approvals.record_approval(
@@ -193,6 +195,7 @@ def _seed_sod_approvals(
             role="release_manager",
             artifact_digest=artifact_digest,
             builder_principal_id="builder-1",
+            verdict=ValidationVerdict.PASS,
         )
     )
 
@@ -622,6 +625,7 @@ def test_release_executor_sod_enforcement_local_tag_and_dsse_attestation(tmp_pat
                 secret="r-sec",
                 role="release_manager",
                 artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
             )
         )
         with pytest.raises(SeparationOfDutiesError, match="G2_REVIEW"):
@@ -646,6 +650,7 @@ def test_release_executor_sod_enforcement_local_tag_and_dsse_attestation(tmp_pat
                 secret="r-sec",
                 role="reviewer",
                 artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
             )
         )
         with pytest.raises(SeparationOfDutiesError, match="must differ from G2_REVIEW"):
@@ -676,6 +681,7 @@ def test_release_executor_sod_enforcement_local_tag_and_dsse_attestation(tmp_pat
                 role="release_manager",
                 artifact_digest=digest,
                 builder_principal_id="builder-1",
+                verdict=ValidationVerdict.PASS,
             )
         )
         # Digest mismatch still refused!
@@ -749,6 +755,7 @@ def test_release_executor_sod_enforcement_local_tag_and_dsse_attestation(tmp_pat
                 role="release_manager",
                 artifact_digest=new_digest,
                 builder_principal_id="builder-1",
+                verdict=ValidationVerdict.PASS,
             )
         )
         with pytest.raises(ApprovalInvalidError, match="G2_REVIEW"):
@@ -789,6 +796,141 @@ def test_release_executor_sod_enforcement_local_tag_and_dsse_attestation(tmp_pat
                     signing_key=key,
                 )
             )
+    finally:
+        db.close()
+
+
+@pytest.mark.integration
+def test_release_executor_wave_c2_server_builders_aliases_verify_gates_and_operator_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raildeck.contracts import InboxMessage
+    from raildeck.kernel.ed25519 import load_or_create_operator_key
+    from raildeck.kernel.inbox import InboxStore
+
+    op_key_path = tmp_path / "keys" / "operator.json"
+    monkeypatch.setenv("RDK_OPERATOR_KEY_PATH", str(op_key_path))
+
+    db, tasks, _, approvals, evidence, _ = _make_orchestrator(tmp_path / "state")
+    try:
+        run_id = "run-rel-c2"
+        digest = sha256_hex(b"release-artifact-c2")
+        tasks.create_run(
+            Run(
+                run_id=run_id,
+                workspace_root=str(tmp_path),
+                spec_digest=digest,
+                stage="09-deployment",
+            )
+        )
+        inbox = InboxStore(db)
+        approvals.register_principal(PrincipalCreate("ext-coder", "Ext", ("reviewer",), "p1"))
+        approvals.register_principal(PrincipalCreate("rev-2", "Rev2", ("reviewer",), "p2"))
+        approvals.register_principal(PrincipalCreate("rel-2", "Rel2", ("releaser",), "p3"))
+
+        # Record G2 alias with ext-coder, then reveal ext-coder as inbox builder -> blocked!
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G2",
+                    stage="review",
+                    required_roles=("reviewer",),
+                    forbid_builder_self_approval=False,
+                ),
+                principal_id="ext-coder",
+                secret="p1",
+                role="reviewer",
+                artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G3",
+                    stage="release",
+                    required_roles=("releaser",),
+                    distinct_from_gates=("G2",),
+                ),
+                principal_id="rel-2",
+                secret="p3",
+                role="releaser",
+                artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
+            )
+        )
+        inbox.send(
+            InboxMessage(
+                message_id="msg-rel-sub",
+                run_id=run_id,
+                sender="ext-coder",
+                recipient="orchestrator",
+                direction="agent_to_manager",
+                kind="status",
+                body="Submitted code",
+                payload={"kind": "harness_submission"},
+            )
+        )
+        executor = ReleaseExecutor(db, approvals, evidence)
+        with pytest.raises(SeparationOfDutiesError, match="Builder ext-coder"):
+            executor.verify_deployment_gates(run_id)
+
+        # Clean run with canonical G2 + G3 aliases verifies and signs with persisted operator key.
+        run_ok = "run-rel-c2-ok"
+        tasks.create_run(
+            Run(
+                run_id=run_ok,
+                workspace_root=str(tmp_path),
+                spec_digest=digest,
+                stage="09-deployment",
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_ok,
+                policy=GatePolicy(gate_id="G2", stage="review", required_roles=("reviewer",)),
+                principal_id="rev-2",
+                secret="p2",
+                role="reviewer",
+                artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
+            )
+        )
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_ok,
+                policy=GatePolicy(
+                    gate_id="G3",
+                    stage="release",
+                    required_roles=("releaser",),
+                    distinct_from_gates=("G2",),
+                ),
+                principal_id="rel-2",
+                secret="p3",
+                role="releaser",
+                artifact_digest=digest,
+                verdict=ValidationVerdict.PASS,
+            )
+        )
+        g2_ok, g3_ok = executor.verify_deployment_gates(run_ok)
+        assert g2_ok.principal_id == "rev-2" and g3_ok.principal_id == "rel-2"
+
+        receipt, bundle = executor.execute_with_attestation(
+            ReleaseRequest(
+                run_id=run_ok,
+                target="simulated",
+                ref_name="v0.9.0",
+                artifact_digest=digest,
+            )
+        )
+        assert receipt.approval_id == g3_ok.approval_id
+        assert op_key_path.is_file()
+        persisted_key = load_or_create_operator_key(op_key_path)
+        assert verify_flight_recorder_bundle(
+            bundle, public_key_hex=persisted_key.public_key_hex
+        ).ok is True
     finally:
         db.close()
 

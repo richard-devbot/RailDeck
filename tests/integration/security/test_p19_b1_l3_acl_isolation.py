@@ -105,7 +105,7 @@ def test_v1_to_v2_upgrade_backfill_and_wave_a_columns_preserved(tmp_path: Path) 
         raw.close()
 
     with KernelDatabase(db_path) as db:
-        assert db.schema_version() == SCHEMA_VERSION == 2
+        assert db.schema_version() == SCHEMA_VERSION == 3
         ev = EvidenceStore(tmp_path / ".raildeck" / "evidence", db=db)
         assert ev.get_index_acl("ev_" + "a" * 64) == ("validator_only", "validator")
         assert ev.get_index_acl("ev_" + "b" * 64) == ("validator_only", "validator")

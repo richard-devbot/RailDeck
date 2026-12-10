@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from raildeck.contracts import (
     RDK_FAILURE_SIGNATURE_CUTOFF,
@@ -17,11 +17,10 @@ from raildeck.contracts import (
     BlastRadius,
     Decision,
     DecisionOutcome,
-    EvidenceAuthority,
-    EvidenceRecord,
     InboxMessage,
     PolicyContext,
     Run,
+    SuspensionKind,
     Task,
     TaskState,
     ToolAction,
@@ -37,9 +36,18 @@ from raildeck.governance import (
 from raildeck.governance.crystallizer import CrystallizedRule, decide_with_crystallized
 from raildeck.kernel import EvidenceStore, InboxStore, LeaseFence, TaskStore
 from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
+from raildeck.runtime._worker_support import (
+    InboxKind,
+    ToolCallEvidenceInput,
+    build_tool_call_evidence,
+    drain_control_inbox,
+    hydrate_task_breaker,
+    persist_suspended_spend,
+    send_inbox_msg,
+    store_worker_evidence,
+)
 
 ToolHandler = Callable[[ToolAction], Awaitable[dict[str, Any]] | dict[str, Any]]
-InboxKind = Literal["whisper", "pause", "resume", "question", "status", "escalation"]
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,7 @@ class StepResult:
     error: str | None = None
     is_infra_failure: bool = False
     requires_input: bool = False
+    suspension_kind: SuspensionKind | None = None
 
 
 @dataclass(frozen=True)
@@ -123,54 +132,6 @@ class _FinalState:
     evidence_ids: tuple[str, ...]
 
 
-def _send_inbox_msg(
-    deps: WorkerDeps,
-    redactor: SecretRedactor,
-    msg_meta: tuple[str, str, str, InboxKind],
-    body_and_payload: tuple[str, dict[str, Any]],
-) -> InboxMessage | None:
-    if deps.inbox_store is None:
-        return None
-    run_id, sender, recipient, kind = msg_meta
-    body, payload = body_and_payload
-    clean_payload, _ = redactor.redact_data(payload)
-    direction: Literal["agent_to_manager", "agent_to_agent"] = (
-        "agent_to_manager" if recipient == "manager" else "agent_to_agent"
-    )
-    msg = InboxMessage(
-        message_id=f"msg_{secrets.token_hex(8)}",
-        run_id=run_id,
-        sender=sender,
-        recipient=recipient,
-        direction=direction,
-        kind=kind,
-        body=redactor.redact(body),
-        payload=clean_payload if isinstance(clean_payload, dict) else {},
-    )
-    return deps.inbox_store.send(msg)
-
-
-def _store_worker_evidence(
-    store: EvidenceStore,
-    subject: dict[str, Any],
-    op_and_pred: tuple[str, str],
-    params_and_result: tuple[dict[str, Any], dict[str, Any]],
-) -> str:
-    operation, predicate_type = op_and_pred
-    parameters, normalized_result = params_and_result
-    rec = EvidenceRecord(
-        subject=subject,
-        provider="raildeck.runtime.worker",
-        predicate_type=predicate_type,
-        operation=operation,
-        parameters=parameters,
-        normalized_result=normalized_result,
-        authority=EvidenceAuthority.CONTROLLED_REPLAY,
-        recorded_at=utc_now(),
-    )
-    return store.put_record(rec, run_id=str(subject["run_id"])).evidence_id
-
-
 @dataclass
 class WorkerStepContext:
     """Governed execution surface handed to `StepExecutor.execute()`."""
@@ -217,64 +178,43 @@ class WorkerStepContext:
         return self.breaker.record_failure(self.redactor.redact(error_text))
 
     def send_message(
-        self,
-        recipient: str,
-        kind: InboxKind,
-        body: str,
-        *,
-        payload: dict[str, Any] | None = None,
+        self, recipient: str, kind: InboxKind, body: str, *, payload: dict[str, Any] | None = None,
     ) -> InboxMessage | None:
         """Write a redacted bidirectional message to `InboxStore` when configured."""
-        stored = _send_inbox_msg(
-            self.deps,
-            self.redactor,
-            (self.run.run_id, self.task.task_id, recipient, kind),
-            (body, payload or {}),
+        stored = send_inbox_msg(
+            self.deps.inbox_store, self.redactor,
+            (self.run.run_id, self.task.task_id, recipient, kind), (body, payload or {}),
         )
         if stored is not None:
             self._sent_messages.append(stored)
         return stored
 
     def _record_tool_evidence(
-        self,
-        action: ToolAction,
-        decision: Decision,
-        output: dict[str, Any],
-        error: str | None,
+        self, action: ToolAction, decision: Decision,
+        rules: tuple[CrystallizedRule, ...], out_and_err: tuple[dict[str, Any], str | None],
     ) -> str:
-        clean_args, _ = self.redactor.redact_data(action.arguments)
-        subject = {
-            "run_id": self.run.run_id,
-            "task_id": self.task.task_id,
-            "attempt_id": self.attempt_id,
-        }
-        params = {
-            "effect": action.effect.value,
-            "arguments": clean_args if isinstance(clean_args, dict) else {},
-        }
-        result = {
-            "outcome": decision.outcome.value,
-            "rule_id": decision.rule_id,
-            "output": output,
-            "error": error,
-        }
-        ev_id = _store_worker_evidence(
-            self.deps.evidence_store,
-            subject,
-            (action.tool_name, "raildeck.tool_call.v1"),
-            (params, result),
+        output, error = out_and_err
+        subject, params, result = build_tool_call_evidence(
+            ToolCallEvidenceInput(
+                run_id=self.run.run_id, task=self.task, attempt_id=self.attempt_id,
+                action=action, policy_ctx=self.policy_ctx, decision=decision,
+                rules=rules, output=output, error=error,
+            ),
+            self.redactor,
+        )
+        ev_id = store_worker_evidence(
+            self.deps.evidence_store, subject,
+            (action.tool_name, "raildeck.tool_call.v1"), (params, result),
         )
         self._evidence_ids.append(ev_id)
         return ev_id
 
-    def _resolve_crystallized_rules(self) -> tuple[CrystallizedRule, ...] | None:
+    def _resolve_crystallized_rules(self) -> tuple[CrystallizedRule, ...]:
         if self.deps.crystallized_rules is not None:
             return self.deps.crystallized_rules
         db_path = self.deps.okf_db_path
-        if db_path is None:
-            ws = self.policy_ctx.workspace_root or self.run.workspace_root
-            if ws:
-                db_path = Path(ws) / ".raildeck" / "okf.sqlite3"
+        if db_path is None and (ws := self.policy_ctx.workspace_root or self.run.workspace_root):
+            db_path = Path(ws) / ".raildeck" / "okf.sqlite3"
         if db_path is None or not db_path.exists():
             return ()
         with CrystallizedRuleStore(db_path) as rule_store:
@@ -288,40 +228,38 @@ class WorkerStepContext:
             decision = Decision(
                 outcome=DecisionOutcome.DENY,
                 reason=f"Fail-closed crystallized rule store error ({type(exc).__name__}): {exc}",
-                rule_id="CRYSTALLIZED:FAIL_CLOSED_ERROR",
-                blast_radius=BlastRadius.CRITICAL,
+                rule_id="CRYSTALLIZED:FAIL_CLOSED_ERROR", blast_radius=BlastRadius.CRITICAL,
                 enforcement_tier=self.policy_ctx.enforcement_tier,
             )
-            return self._handle_non_allow(action, decision)
-        if rules:
-            decision = decide_with_crystallized(
-                action, self.policy_ctx, rules, broker=self.deps.broker
-            )
-        else:
-            decision = self.deps.broker.decide(action, self.policy_ctx)
+            return self._handle_non_allow(action, decision, ())
+        decision = (
+            decide_with_crystallized(action, self.policy_ctx, rules, broker=self.deps.broker)
+            if rules else self.deps.broker.decide(action, self.policy_ctx)
+        )
         if not decision.is_allowed:
-            return self._handle_non_allow(action, decision)
-        return await self._execute_allowed(action, decision, handler)
+            return self._handle_non_allow(action, decision, rules)
+        return await self._execute_allowed(action, decision, handler, rules)
 
-    def _handle_non_allow(self, action: ToolAction, decision: Decision) -> ToolCallResult:
+    def _handle_non_allow(
+        self, action: ToolAction, decision: Decision, rules: tuple[CrystallizedRule, ...],
+    ) -> ToolCallResult:
         reason = self.redactor.redact(decision.reason)
         if decision.is_denied:
             self.breaker.record_failure(f"{decision.rule_id}:{action.tool_name}")
         else:
             self.approval_reason = reason
             self.send_message(
-                "manager",
-                "escalation",
-                f"Approval required for '{action.tool_name}': {reason}",
+                "manager", "escalation", f"Approval required for '{action.tool_name}': {reason}",
                 payload={"rule_id": decision.rule_id, "tool_name": action.tool_name},
             )
-        ev_id = self._record_tool_evidence(action, decision, {}, reason)
+        ev_id = self._record_tool_evidence(action, decision, rules, ({}, reason))
         res = ToolCallResult(action, decision, False, evidence_id=ev_id, error=reason)
         self._tool_calls.append(res)
         return res
 
     async def _execute_allowed(
-        self, action: ToolAction, decision: Decision, handler: ToolHandler
+        self, action: ToolAction, decision: Decision,
+        handler: ToolHandler, rules: tuple[CrystallizedRule, ...],
     ) -> ToolCallResult:
         try:
             raw = handler(action)
@@ -329,13 +267,13 @@ class WorkerStepContext:
         except Exception as exc:  # noqa: BLE001
             err = self.redactor.redact(f"{type(exc).__name__}: {exc}")
             self.breaker.record_failure(err)
-            ev_id = self._record_tool_evidence(action, decision, {}, err)
+            ev_id = self._record_tool_evidence(action, decision, rules, ({}, err))
             res = ToolCallResult(action, decision, True, evidence_id=ev_id, error=err)
             self._tool_calls.append(res)
             return res
         redacted, cats = self.redactor.redact_data(resolved)
         clean_out = redacted if isinstance(redacted, dict) else {"value": redacted}
-        ev_id = self._record_tool_evidence(action, decision, clean_out, None)
+        ev_id = self._record_tool_evidence(action, decision, rules, (clean_out, None))
         res = ToolCallResult(action, decision, True, clean_out, cats, ev_id)
         self._tool_calls.append(res)
         return res
@@ -350,36 +288,24 @@ class TaskWorker:
         self._redactor = deps.redactor if deps.redactor is not None else SecretRedactor()
 
     def _drain_inbox(self, run_id: str, task_id: str) -> tuple[InboxMessage, ...]:
-        inbox = self._deps.inbox_store
-        if inbox is None:
-            return ()
-        unread = inbox.receive_unread(run_id, task_id)
-        for msg in unread:
-            inbox.ack(msg.message_id)
-        return tuple(unread)
+        return drain_control_inbox(self._deps.inbox_store, run_id, task_id)
 
     def _suspend_for_pause(
-        self,
-        task: Task,
-        fence: LeaseFence,
-        pause_msg: InboxMessage,
-        received: tuple[InboxMessage, ...],
+        self, task: Task, fence: LeaseFence,
+        pause_msg: InboxMessage, received: tuple[InboxMessage, ...],
     ) -> WorkerResult:
         reason = self._redactor.redact(f"Paused by inbox {pause_msg.message_id}: {pause_msg.body}")
-        suspended = self._deps.task_store.suspend_for_input(task.task_id, reason, fence=fence)
-        reply = _send_inbox_msg(
-            self._deps,
-            self._redactor,
+        suspended = self._deps.task_store.suspend_for_input(
+            task.task_id, reason, fence=fence, suspension_kind="manager_pause"
+        )
+        reply = send_inbox_msg(
+            self._deps.inbox_store, self._redactor,
             (task.run_id, task.task_id, pause_msg.sender, "status"),
             (reason, {"paused": True, "reply_to": pause_msg.message_id}),
         )
         attempt = Attempt(
-            attempt_id=f"att_{secrets.token_hex(8)}",
-            task_id=task.task_id,
-            run_id=task.run_id,
-            fencing_epoch=task.fencing_epoch,
-            content_attempt_count=0,
-            finished_at=utc_now(),
+            attempt_id=f"att_{secrets.token_hex(8)}", task_id=task.task_id, run_id=task.run_id,
+            fencing_epoch=task.fencing_epoch, content_attempt_count=0, finished_at=utc_now(),
         )
         return WorkerResult(
             task=suspended, attempt=attempt, succeeded=False, suspended_for_input=True,
@@ -388,13 +314,31 @@ class TaskWorker:
             suspension_reason=reason,
         )
 
+    def _suspend_pre_tripped(
+        self, task: Task, fence: LeaseFence, step_ctx: WorkerStepContext, trip: BreakerTrip,
+    ) -> WorkerResult:
+        suspended = self._deps.task_store.suspend_for_input(
+            task.task_id, trip.reason, fence=fence, suspension_kind="circuit_breaker"
+        )
+        step_ctx.send_message(
+            "manager", "escalation", trip.reason,
+            payload={"breaker_tripped": True, "rule_id": trip.rule_id},
+        )
+        attempt = Attempt(
+            attempt_id=step_ctx.attempt_id, task_id=task.task_id, run_id=task.run_id,
+            fencing_epoch=task.fencing_epoch, content_attempt_count=0,
+            failure_signature=trip.signature, finished_at=utc_now(),
+        )
+        return WorkerResult(
+            task=suspended, attempt=attempt, succeeded=False, suspended_for_input=True,
+            breaker_tripped=True, is_infra_failure=False, summary=trip.reason, output={},
+            inbox_received=step_ctx.unread_messages, inbox_sent=step_ctx.sent_messages,
+            failure_signature=trip.signature, suspension_reason=trip.reason,
+        )
+
     async def execute_task(
-        self,
-        run: Run,
-        task: Task,
-        executor: StepExecutor,
-        *,
-        policy_ctx: PolicyContext | None = None,
+        self, run: Run, task: Task, executor: StepExecutor,
+        *, policy_ctx: PolicyContext | None = None,
     ) -> WorkerResult:
         """Run a leased task with inbox check, broker gating, breaker checks, and evidence."""
         owner = task.lease_owner or self._worker_id
@@ -415,11 +359,14 @@ class TaskWorker:
             budget_ceiling=active.budget_ceiling, parent_ceiling=run.budget_ceiling,
             workspace_root=run.workspace_root, registered_tools=self._deps.registered_tools,
         )
+        breaker = CircuitBreaker(active.budget_ceiling, self._deps.failure_signature_cutoff)
+        initial_trip = hydrate_task_breaker(self._deps.task_store, active, breaker)
         step_ctx = WorkerStepContext(
             run=run, task=active, attempt_id=f"att_{secrets.token_hex(8)}", policy_ctx=ctx_policy,
-            breaker=CircuitBreaker(active.budget_ceiling, self._deps.failure_signature_cutoff),
-            deps=self._deps, redactor=self._redactor, unread_messages=received,
+            breaker=breaker, deps=self._deps, redactor=self._redactor, unread_messages=received,
         )
+        if initial_trip.tripped:
+            return self._suspend_pre_tripped(active, fence, step_ctx, initial_trip)
         return await self._run_and_finalize(active, fence, executor, step_ctx)
 
     async def _run_and_finalize(
@@ -454,7 +401,7 @@ class TaskWorker:
             "task_id": attempt.task_id,
             "attempt_id": attempt.attempt_id,
         }
-        att_ev = _store_worker_evidence(
+        att_ev = store_worker_evidence(
             self._deps.evidence_store,
             att_subject,
             ("execute_task", "raildeck.worker_attempt.v1"),
@@ -488,7 +435,19 @@ class TaskWorker:
         )
         if needs_input:
             reason = trip.reason if trip.tripped else (step_ctx.approval_reason or final.summary)
-            suspended = self._deps.task_store.suspend_for_input(task.task_id, reason, fence=fence)
+            susp_kind: SuspensionKind = (
+                "circuit_breaker"
+                if trip.tripped
+                else (
+                    "approval_gate"
+                    if step_ctx.approval_reason is not None
+                    else (final.step.suspension_kind or "manual")
+                )
+            )
+            suspended = self._deps.task_store.suspend_for_input(
+                task.task_id, reason, fence=fence, suspension_kind=susp_kind
+            )
+            persist_suspended_spend(self._deps.task_store, final.attempt)
             step_ctx.send_message(
                 "manager", "escalation", reason,
                 payload={"breaker_tripped": trip.tripped, "rule_id": trip.rule_id},
@@ -518,3 +477,16 @@ class TaskWorker:
             inbox_received=step_ctx.unread_messages, inbox_sent=step_ctx.sent_messages,
             failure_signature=final.attempt.failure_signature,
         )
+
+
+__all__ = [
+    "InboxKind",
+    "StepExecutor",
+    "StepResult",
+    "TaskWorker",
+    "ToolCallResult",
+    "ToolHandler",
+    "WorkerDeps",
+    "WorkerResult",
+    "WorkerStepContext",
+]

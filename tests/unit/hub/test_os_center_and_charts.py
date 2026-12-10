@@ -28,6 +28,7 @@ from raildeck.kernel import (
     BudgetLedger,
     BudgetUsage,
     InboxStore,
+    LeaseFence,
     OutboxEventInput,
     OutboxStore,
     PrincipalCreate,
@@ -123,8 +124,10 @@ def _seed_full_run(hub: HubServer) -> tuple[str, str]:
             role=AgentRole.BUILDER, title="Implement", state=TaskState.QUEUED,
         )
     )
-    tasks.lease_task(t_plan.task_id, "w-1")
-    tasks.transition_task(t_plan.task_id, TaskState.RUNNING)
+    leased_plan = tasks.lease_task(t_plan.task_id, "w-1")
+    tasks.transition_task(
+        t_plan.task_id, TaskState.RUNNING, fence=LeaseFence("w-1", leased_plan.fencing_epoch)
+    )
     tasks.finish_validation_and_schedule_retry(
         ValidationOutcomeInput(
             attempt=Attempt(
@@ -138,8 +141,10 @@ def _seed_full_run(hub: HubServer) -> tuple[str, str]:
             actor="validator",
         )
     )
-    tasks.lease_task(t_code.task_id, "w-2")
-    tasks.transition_task(t_code.task_id, TaskState.RUNNING)
+    leased_code = tasks.lease_task(t_code.task_id, "w-2")
+    tasks.transition_task(
+        t_code.task_id, TaskState.RUNNING, fence=LeaseFence("w-2", leased_code.fencing_epoch)
+    )
     tasks.finish_validation_and_schedule_retry(
         ValidationOutcomeInput(
             attempt=Attempt(
@@ -173,6 +178,7 @@ def _seed_full_run(hub: HubServer) -> tuple[str, str]:
             policy=GatePolicy(gate_id="G0", stage="00-environment", required_roles=("reviewer",)),
             principal_id="alice", role="reviewer", secret="alice-pw",
             artifact_digest="a" * 64, decision="approved", reason="env ok",
+            verdict=ValidationVerdict.PASS,
         )
     )
 

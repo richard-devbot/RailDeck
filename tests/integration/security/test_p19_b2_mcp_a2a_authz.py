@@ -21,6 +21,7 @@ from raildeck.contracts import (
     TaskState,
     ToolAction,
     ToolEffect,
+    ValidationVerdict,
 )
 from raildeck.governance.policy_core import HUMAN_ONLY_ACTIONS, action_digest
 from raildeck.kernel import (
@@ -212,6 +213,7 @@ def test_builder_autonomy_read_only_recon_omitted_run_id_and_supervised_approval
                     artifact_digest=expected_digest,
                     ttl_seconds=60,
                     now=past,
+                    verdict=ValidationVerdict.PASS,
                 )
             )
         r_exp, _ = tr.handle_message(_tool_call("store_evidence", write_args))
@@ -231,6 +233,7 @@ def test_builder_autonomy_read_only_recon_omitted_run_id_and_supervised_approval
                     role="reviewer",
                     artifact_digest=expected_digest,
                     ttl_seconds=3600,
+                    verdict=ValidationVerdict.PASS,
                 )
             )
         r_ok, _ = tr.handle_message(_tool_call("store_evidence", write_args))

@@ -20,7 +20,7 @@ from raildeck.contracts import (
     utc_now,
 )
 from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.db import KernelDatabase, dt_to_iso, json_loads_dict
+from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc, json_loads_dict
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.drift import TraceabilityDriftScanner
 from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
@@ -32,8 +32,10 @@ from raildeck.runtime.process_tree import run_process_tree
 
 _V = ValidationVerdict
 _EV_ERRS = (EvidenceNotFoundError, EvidenceTamperError, SecurityPathError, ValueError, OSError)
+_G2_ALIASES = frozenset({"G2", "G2_REVIEW"})
+_G3_ALIASES = frozenset({"G3", "G3_RELEASE"})
 _SOD_GROUPS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
-    (frozenset({"G2", "G2_REVIEW"}), frozenset({"G3", "G3_RELEASE"})),
+    (_G2_ALIASES, _G3_ALIASES),
 )
 
 
@@ -270,7 +272,9 @@ class GoalVerifier:
         )
         return _res(pred, passed, msg, {"verified_count": verified, "errors": len(errors)})
     def _collect_builder_actors(self, run_id: str) -> set[str]:
-        system_actors = frozenset({"kernel", "validator", "orchestrator", "goal_verifier"})
+        system_actors = frozenset({
+            "kernel", "validator", "orchestrator", "goal_verifier", "system",
+        })
         owners = {t.lease_owner for t in self._tasks.list_tasks(run_id) if t.lease_owner}
         rows = self._db.query_all(
             "SELECT event_type, actor, payload_json FROM outbox WHERE run_id = ? "
@@ -288,6 +292,26 @@ class GoalVerifier:
                 val = payload.get(key)
                 if isinstance(val, str) and val.strip() and val.strip() not in system_actors:
                     owners.add(val.strip())
+        inbox_rows = self._db.query_all(
+            "SELECT sender, payload_json FROM inbox WHERE run_id = ?",
+            (run_id,),
+        )
+        for row in inbox_rows:
+            payload = json_loads_dict(str(row["payload_json"]))
+            if payload.get("kind") != "harness_submission":
+                continue
+            for raw_val in (
+                row["sender"],
+                payload.get("harness_id"),
+                payload.get("actor"),
+                payload.get("submitted_by"),
+            ):
+                if (
+                    isinstance(raw_val, str)
+                    and (cleaned := raw_val.strip())
+                    and cleaned not in system_actors
+                ):
+                    owners.add(cleaned)
         return owners
 
     def _is_simulated_run(
@@ -307,6 +331,36 @@ class GoalVerifier:
                 return True
         return False
 
+    @staticmethod
+    def _check_required_gates(
+        approvals: Sequence[Approval], owners: set[str], now: datetime
+    ) -> list[str]:
+        latest_g2: Approval | None = None
+        latest_g3: Approval | None = None
+        for item in approvals:
+            gate = item.gate_id.strip().upper()
+            if gate in _G2_ALIASES:
+                latest_g2 = item
+            elif gate in _G3_ALIASES:
+                latest_g3 = item
+        issues: list[str] = []
+        for label, apr in (("G2", latest_g2), ("G3", latest_g3)):
+            if apr is None:
+                issues.append(f"missing_approval:{label}")
+            elif apr.decision != "approved":
+                issues.append(f"unapproved_gate:{label}")
+            elif ensure_utc(apr.expires_at) <= now:
+                issues.append(f"expired_approval:{label}")
+            elif apr.principal_id in owners:
+                issues.append(f"builder_self_approval:{apr.principal_id}")
+        if latest_g2 is not None and latest_g3 is not None:
+            d2, d3 = latest_g2.artifact_digest.strip(), latest_g3.artifact_digest.strip()
+            if not d2 or not d3 or d2 != d3:
+                issues.append("digest_mismatch:G2_G3")
+            if latest_g2.principal_id == latest_g3.principal_id:
+                issues.append(f"cross_gate_sod:{latest_g2.principal_id}")
+        return issues
+
     def _eval_sod(
         self, run_id: str, pred: GoalPredicate, *, allow_simulated: bool = False
     ) -> PredicateResult:
@@ -314,13 +368,16 @@ class GoalVerifier:
         by_p: dict[str, set[str]] = {}
         for item in approvals:
             if item.decision == "approved":
-                by_p.setdefault(item.principal_id, set()).add(item.gate_id)
+                by_p.setdefault(item.principal_id, set()).add(item.gate_id.strip().upper())
         bad = [
             f"cross_gate_sod:{p}" for p, g in sorted(by_p.items())
             for ga, gb in _SOD_GROUPS if (g & ga) and (g & gb)
         ]
         owners = self._collect_builder_actors(run_id)
         bad.extend(f"builder_self_approval:{p}" for p in sorted(by_p) if p in owners)
+        for issue in self._check_required_gates(approvals, owners, ensure_utc(utc_now())):
+            if issue not in bad:
+                bad.append(issue)
         simulated = self._is_simulated_run(run_id, approvals, owners)
         metrics: dict[str, Any] = {
             "approvals": len(approvals), "violations": len(bad), "simulated": simulated,

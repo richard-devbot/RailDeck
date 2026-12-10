@@ -265,6 +265,8 @@ class ExternalHarnessStepExecutor:
         for msg in ctx.unread_messages:
             parsed = _submission_from_inbox(msg, accepted_ids)
             if parsed is not None:
+                if ctx.deps.inbox_store is not None:
+                    ctx.deps.inbox_store.ack(msg.message_id)
                 return parsed
         return self._poll_inbox_submission(ctx, accepted_ids)
 
@@ -355,6 +357,7 @@ class ExternalHarnessStepExecutor:
                 human_wait_ms=human_wait_ms,
                 error=msg,
                 requires_input=self._config.suspend_on_timeout,
+                suspension_kind="external_harness" if self._config.suspend_on_timeout else None,
             )
 
         exec_t0 = time.monotonic()

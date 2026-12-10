@@ -197,3 +197,34 @@ def test_cardinal_split_admission_refusal_vs_never_refuse_delivery_paging(tmp_pa
     assert len(canonical_json_bytes(err_page.model_dump(mode="json"))) <= (
         RDK_AGENT_RESULT_BUDGET_BYTES
     )
+
+
+def test_evidence_put_bytes_preserves_kind_and_deliver_error_scopes_run_id(tmp_path: Path) -> None:
+    with KernelDatabase(tmp_path / "k.db") as db:
+        store = EvidenceStore(tmp_path / "ev", db=db)
+        rel_id = store.put_bytes(
+            b"attestation-payload",
+            run_id="run-rel",
+            metadata={"kind": "release_attestation"},
+        )
+        row = db.query_one(
+            "SELECT kind, run_id FROM evidence_index WHERE evidence_id = ?",
+            (rel_id,),
+        )
+        assert row is not None
+        assert row["kind"] == "release_attestation"
+        assert row["run_id"] == "run-rel"
+
+        # Default kind stays "blob" when omitted.
+        blob_id = store.put_bytes(b"plain-bytes", run_id="run-rel")
+        blob_row = db.query_one("SELECT kind FROM evidence_index WHERE evidence_id = ?", (blob_id,))
+        assert blob_row is not None and blob_row["kind"] == "blob"
+
+        # deliver_error forwards run_id into evidence_index.
+        budgeter = DeliveryBudgeter(store)
+        err_page = budgeter.deliver_error({"code": "FAIL"}, "stderr output", run_id="run-err")
+        err_row = db.query_one(
+            "SELECT run_id FROM evidence_index WHERE evidence_id = ?",
+            (err_page.evidence_id,),
+        )
+        assert err_row is not None and err_row["run_id"] == "run-err"

@@ -33,6 +33,7 @@ from raildeck.contracts import (
 from raildeck.governance import PolicyBroker
 from raildeck.kernel import (
     InvalidTransitionError,
+    LeaseFence,
     OutboxEventInput,
     RunNotFoundError,
     TaskNotFoundError,
@@ -280,7 +281,11 @@ class A2ARpcDispatcher:
         assert self._executor is not None
         owner = f"a2a:{self._config.repo_id}"
         leased = self._tasks.lease_task(task.task_id, owner)
-        self._tasks.transition_task(leased.task_id, TaskState.RUNNING)
+        self._tasks.transition_task(
+            leased.task_id,
+            TaskState.RUNNING,
+            fence=LeaseFence(owner, leased.fencing_epoch),
+        )
         raw_res = self._executor(req, leased)
         result = await raw_res if inspect.isawaitable(raw_res) else raw_res
         attempt = Attempt(
@@ -444,7 +449,9 @@ class A2ARpcDispatcher:
         if task is None:
             return _rpc_err(req_id, _ERR_TASK_NOT_FOUND, f"Task not found: {task_id}")
         try:
-            updated = self._tasks.transition_task(task_id, TaskState.CANCELLED)
+            updated = self._tasks.transition_task(
+                task_id, TaskState.CANCELLED, allow_admin_override=True
+            )
         except TaskNotFoundError:
             return _rpc_err(req_id, _ERR_TASK_NOT_FOUND, f"Task not found: {task_id}")
         except InvalidTransitionError as exc:

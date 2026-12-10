@@ -259,7 +259,8 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
         assert ctx0.compiled_pack is not None
         assert ctx0.compiled_pack.playbook_uris
 
-    # 2. Mode A ("external") with submission_provider completes cleanly.
+    # 2. Mode A ("external") with submission_provider suspends fail-closed on 09-deployment
+    # until distinct human G2+G3 approvals are recorded, then completes cleanly on resume.
     def _provider(assignment: dict[str, Any]) -> ExternalHarnessSubmission:
         return ExternalHarnessSubmission(
             assignment_id=str(assignment["assignment_id"]),
@@ -271,8 +272,47 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
             cost_usd=None,
         )
 
+    def _record_human_g2_g3(driver: PipelineDriver, run_id: str) -> None:
+        from raildeck.contracts import GatePolicy
+        from raildeck.kernel import ApprovalRequest, PrincipalCreate
+
+        driver.approvals.register_principal(
+            PrincipalCreate("alice-rev", "Alice", ("reviewer",), "s1")
+        )
+        driver.approvals.register_principal(
+            PrincipalCreate("bob-rel", "Bob", ("release_manager",), "s2")
+        )
+        dig = "sha256:" + "d" * 64
+        driver.approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G2_REVIEW", stage="08-testing", required_roles=("reviewer",)
+                ),
+                principal_id="alice-rev",
+                secret="s1",
+                role="reviewer",
+                artifact_digest=dig,
+            )
+        )
+        driver.approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id,
+                policy=GatePolicy(
+                    gate_id="G3_RELEASE",
+                    stage="09-deployment",
+                    required_roles=("release_manager",),
+                    distinct_from_gates=("G2_REVIEW",),
+                ),
+                principal_id="bob-rel",
+                secret="s2",
+                role="release_manager",
+                artifact_digest=dig,
+            )
+        )
+
     with PipelineDriver(tmp_path / "ext-ok" / "kernel.sqlite3") as driver:
-        ext_ok = await driver.start_run(
+        ext_blocked = await driver.start_run(
             PipelineRunSpec(
                 objective="External harness submission run",
                 workspace_root=ws,
@@ -282,15 +322,31 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
                 submission_provider=_provider,
             )
         )
+        assert ext_blocked.state is TaskState.INPUT_REQUIRED
+        dep_task = driver.task_store.get_task("09-deployment")
+        assert dep_task.state is TaskState.INPUT_REQUIRED
+        assert dep_task.suspension_kind == "approval_gate"
+
+        _record_human_g2_g3(driver, "run-ext-ok")
+        ext_ok = await driver.resume_run(
+            "run-ext-ok",
+            ResumeRunOptions(submission_provider=_provider),
+        )
         assert ext_ok.state is TaskState.SUCCEEDED
         assert ext_ok.usage_summary.total_events == 7
         assert ext_ok.usage_summary.total_input_tokens == 350
         assert ext_ok.usage_summary.unpriced_events == 7
+        mode_evts = [
+            e for e in driver.outbox.list_events("run-ext-ok", after_seq=0)
+            if e.event_type == "run.mode_selected"
+        ]
+        assert any(e.payload.get("resumed") is True for e in mode_evts)
 
-    # 3. Mode B ("llm") retries transient 503 via RetryPolicy & meters priced tokens.
+    # 3. Mode B ("llm") retries transient 503 via RetryPolicy, fails closed on 09-deployment
+    # without G2+G3, and completes + meters priced tokens once distinct human G2+G3 exist.
     transport = _FlakyThenOkLlmTransport()
     with PipelineDriver(tmp_path / "llm-ok" / "kernel.sqlite3") as driver:
-        llm_out = await driver.start_run(
+        llm_blocked = await driver.start_run(
             PipelineRunSpec(
                 objective="Mode B LLM execution with JIT playbooks",
                 workspace_root=ws,
@@ -304,6 +360,18 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
                 ),
                 retry_policy=RetryPolicy(max_infra_retries=2, base_delay_s=0.0, max_delay_s=0.0),
             )
+        )
+        assert llm_blocked.state is TaskState.INPUT_REQUIRED
+        assert driver.task_store.get_task("09-deployment").suspension_kind == "approval_gate"
+
+        _record_human_g2_g3(driver, "run-llm-ok")
+        llm_out = await driver.resume_run(
+            "run-llm-ok",
+            ResumeRunOptions(
+                llm_transport=transport,
+                llm_config=LlmExecutorConfig(model="fake-gpt-4o-mini", max_infra_retries=0),
+                retry_policy=RetryPolicy(max_infra_retries=2, base_delay_s=0.0, max_delay_s=0.0),
+            ),
         )
         assert llm_out.state is TaskState.SUCCEEDED
         assert transport.calls >= 8  # 1 transient 503 + 7 successful stages
@@ -455,3 +523,151 @@ def test_cli_run_and_goal_end_to_end_and_cold_start(
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         assert proc.returncode == 0, proc.stderr
         assert elapsed_ms < 500.0
+
+
+@pytest.mark.integration
+async def test_wave_c2_checkpoints_safe_llm_typed_resume_validator_and_transitive_recovery(
+    tmp_path: Path,
+) -> None:
+    from raildeck.contracts import (
+        AgentRole,
+        EvidenceAuthority,
+        EvidenceRecord,
+        Run,
+        Task,
+        utc_now,
+    )
+    from raildeck.runtime.checkpoints.graph import CheckpointGraph
+    from raildeck.runtime.loop._pipeline_helpers import (
+        CommandCheckOptions,
+        _detect_stage_command_checks,
+    )
+    from raildeck.runtime.loop.validator_registry import StageValidationInput, StageValidatorRunner
+
+    ws = tmp_path / "ws-c2"
+    ws.mkdir()
+    (ws / "pyproject.toml").write_text("[project]\nname='demo'\n[tool.pytest]\n", encoding="utf-8")
+    (ws / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    db_path = tmp_path / "state-c2" / "kernel.sqlite3"
+
+    # 1. Safe --mode llm default returns {} unless allow_host_test_commands or docker_configured.
+    assert _detect_stage_command_checks(ws, CommandCheckOptions(mode="llm")) == {}
+    assert _detect_stage_command_checks(
+        ws, CommandCheckOptions(mode="llm", docker_configured=True)
+    )
+
+    # 2. Automatic stage-boundary CoW checkpoints + checkpoint.recorded outbox events.
+    with PipelineDriver(db_path) as driver:
+        out = await driver.start_run(
+            PipelineRunSpec(
+                objective="Verify CoW stage checkpoints",
+                workspace_root=ws,
+                run_id="run-c2-cp",
+                express=True,
+                mode="dry-run",
+            )
+        )
+        assert out.state is TaskState.SUCCEEDED
+        cp_events = [
+            e for e in driver.outbox.list_events("run-c2-cp", after_seq=0)
+            if e.event_type == "checkpoint.recorded"
+        ]
+        assert len(cp_events) == 7
+        with CheckpointGraph(db_path.parent) as graph:
+            nodes = graph.list_timeline("run-c2-cp")
+            assert len(nodes) == 7
+            assert all(graph.inspect_checkpoint(n.checkpoint_id).verified for n in nodes)
+
+        # 3. Non-tautological & run-scoped StageValidatorRunner._check_evidence.
+        ev = driver.evidence_store
+        other_run_ev = ev.put_record(
+            EvidenceRecord(
+                subject={"run_id": "other-run", "stage": "07-code"},
+                provider="test",
+                predicate_type="raildeck.stage_output.v1",
+                operation="stage:07-code",
+                normalized_result={"summary": "from wrong run"},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run-c2-cp",
+        ).evidence_id
+        failed_val_ev = ev.put_record(
+            EvidenceRecord(
+                subject={"run_id": "run-c2-cp", "stage": "07-code"},
+                provider="validator.07-code",
+                predicate_type="raildeck.validation.v1",
+                operation="pytest",
+                normalized_result={"verdict": "fail"},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run-c2-cp",
+        ).evidence_id
+        empty_att_ev = ev.put_record(
+            EvidenceRecord(
+                subject={"run_id": "run-c2-cp", "task_id": "t1", "attempt_id": "a1"},
+                provider="raildeck.runtime.worker",
+                predicate_type="raildeck.worker_attempt.v1",
+                operation="execute_task",
+                normalized_result={"summary": "empty", "output": {}},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run-c2-cp",
+        ).evidence_id
+
+        svr = StageValidatorRunner(evidence_store=ev)
+        r_wrong = await svr.validate(
+            StageValidationInput(
+                "run-c2-cp", "t1", "07-code",
+                {"summary": "ok", "evidence_refs": [other_run_ev]}, ws,
+            )
+        )
+        assert r_wrong.verdict is ValidationVerdict.FAIL
+        assert any("evidence_run_mismatch" in i for i in r_wrong.issues)
+
+        r_failv = await svr.validate(
+            StageValidationInput(
+                "run-c2-cp", "t1", "07-code",
+                {"summary": "ok", "evidence_refs": [failed_val_ev]}, ws,
+            )
+        )
+        assert r_failv.verdict is ValidationVerdict.FAIL
+        assert any("evidence_validation_failed" in i for i in r_failv.issues)
+
+        r_taut = await svr.validate(
+            StageValidationInput(
+                "run-c2-cp", "t1", "07-code",
+                {"summary": "ok", "evidence_refs": [empty_att_ev]}, ws,
+            )
+        )
+        assert r_taut.verdict is ValidationVerdict.FAIL
+        assert any("tautological_evidence" in i for i in r_taut.issues)
+
+        # 4. Typed suspension_kind resume & transitive blocked_ids in plan_recovery.
+        driver.task_store.create_run(
+            Run(run_id="run-c2-dag", workspace_root=str(ws), spec_digest="b" * 64)
+        )
+        driver.task_store.create_tasks((
+            Task(task_id="c2_a", run_id="run-c2-dag", stage="01-transcript",
+                 role=AgentRole.BUILDER, title="A"),
+            Task(task_id="c2_b", run_id="run-c2-dag", stage="02-requirements",
+                 role=AgentRole.BUILDER, title="B", depends_on=("c2_a",)),
+            Task(task_id="c2_c", run_id="run-c2-dag", stage="04-planning",
+                 role=AgentRole.BUILDER, title="C", depends_on=("c2_b",)),
+            Task(task_id="c2_d", run_id="run-c2-dag", stage="00-environment",
+                 role=AgentRole.BUILDER, title="D"),
+        ))
+        leased_a = driver.task_store.lease_task("c2_a", "worker-c2")
+        driver.task_store.suspend_for_input(
+            leased_a.task_id, "paused by manager",
+            suspension_kind="manager_pause", allow_admin_override=True,
+        )
+        orch = driver._build_orch(ws, ResumeRunOptions(mode="dry-run"))
+        assert orch.resume_unblocked_stages("run-c2-dag") == []
+        assert driver.task_store.get_task("c2_a").state is TaskState.INPUT_REQUIRED
+
+        plan = driver.recovery.plan_recovery("run-c2-dag")
+        assert set(plan.blocked_tasks) == {"c2_a", "c2_b", "c2_c"}
+        assert plan.resumable_tasks == ("c2_d",)

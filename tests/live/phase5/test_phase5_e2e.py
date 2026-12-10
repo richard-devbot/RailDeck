@@ -53,6 +53,7 @@ from raildeck.governance.isolation import ExtensionIsolationError, IsolatedExten
 from raildeck.kernel import (
     ApprovalStore,
     EvidenceStore,
+    LeaseFence,
     PrincipalCreate,
     TaskStore,
     ValidationOutcomeInput,
@@ -401,7 +402,11 @@ def _run_real_repo_contract_task(
         )
     )
     leased = tasks.lease_task(task.task_id, f"worker-{repo_id}")
-    tasks.transition_task(leased.task_id, TaskState.RUNNING)
+    tasks.transition_task(
+        leased.task_id,
+        TaskState.RUNNING,
+        fence=LeaseFence(f"worker-{repo_id}", leased.fencing_epoch),
+    )
     ev = evidence.put_record(
         EvidenceRecord(
             subject={"repo_id": repo_id, "contract_digest": req.contract_digest},

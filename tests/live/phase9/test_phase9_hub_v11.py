@@ -211,6 +211,7 @@ def _seed_rich_run(hub: HubServer) -> dict[str, str]:
             artifact_digest="b" * 64,
             decision="approved",
             reason="Requirements complete",
+            verdict=ValidationVerdict.PASS,
         )
     )
     outbox.append(

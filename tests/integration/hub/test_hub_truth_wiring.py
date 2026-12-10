@@ -26,6 +26,7 @@ from raildeck.contracts import (
     Task,
     TaskState,
     UsageEvent,
+    ValidationVerdict,
     utc_now,
 )
 from raildeck.kernel.approvals import ApprovalRequest, ApprovalStore, PrincipalCreate
@@ -250,6 +251,7 @@ def test_reconciled_pending_gates_and_single_source_spend_match_100_pct(tmp_path
                 role="reviewer",
                 artifact_digest="a" * 64,
                 decision="approved",
+                verdict=ValidationVerdict.PASS,
             )
         )
         ov2 = _get_json(hub, "/api/metrics/overview", hdrs, run_id)

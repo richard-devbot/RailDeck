@@ -386,6 +386,7 @@ def test_context_compiler_deterministic_crash_recovery_from_sqlite(tmp_path: Pat
                 secret="sec1",
                 role="reviewer",
                 artifact_digest=gate_digest,
+                verdict=ValidationVerdict.PASS,
             )
         )
         inbox.send(

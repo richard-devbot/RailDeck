@@ -192,7 +192,7 @@ def test_v1_to_v2_live_migration_and_backfill(tmp_path: Path) -> None:
         conn.close()
 
     with KernelDatabase(db_path) as db:
-        assert db.schema_version() == 2
+        assert db.schema_version() == SCHEMA_VERSION == 3
         ev_val = db.query_one(
             "SELECT visibility, owner_role FROM evidence_index WHERE evidence_id = ?",
             ("ev_" + "1" * 64,),
@@ -219,7 +219,175 @@ def test_v1_to_v2_live_migration_and_backfill(tmp_path: Path) -> None:
         assert ib_pub is not None and ib_pub["visibility"] == "public"
         apr_cols = {str(r[1]) for r in db.query_all("PRAGMA table_info(approvals)")}
         assert {"operator_key_id", "operator_sig_hex"} <= apr_cols
+        task_cols = {str(r[1]) for r in db.query_all("PRAGMA table_info(tasks)")}
+        assert "suspension_kind" in task_cols
+        ob_cols = {str(r[1]) for r in db.query_all("PRAGMA table_info(outbox)")}
+        assert {"visibility", "owner_role", "prev_hash", "chain_sha256"} <= ob_cols
 
-    # Re-opening an already-migrated V2 database must remain idempotent.
+    # Re-opening an already-migrated V3 database must remain idempotent.
     with KernelDatabase(db_path) as db2:
-        assert db2.schema_version() == 2
+        assert db2.schema_version() == SCHEMA_VERSION == 3
+
+
+def test_v2_to_v3_migration_restrict_fks_and_immutability_triggers(tmp_path: Path) -> None:
+    from raildeck.kernel._migrations import apply_all_migrations
+    from raildeck.kernel.outbox import OutboxStore
+
+    db_path = tmp_path / "v2_upgrade" / "kernel.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    ts = "2026-01-02T00:00:00+00:00"
+
+    raw = sqlite3.connect(str(db_path))
+    try:
+        apply_all_migrations(raw, ts)
+        raw.execute(
+            "INSERT INTO runs VALUES ('r1', ?, ?, '07-code', 'supervised_writes', "
+            "'tier_0_worktree', 'running', 0, '{}', ?, ?)",
+            (str(tmp_path), "a" * 64, ts, ts),
+        )
+        raw.execute(
+            "INSERT INTO tasks (task_id, run_id, stage, role, title, state, depends_on_json, "
+            "lease_owner, lease_expires_at, fencing_epoch, revision, budget_ceiling_json, "
+            "max_content_attempts, max_infra_retries, created_at, updated_at) "
+            "VALUES ('t1', 'r1', '07-code', 'builder', 'Build', 'queued', '[]', "
+            "NULL, NULL, 0, 0, '{}', 3, 2, ?, ?)",
+            (ts, ts),
+        )
+        raw.execute(
+            "INSERT INTO principals VALUES ('p1', 'Alice', '[\"reviewer\"]', 's', 'h', ?, 1)",
+            (ts,),
+        )
+        raw.execute(
+            "INSERT INTO approvals VALUES ('ap1', 'r1', 'G2', 'p1', 'reviewer', 'dig1', "
+            "'approved', 'ok', ?, ?, 'ed25519:1234', 'deadbeef')",
+            (ts, ts),
+        )
+        raw.execute(
+            "INSERT INTO attempts VALUES ('at1', 't1', 'r1', 1, 0, 1, 0, 10, '0.01', 10, 5, "
+            "'pass', NULL, ?, ?)",
+            (ts, ts),
+        )
+        raw.execute(
+            "INSERT INTO budget_entries VALUES ('b1', 'r1', 't1', 'at1', '0.01', 10, 5, 10, 0, "
+            "0, 1, ?)",
+            (ts,),
+        )
+        raw.execute(
+            "INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json, "
+            "occurred_at, visibility, owner_role) "
+            "VALUES ('e1', 'r1', 't1', 'task.created', 'kernel', '{}', ?, 'public', 'kernel')",
+            (ts,),
+        )
+        raw.execute(
+            "INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json, "
+            "occurred_at, visibility, owner_role) "
+            "VALUES ('e2', 'r1', 't1', 'stage.checked', 'validator', '{}', ?, 'validator_only', "
+            "'validator')",
+            (ts,),
+        )
+        raw.execute(
+            "INSERT INTO evidence_index VALUES (?, 'r1', '/tmp/e1', ?, 4, 'blob', '{}', ?, "
+            "'public', 'builder')",
+            ("ev_" + "3" * 64, "3" * 64, ts),
+        )
+        raw.commit()
+    finally:
+        raw.close()
+
+    with KernelDatabase(db_path) as db:
+        assert db.schema_version() == SCHEMA_VERSION == 3
+        fk_on = db.query_one("PRAGMA foreign_keys")
+        assert fk_on is not None and int(fk_on[0]) == 1
+
+        # Preserved Wave A & Wave B columns and indexes.
+        apr = db.query_one(
+            "SELECT operator_key_id, operator_sig_hex FROM approvals WHERE approval_id = 'ap1'"
+        )
+        assert apr is not None and (apr["operator_key_id"], apr["operator_sig_hex"]) == (
+            "ed25519:1234",
+            "deadbeef",
+        )
+        idx_names = {
+            str(r[0]) for r in db.query_all("SELECT name FROM sqlite_master WHERE type = 'index'")
+        }
+        expected_idxs = {
+            "idx_outbox_run_seq",
+            "idx_outbox_run_vis_seq",
+            "idx_evidence_run_vis",
+            "idx_policy_proposals_run",
+        }
+        assert expected_idxs <= idx_names
+
+        # Outbox hash chain backfilled and valid.
+        chain = OutboxStore(db).verify_chain("r1")
+        assert chain.ok is True and chain.event_count == 2 and chain.high_water_seq == 2
+
+        # ON DELETE RESTRICT blocks deleting parent run referenced by ledger rows.
+        with pytest.raises(sqlite3.IntegrityError), db.transaction() as conn:
+            conn.execute("DELETE FROM runs WHERE run_id = 'r1'")
+
+        # Append-only triggers abort UPDATE and DELETE on all ledger tables.
+        ev3 = "ev_" + "3" * 64
+        blocked_ops = (
+            ("UPDATE outbox SET actor = 'evil' WHERE event_id = 'e1'", "outbox is append-only"),
+            ("DELETE FROM outbox WHERE event_id = 'e1'", "outbox is append-only"),
+            (
+                "UPDATE approvals SET decision = 'rejected' WHERE approval_id = 'ap1'",
+                "approvals is append-only",
+            ),
+            ("DELETE FROM approvals WHERE approval_id = 'ap1'", "approvals is append-only"),
+            (
+                "UPDATE attempts SET verdict = 'fail' WHERE attempt_id = 'at1'",
+                "attempts is append-only",
+            ),
+            ("DELETE FROM attempts WHERE attempt_id = 'at1'", "attempts is append-only"),
+            (
+                "UPDATE budget_entries SET input_tokens = 0 WHERE entry_id = 'b1'",
+                "budget_entries is append-only",
+            ),
+            ("DELETE FROM budget_entries WHERE entry_id = 'b1'", "budget_entries is append-only"),
+            ("DELETE FROM evidence_index WHERE evidence_id = ?", "evidence_index is append-only"),
+            (
+                "UPDATE evidence_index SET sha256_hex = '0' WHERE evidence_id = ?",
+                "evidence_index is append-only",
+            ),
+            (
+                "UPDATE evidence_index SET owner_role = 'evil' WHERE evidence_id = ?",
+                "evidence_index is append-only",
+            ),
+        )
+        for stmt, msg in blocked_ops:
+            params = (ev3,) if "?" in stmt else ()
+            with pytest.raises(sqlite3.IntegrityError, match=msg), db.transaction() as conn:
+                conn.execute(stmt, params)
+
+        # Monotonic tightening on evidence_index is allowed, downgrade is aborted.
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE evidence_index SET visibility = 'validator_only', owner_role = 'validator' "
+                "WHERE evidence_id = ?",
+                (ev3,),
+            )
+        with (
+            pytest.raises(sqlite3.IntegrityError, match="evidence_index is append-only"),
+            db.transaction() as conn,
+        ):
+            conn.execute(
+                "UPDATE evidence_index SET visibility = 'public', owner_role = 'builder' "
+                "WHERE evidence_id = ?",
+                (ev3,),
+            )
+
+        # policy_proposals allows insert + status update, forbids delete.
+        with db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO policy_proposals VALUES ('prop1', 'r1', '07-code', 'Block env', "
+                "'no env writes', 'forbid(...)', 'fs.write', 'write', '[]', '[]', 'ev_1', "
+                "'proposed', NULL, NULL, NULL, ?)",
+                (ts,),
+            )
+        with (
+            pytest.raises(sqlite3.IntegrityError, match="policy_proposals cannot be deleted"),
+            db.transaction() as conn,
+        ):
+            conn.execute("DELETE FROM policy_proposals WHERE proposal_id = 'prop1'")

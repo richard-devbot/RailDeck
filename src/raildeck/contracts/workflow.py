@@ -33,6 +33,16 @@ class TaskState(StrEnum):
     CANCELLED = "cancelled"
 
 
+SuspensionKind = Literal[
+    "dor_blocked",
+    "approval_gate",
+    "manager_pause",
+    "circuit_breaker",
+    "external_harness",
+    "manual",
+]
+
+
 class ValidationVerdict(StrEnum):
     """Independent validation verdict with strict fail-dominant ordering."""
 
@@ -89,6 +99,7 @@ class Task(ContractModel):
     role: AgentRole
     title: str = Field(min_length=1)
     state: TaskState = TaskState.QUEUED
+    suspension_kind: SuspensionKind | None = None
     depends_on: tuple[str, ...] = ()
     lease_owner: str | None = None
     fencing_epoch: int = Field(default=0, ge=0)
@@ -223,6 +234,8 @@ class OutboxEvent(ContractModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     visibility: VisibilityScope = "public"
     owner_role: str = "kernel"
+    prev_hash: str = ""
+    chain_sha256: str = ""
     occurred_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("payload")

@@ -17,6 +17,11 @@ from raildeck.contracts import (
     VisibilityScope,
     utc_now,
 )
+from raildeck.kernel._schema import (
+    OUTBOX_CHAIN_VERSION,
+    OUTBOX_GENESIS_HASH,
+    compute_outbox_chain_sha256,
+)
 from raildeck.kernel.db import (
     KernelDatabase,
     dt_to_iso,
@@ -103,6 +108,17 @@ class CommandReceipt:
     result: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class OutboxChainVerification:
+    """Result of offline verification over a run's v2 outbox hash chain."""
+
+    ok: bool
+    event_count: int
+    high_water_seq: int
+    head_hash: str
+    errors: tuple[str, ...]
+
+
 def _row_to_event(row: sqlite3.Row) -> OutboxEvent:
     vis_raw = str(row["visibility"])
     if vis_raw not in VALID_VISIBILITIES:
@@ -118,44 +134,77 @@ def _row_to_event(row: sqlite3.Row) -> OutboxEvent:
         payload=json_loads_dict(str(row["payload_json"])),
         visibility=visibility,
         owner_role=str(row["owner_role"]),
+        prev_hash=str(row["prev_hash"]),
+        chain_sha256=str(row["chain_sha256"]),
         occurred_at=iso_to_dt(str(row["occurred_at"])),
     )
 
 
+def _next_outbox_seq_in_tx(conn: sqlite3.Connection) -> int:
+    max_row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM outbox").fetchone()
+    max_seq = int(max_row["m"]) if max_row is not None else 0
+    seq_row = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'outbox'").fetchone()
+    seq_val = int(seq_row["seq"]) if seq_row is not None else 0
+    return max(max_seq, seq_val) + 1
+
+
 class OutboxStore:
-    """Monotonic event log and idempotent compare-and-set command processor."""
+    """Monotonic hash-chained event log and idempotent compare-and-set command processor."""
 
     def __init__(self, db: KernelDatabase) -> None:
         self._db = db
 
     def append(self, entry: OutboxEventInput) -> OutboxEvent:
-        """Append a strictly monotonic event atomically inside the active transaction."""
+        """Append a strictly monotonic hash-chained event atomically without any UPDATE."""
         event_id = entry.event_id or f"evt_{secrets.token_hex(12)}"
         occurred_at = entry.occurred_at or utc_now()
+        occurred_iso = dt_to_iso(occurred_at)
         payload_json = json_dumps_canonical(entry.payload)
         visibility, owner_role = _resolve_event_scope(entry)
         with self._db.transaction() as conn:
-            cur = conn.execute(
+            next_seq = _next_outbox_seq_in_tx(conn)
+            prev_row = conn.execute(
+                "SELECT chain_sha256 FROM outbox WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
+                (entry.run_id,),
+            ).fetchone()
+            prev_hash = (
+                str(prev_row["chain_sha256"]) if prev_row is not None else OUTBOX_GENESIS_HASH
+            )
+            chain_sha256 = compute_outbox_chain_sha256(
+                seq=next_seq,
+                event_id=event_id,
+                run_id=entry.run_id,
+                task_id=entry.task_id,
+                event_type=entry.event_type,
+                actor=entry.actor,
+                payload_json=payload_json,
+                occurred_at=occurred_iso,
+                prev_hash=prev_hash,
+            )
+            conn.execute(
                 """
-                INSERT INTO outbox (event_id, run_id, task_id, event_type, actor, payload_json,
-                                    occurred_at, visibility, owner_role)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO outbox (seq, event_id, run_id, task_id, event_type, actor,
+                                    payload_json, occurred_at, visibility, owner_role,
+                                    prev_hash, chain_sha256)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    next_seq,
                     event_id,
                     entry.run_id,
                     entry.task_id,
                     entry.event_type,
                     entry.actor,
                     payload_json,
-                    dt_to_iso(occurred_at),
+                    occurred_iso,
                     visibility,
                     owner_role,
+                    prev_hash,
+                    chain_sha256,
                 ),
             )
-            seq = int(cur.lastrowid or 0)
         return OutboxEvent(
-            seq=seq,
+            seq=next_seq,
             event_id=event_id,
             run_id=entry.run_id,
             task_id=entry.task_id,
@@ -164,7 +213,61 @@ class OutboxStore:
             payload=dict(entry.payload),
             visibility=visibility,
             owner_role=owner_role,
+            prev_hash=prev_hash,
+            chain_sha256=chain_sha256,
             occurred_at=occurred_at,
+        )
+
+    def verify_chain(self, run_id: str) -> OutboxChainVerification:
+        """Verify per-run outbox sequence monotonicity and v2 SHA-256 hash-chain integrity."""
+        rows = self._db.query_all(
+            """
+            SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json,
+                   occurred_at, prev_hash, chain_sha256
+            FROM outbox
+            WHERE run_id = ?
+            ORDER BY seq ASC
+            """,
+            (run_id,),
+        )
+        expected_prev = OUTBOX_GENESIS_HASH
+        head_hash = OUTBOX_GENESIS_HASH
+        prev_seq = 0
+        errors: list[str] = []
+        for row in rows:
+            seq = int(row["seq"])
+            if seq <= prev_seq:
+                errors.append(f"seq {seq} is not strictly greater than previous seq {prev_seq}")
+            row_prev = str(row["prev_hash"])
+            if row_prev != expected_prev:
+                errors.append(
+                    f"seq {seq}: prev_hash mismatch (expected {expected_prev}, got {row_prev})"
+                )
+            computed = compute_outbox_chain_sha256(
+                seq=seq,
+                event_id=str(row["event_id"]),
+                run_id=str(row["run_id"]),
+                task_id=row["task_id"],
+                event_type=str(row["event_type"]),
+                actor=str(row["actor"]),
+                payload_json=str(row["payload_json"]),
+                occurred_at=str(row["occurred_at"]),
+                prev_hash=expected_prev,
+            )
+            row_hash = str(row["chain_sha256"])
+            if row_hash != computed:
+                errors.append(
+                    f"seq {seq}: chain_sha256 mismatch (expected {computed}, got {row_hash})"
+                )
+            expected_prev = row_hash
+            head_hash = row_hash
+            prev_seq = seq
+        return OutboxChainVerification(
+            ok=not errors,
+            event_count=len(rows),
+            high_water_seq=prev_seq,
+            head_hash=head_hash,
+            errors=tuple(errors),
         )
 
     def list_events(
@@ -190,7 +293,7 @@ class OutboxStore:
         rows = self._db.query_all(
             f"""
             SELECT seq, event_id, run_id, task_id, event_type, actor, payload_json, occurred_at,
-                   visibility, owner_role
+                   visibility, owner_role, prev_hash, chain_sha256
             FROM outbox
             WHERE {where}
             ORDER BY seq ASC
@@ -250,12 +353,18 @@ class OutboxStore:
                 raise StaleRevisionError(envelope.expected_revision, actual_revision)
 
             result = handler(conn)
-            new_revision = actual_revision + 1
             now_iso = dt_to_iso(utc_now())
             conn.execute(
-                "UPDATE runs SET revision = ?, updated_at = ? WHERE run_id = ?",
-                (new_revision, now_iso, run_id),
+                "UPDATE runs SET revision = revision + 1, updated_at = ? WHERE run_id = ?",
+                (now_iso, run_id),
             )
+            rev_row = conn.execute(
+                "SELECT revision FROM runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if rev_row is None:
+                raise KeyError(f"Unknown run_id: {run_id}")
+            new_revision = int(rev_row["revision"])
             conn.execute(
                 """
                 INSERT INTO commands (command_id, run_id, expected_revision, actor, command_type,
@@ -297,3 +406,16 @@ class OutboxStore:
             raise CommandConflictError(
                 f"command_id {envelope.command_id!r} already exists with different parameters",
             )
+
+
+__all__ = [
+    "OUTBOX_CHAIN_VERSION",
+    "OUTBOX_GENESIS_HASH",
+    "CommandConflictError",
+    "CommandReceipt",
+    "OutboxChainVerification",
+    "OutboxEventInput",
+    "OutboxStore",
+    "StaleRevisionError",
+    "compute_outbox_chain_sha256",
+]

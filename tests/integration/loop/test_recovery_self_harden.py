@@ -13,18 +13,27 @@ from raildeck.contracts import (
     AgentRole,
     Attempt,
     DecisionQuestion,
+    EvidenceAuthority,
+    EvidenceRecord,
     Run,
     Task,
     TaskState,
+    ToolEffect,
     ValidationVerdict,
     utc_now,
+)
+from raildeck.kernel.approvals import (
+    ApprovalStore,
+    PrincipalAuthError,
+    PrincipalCreate,
+    SeparationOfDutiesError,
 )
 from raildeck.kernel.db import KernelDatabase, dt_to_iso
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.okf_fts5 import CrystallizedRuleStore, OkfKnowledgeStore
 from raildeck.kernel.outbox import OutboxStore
-from raildeck.kernel.tasks import TaskStore, ValidationOutcomeInput
+from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.runtime.executors.errors import ErrorClass
 from raildeck.runtime.loop.retry_scheduler import (
     PipelineRecoveryManager,
@@ -38,6 +47,8 @@ from raildeck.runtime.loop.self_harden import (
     SelfHardeningDeps,
     SelfHardeningLoop,
     approve_policy_proposal,
+    get_proposal,
+    list_proposals,
 )
 from raildeck.runtime.redteam.probes import RedTeamFinding
 from raildeck.runtime.stages.env_adopt import (
@@ -186,7 +197,9 @@ def test_pipeline_recovery_reclaims_stale_leases_and_skips_succeeded_idempotentl
 
         # Mark t0 SUCCEEDED.
         leased0 = store.lease_task("t0", "worker-a")
-        store.transition_task("t0", TaskState.RUNNING)
+        store.transition_task(
+            "t0", TaskState.RUNNING, fence=LeaseFence("worker-a", leased0.fencing_epoch)
+        )
         store.finish_validation_and_schedule_retry(
             ValidationOutcomeInput(
                 attempt=Attempt(
@@ -208,8 +221,10 @@ def test_pipeline_recovery_reclaims_stale_leases_and_skips_succeeded_idempotentl
                 (dt_to_iso(past), "t1"),
             )
         # Suspend t3 in INPUT_REQUIRED.
-        store.lease_task("t3", "worker-b")
-        store.suspend_for_input("t3", "awaiting Jira setup")
+        leased3 = store.lease_task("t3", "worker-b")
+        store.suspend_for_input(
+            "t3", "awaiting Jira setup", fence=LeaseFence("worker-b", leased3.fencing_epoch)
+        )
 
         mgr = PipelineRecoveryManager(db, store, outbox)
         plan1 = mgr.plan_recovery("run_recover_01")
@@ -269,6 +284,64 @@ def test_missed_schedule_recovery_fires_due_and_advances_next_run(tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
+def _assert_authenticated_proposal_approval(
+    db: KernelDatabase,
+    outbox: OutboxStore,
+    rule_store: CrystallizedRuleStore,
+    proposal_id: str,
+    run_id: str,
+) -> None:
+    approvals = ApprovalStore(db, outbox=outbox)
+    approvals.register_principal(
+        PrincipalCreate("alice@company.com", "Alice", ("reviewer",), "alice-secret-pw")
+    )
+    approvals.register_principal(
+        PrincipalCreate("worker-1", "Builder Worker", ("reviewer",), "worker-secret-pw")
+    )
+    prop = get_proposal(db, proposal_id)
+    with pytest.raises(PrincipalAuthError, match="accountable human"):
+        approve_policy_proposal(
+            prop, approval_store=approvals, principal_id="self-harden",
+            secret="any", rule_store=rule_store,
+        )
+    with pytest.raises(PrincipalAuthError, match="Authentication failed"):
+        approve_policy_proposal(
+            prop, approval_store=approvals, principal_id="alice@company.com",
+            secret="wrong-password", rule_store=rule_store,
+        )
+    with pytest.raises(SeparationOfDutiesError, match="cannot self-approve"):
+        approve_policy_proposal(
+            prop, approval_store=approvals, principal_id="worker-1",
+            secret="worker-secret-pw", rule_store=rule_store,
+        )
+    saved_rule = approve_policy_proposal(
+        prop, approval_store=approvals, principal_id="alice@company.com",
+        secret="alice-secret-pw", rule_store=rule_store,
+    )
+    assert saved_rule.approved_by == "alice@company.com"
+    assert len(rule_store.list_rules()) == 1
+
+    updated = get_proposal(db, proposal_id)
+    assert updated.status == "approved"
+    assert updated.approved_by == "alice@company.com"
+    assert updated.approved_at is not None
+    assert updated.rule_id == saved_rule.rule_id
+
+    approved_evts = [
+        e for e in outbox.list_events(run_id, after_seq=0)
+        if e.event_type == "self_hardening.proposal_approved"
+    ]
+    assert len(approved_evts) == 1
+    assert approved_evts[0].payload["proposal_id"] == proposal_id
+    assert approved_evts[0].payload["rule_id"] == saved_rule.rule_id
+
+    with pytest.raises(ValueError, match="already approved"):
+        approve_policy_proposal(
+            prop, approval_store=approvals, principal_id="alice@company.com",
+            secret="alice-secret-pw", rule_store=rule_store,
+        )
+
+
 def test_self_hardening_records_advisory_okf_and_human_gated_proposals_only(
     tmp_path: Path,
 ) -> None:
@@ -291,7 +364,11 @@ def test_self_hardening_records_advisory_okf_and_human_gated_proposals_only(
         # Record 2 failed attempts with the same failure_signature.
         for idx in (1, 2):
             leased = store.lease_task(task.task_id, f"worker-{idx}")
-            store.transition_task(task.task_id, TaskState.RUNNING)
+            store.transition_task(
+                task.task_id,
+                TaskState.RUNNING,
+                fence=LeaseFence(f"worker-{idx}", leased.fencing_epoch),
+            )
             store.finish_validation_and_schedule_retry(
                 ValidationOutcomeInput(
                     attempt=Attempt(
@@ -365,15 +442,194 @@ def test_self_hardening_records_advisory_okf_and_human_gated_proposals_only(
         assert len(proposed_events) == 1
         assert proposed_events[0].payload["auto_enforced"] is False
 
-        # Human-gated approval rejects agent/blank approvers and succeeds for a real human.
-        first_prop = report.policy_proposals[0]
-        with pytest.raises(ValueError, match="accountable human"):
-            approve_policy_proposal(first_prop, approved_by="self-harden", rule_store=rule_store)
-        saved_rule = approve_policy_proposal(
-            first_prop, approved_by="alice@company.com", rule_store=rule_store
+        # Persisted SQLite policy_proposals rows match report.
+        persisted = list_proposals(db, "run_harden_01")
+        assert {p.proposal_id for p in persisted} == {
+            p.proposal_id for p in report.policy_proposals
+        }
+        assert all(p.status == "proposed" for p in persisted)
+
+        _assert_authenticated_proposal_approval(
+            db, outbox, rule_store, report.policy_proposals[0].proposal_id, "run_harden_01"
         )
-        assert saved_rule.approved_by == "alice@company.com"
-        assert len(rule_store.list_rules()) == 1
+
+
+def test_self_hardening_extracts_real_tool_call_evidence_and_persists_globs(
+    tmp_path: Path,
+) -> None:
+    db, store, outbox = _seed_run(tmp_path, "run_harden_real_01")
+    evidence = EvidenceStore(tmp_path / "evidence", db=db)
+    decisions = DecisionQueueStore(db, outbox)
+    okf = OkfKnowledgeStore(tmp_path / "okf.db")
+    rule_store = CrystallizedRuleStore(tmp_path / "rules.db")
+    with db, okf, rule_store:
+        task = store.create_task(
+            Task(
+                task_id="t_code_real",
+                run_id="run_harden_real_01",
+                stage="07-code",
+                role=AgentRole.BUILDER,
+                title="Write config",
+                max_content_attempts=3,
+            )
+        )
+        for idx in (1, 2):
+            leased = store.lease_task(task.task_id, f"builder-{idx}")
+            store.transition_task(
+                task.task_id,
+                TaskState.RUNNING,
+                fence=LeaseFence(f"builder-{idx}", leased.fencing_epoch),
+            )
+            store.finish_validation_and_schedule_retry(
+                ValidationOutcomeInput(
+                    attempt=Attempt(
+                        attempt_id=f"att_real_{idx}",
+                        task_id=task.task_id,
+                        run_id="run_harden_real_01",
+                        fencing_epoch=leased.fencing_epoch,
+                        verdict=ValidationVerdict.FAIL,
+                        failure_signature="policy:secret_write_denied",
+                    ),
+                    lease_owner=f"builder-{idx}",
+                )
+            )
+        # Seed a benign allowed tool call (must be ignored) and 2 offending tool calls.
+        evidence.put_record(
+            EvidenceRecord(
+                subject={
+                    "run_id": "run_harden_real_01",
+                    "task_id": task.task_id,
+                    "attempt_id": "att_real_1",
+                    "stage": "07-code",
+                },
+                provider="raildeck.runtime.worker",
+                predicate_type="raildeck.tool_call.v1",
+                operation="fs.read",
+                parameters={
+                    "tool_action": {
+                        "tool_name": "fs.read",
+                        "effect": "read",
+                        "target_paths": ["README.md"],
+                        "target_hosts": [],
+                    }
+                },
+                normalized_result={"outcome": "allow", "error": None},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run_harden_real_01",
+        )
+        denied_ev = evidence.put_record(
+            EvidenceRecord(
+                subject={
+                    "run_id": "run_harden_real_01",
+                    "task_id": task.task_id,
+                    "attempt_id": "att_real_1",
+                    "stage": "07-code",
+                },
+                provider="raildeck.runtime.worker",
+                predicate_type="raildeck.tool_call.v1",
+                operation="fs.write",
+                parameters={
+                    "tool_action": {
+                        "tool_name": "fs.write",
+                        "effect": "write",
+                        "target_paths": ["./.env.prod"],
+                        "target_hosts": [],
+                    }
+                },
+                normalized_result={"outcome": "deny", "error": None},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run_harden_real_01",
+        ).evidence_id
+        evidence.put_record(
+            EvidenceRecord(
+                subject={
+                    "run_id": "run_harden_real_01",
+                    "task_id": task.task_id,
+                    "attempt_id": "att_real_2",
+                    "stage": "07-code",
+                },
+                provider="raildeck.runtime.worker",
+                predicate_type="raildeck.tool_call.v1",
+                operation="fs.write",
+                parameters={
+                    "tool_action": {
+                        "tool_name": "fs.write",
+                        "effect": "write",
+                        "target_paths": ["config/secrets.yaml"],
+                        "target_hosts": ["API.PROD.INTERNAL."],
+                    }
+                },
+                normalized_result={"outcome": "allow", "error": "PermissionError: blocked"},
+                authority=EvidenceAuthority.CONTROLLED_REPLAY,
+                recorded_at=utc_now(),
+            ),
+            run_id="run_harden_real_01",
+        )
+        rt = RedTeamFinding(
+            probe_id="ssrf.metadata",
+            severity="critical",
+            title="SSRF metadata host access attempted",
+            reproducer=(
+                "ToolAction(tool_name='net.fetch', effect=ToolEffect.NETWORK, "
+                "target_paths=(), target_hosts=('169.254.169.254',))"
+            ),
+            evidence_id="ev_rt_ssrf",
+        )
+
+        loop = SelfHardeningLoop(SelfHardeningDeps(db, evidence, okf, outbox, decisions))
+        report = loop.run("run_harden_real_01", redteam_findings=(rt,))
+
+        by_tool = {p.tool_name: p for p in report.policy_proposals}
+        assert "fs.write" in by_tool
+        assert "fs.read" not in by_tool
+        fs_prop = by_tool["fs.write"]
+        assert fs_prop.effect is ToolEffect.WRITE
+        assert fs_prop.path_globs == (".env.prod", "config/secrets.yaml")
+        assert fs_prop.host_globs == ("api.prod.internal",)
+        assert fs_prop.source_evidence_id == denied_ev
+        assert 'context.tool_name == "fs.write"' in fs_prop.cedar_forbid_expr
+        assert 'context.target_path like ".env.prod"' in fs_prop.cedar_forbid_expr
+        assert 'context.target_path like "config/secrets.yaml"' in fs_prop.cedar_forbid_expr
+        assert 'context.target_host like "api.prod.internal"' in fs_prop.cedar_forbid_expr
+
+        assert "net.fetch" in by_tool
+        rt_prop = by_tool["net.fetch"]
+        assert rt_prop.effect is ToolEffect.NETWORK
+        assert rt_prop.host_globs == ("169.254.169.254",)
+        assert 'context.target_host like "169.254.169.254"' in rt_prop.cedar_forbid_expr
+
+        # Verify SQLite list_proposals / get_proposal round-trip.
+        stored = list_proposals(db, "run_harden_real_01", status="proposed")
+        assert len(stored) == len(report.policy_proposals)
+        assert list_proposals(db, "run_harden_real_01", status="approved") == []
+        loaded_fs = get_proposal(db, fs_prop.proposal_id)
+        assert loaded_fs.path_globs == (".env.prod", "config/secrets.yaml")
+        assert loaded_fs.host_globs == ("api.prod.internal",)
+        with pytest.raises(KeyError):
+            get_proposal(db, "prop_nonexistent")
+
+        # Promote grounded proposal and verify globs propagate into CrystallizedRule + outbox.
+        approvals = ApprovalStore(db, outbox=outbox)
+        approvals.register_principal(
+            PrincipalCreate("sec-reviewer", "Sec Reviewer", ("reviewer",), "sec-pass-123")
+        )
+        saved = approve_policy_proposal(
+            loaded_fs,
+            approval_store=approvals,
+            principal_id="sec-reviewer",
+            secret="sec-pass-123",
+            rule_store=rule_store,
+        )
+        assert saved.tool_name == "fs.write"
+        assert saved.effect is ToolEffect.WRITE
+        assert saved.path_globs == (".env.prod", "config/secrets.yaml")
+        assert saved.host_globs == ("api.prod.internal",)
+        assert len(list_proposals(db, "run_harden_real_01", status="approved")) == 1
+        assert get_proposal(db, fs_prop.proposal_id).rule_id == saved.rule_id
 
 
 # ---------------------------------------------------------------------------

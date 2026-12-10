@@ -26,13 +26,19 @@ from raildeck.contracts import (
     ValidationVerdict,
     utc_now,
 )
+from raildeck.kernel.approvals import (
+    ApprovalStore,
+    PrincipalAuthError,
+    PrincipalCreate,
+    SeparationOfDutiesError,
+)
 from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.metering import MeteringLedger
 from raildeck.kernel.okf_fts5 import CrystallizedRuleStore, OkfKnowledgeStore
 from raildeck.kernel.outbox import OutboxStore
-from raildeck.kernel.tasks import TaskStore, ValidationOutcomeInput
+from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.playbooks.loader import RubricAccessError
 from raildeck.runtime.loop import (
     StageValidationInput,
@@ -51,6 +57,7 @@ from raildeck.runtime.loop.self_harden import (
     SelfHardeningDeps,
     SelfHardeningLoop,
     approve_policy_proposal,
+    get_proposal,
 )
 from raildeck.runtime.redteam.probes import RedTeamFinding
 from raildeck.runtime.stages.env_adopt import scan_setup_needs, validate_integrations_config
@@ -317,7 +324,11 @@ def test_phase11_live_self_hardening_okf_and_human_gated_cedar_proposals(tmp_pat
         )
         for idx in (1, 2):
             leased = tasks.lease_task(task.task_id, f"worker-{idx}")
-            tasks.transition_task(task.task_id, TaskState.RUNNING)
+            tasks.transition_task(
+                task.task_id,
+                TaskState.RUNNING,
+                fence=LeaseFence(f"worker-{idx}", leased.fencing_epoch),
+            )
             tasks.finish_validation_and_schedule_retry(
                 ValidationOutcomeInput(
                     attempt=Attempt(
@@ -353,15 +364,48 @@ def test_phase11_live_self_hardening_okf_and_human_gated_cedar_proposals(tmp_pat
         )
         assert rules.list_rules() == []
 
-        with pytest.raises(ValueError, match="accountable human"):
+        approvals = ApprovalStore(db, outbox=outbox)
+        approvals.register_principal(
+            PrincipalCreate("security-lead@org.io", "Security Lead", ("reviewer",), "lead-secret")
+        )
+        approvals.register_principal(
+            PrincipalCreate("worker-1", "Builder Worker", ("reviewer",), "worker-secret")
+        )
+        target_prop = report.policy_proposals[0]
+        with pytest.raises(PrincipalAuthError, match="accountable human"):
             approve_policy_proposal(
-                report.policy_proposals[0], approved_by="11-feedback-loop", rule_store=rules
+                target_prop,
+                approval_store=approvals,
+                principal_id="11-feedback-loop",
+                secret="any",
+                rule_store=rules,
+            )
+        with pytest.raises(PrincipalAuthError, match="Authentication failed"):
+            approve_policy_proposal(
+                target_prop,
+                approval_store=approvals,
+                principal_id="security-lead@org.io",
+                secret="wrong-secret",
+                rule_store=rules,
+            )
+        with pytest.raises(SeparationOfDutiesError, match="cannot self-approve"):
+            approve_policy_proposal(
+                target_prop,
+                approval_store=approvals,
+                principal_id="worker-1",
+                secret="worker-secret",
+                rule_store=rules,
             )
         promoted = approve_policy_proposal(
-            report.policy_proposals[0], approved_by="security-lead@org.io", rule_store=rules
+            target_prop,
+            approval_store=approvals,
+            principal_id="security-lead@org.io",
+            secret="lead-secret",
+            rule_store=rules,
         )
         assert promoted.approved_by == "security-lead@org.io"
         assert len(rules.list_rules()) == 1
+        assert get_proposal(db, target_prop.proposal_id).status == "approved"
 
 
 @pytest.mark.live
