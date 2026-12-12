@@ -36,6 +36,7 @@ from raildeck.kernel.tasks import TaskStore
 from raildeck.runtime.redteam.probes import RedTeamFinding
 
 ADVISORY_BANNER = "ADVISORY ONLY — NON-AUTHORITATIVE"
+NON_ENFORCEABLE_PREFIX = "[NON-ENFORCEABLE: advisory pseudo-tool; no tool_call.v1 evidence]"
 ProposalStatus = Literal["proposed", "approved", "rejected"]
 _FAIL_VERDICTS = frozenset({ValidationVerdict.FAIL.value, ValidationVerdict.UNAVAILABLE.value})
 _OFFENDING, _HIGH_DRIFT = frozenset({"deny", "ask"}), frozenset({"critical", "high"})
@@ -78,6 +79,7 @@ class PolicyProposal:
     approved_at: str | None = None
     rule_id: str | None = None
     created_at: str | None = None
+    enforceable: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this proposal into a JSON-safe dictionary."""
@@ -185,7 +187,7 @@ def _extract_redteam_call(
                 _norm_globs(_QUOTED_RE.findall(pm.group(1))) if pm else (),
                 _norm_globs(_QUOTED_RE.findall(hm.group(1)), host=True) if hm else (), ev_id)
     if (km := _TOOL_KV_RE.search(repro)) is not None:
-        return (km.group(1).strip(), ToolEffect.META, (), (), ev_id)
+        return (km.group(1).strip(), None, (), (), ev_id)
     return _select_call(index[0].get("12-security-threat-model", ()))
 def _build_proposal(
     run_stage: tuple[str, str], header: tuple[str, str],
@@ -193,11 +195,16 @@ def _build_proposal(
 ) -> PolicyProposal:
     run_id, stage_id = run_stage
     title, reason = header
-    tool, eff, paths, hosts, ev_id = (
-        (offending[0], offending[1], _norm_globs(offending[2]),
-         _norm_globs(offending[3], host=True), offending[4])
-        if offending is not None else (fallback[0], fallback[1], (), (), fallback[2])
-    )
+    enforceable = offending is not None
+    if offending is not None:
+        tool, eff, paths, hosts, ev_id = (
+            offending[0], offending[1], _norm_globs(offending[2]),
+            _norm_globs(offending[3], host=True), offending[4],
+        )
+    else:
+        tool, eff, paths, hosts, ev_id = fallback[0], fallback[1], (), (), fallback[2]
+        if not reason.startswith(NON_ENFORCEABLE_PREFIX):
+            reason = f"{NON_ENFORCEABLE_PREFIX} {reason}"
     cedar = render_cedar_forbid({"tool_name": tool, "effect": eff, "role": None,
                                  "path_globs": paths, "host_globs": hosts})
     digest = canonical_sha256({
@@ -206,7 +213,8 @@ def _build_proposal(
         "host_globs": list(hosts), "evidence_id": ev_id,
     })
     return PolicyProposal(f"prop_{digest[:12]}", run_id, stage_id, title, reason, cedar, tool, eff,
-                          ev_id, paths, hosts, created_at=dt_to_iso(utc_now()))
+                          ev_id, paths, hosts, created_at=dt_to_iso(utc_now()),
+                          enforceable=enforceable)
 def _row_to_proposal(row: sqlite3.Row) -> PolicyProposal:
     raw = str(row["status"])
     if raw not in {"proposed", "approved", "rejected"}:
@@ -215,14 +223,18 @@ def _row_to_proposal(row: sqlite3.Row) -> PolicyProposal:
         "rejected" if raw == "rejected" else "proposed"
     )
     ab, aa, ri = row["approved_by"], row["approved_at"], row["rule_id"]
+    reason, tool = str(row["reason"]), str(row["tool_name"])
+    enforceable = not (
+        reason.startswith(NON_ENFORCEABLE_PREFIX) or tool.startswith(("stage.", "drift."))
+    )
     return PolicyProposal(
         str(row["proposal_id"]), str(row["run_id"]), str(row["stage_id"]), str(row["title"]),
-        str(row["reason"]), str(row["cedar_forbid_expr"]), str(row["tool_name"]),
+        reason, str(row["cedar_forbid_expr"]), tool,
         _parse_effect(row["effect"]), str(row["source_evidence_id"]),
         _norm_globs(json.loads(str(row["path_globs_json"]))),
         _norm_globs(json.loads(str(row["host_globs_json"])), host=True), st, True,
         None if ab is None else str(ab), None if aa is None else str(aa),
-        None if ri is None else str(ri), str(row["created_at"]),
+        None if ri is None else str(ri), str(row["created_at"]), enforceable,
     )
 def _insert_proposal(conn: sqlite3.Connection, p: PolicyProposal, created_at: str) -> None:
     conn.execute(_PROPOSAL_INSERT_SQL, (
@@ -298,7 +310,8 @@ def approve_policy_proposal(
         action=ToolAction(tool_name=proposal.tool_name, effect=proposal.effect or ToolEffect.META,
                           target_paths=proposal.path_globs, target_hosts=proposal.host_globs),
         source_run_id=proposal.run_id, source_evidence_id=proposal.source_evidence_id,
-        role=kwargs.get("role"), path_globs=proposal.path_globs, host_globs=proposal.host_globs,
+        effect=proposal.effect, role=kwargs.get("role"),
+        path_globs=proposal.path_globs, host_globs=proposal.host_globs,
     ))
     if db is not None:
         _persist_approval(db, outbox, proposal, saved)
@@ -459,8 +472,10 @@ class SelfHardeningLoop:
                                   counts[0], counts[1], False)
         now_iso, payload = dt_to_iso(utc_now()), {
             "evidence_id": ev_id, "lessons_recorded": [e.entry_id for e in res.lessons_recorded],
-            "policy_proposals": [{"proposal_id": p.proposal_id, "status": p.status}
-                                 for p in res.policy_proposals],
+            "policy_proposals": [
+                {"proposal_id": p.proposal_id, "status": p.status, "enforceable": p.enforceable}
+                for p in res.policy_proposals
+            ],
             "failure_signatures_analyzed": list(sigs), "auto_enforced": False,
         }
         with self._db.transaction() as conn:

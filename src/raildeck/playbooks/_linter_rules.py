@@ -75,6 +75,10 @@ _REQ_FM = (
     "stack_tags", "output_schema", "token_budget",
 )
 _VALID_VISIBILITIES = frozenset({"all", "public", "validator-only", "validator_only"})
+_VALID_ROLE_CLASSES = frozenset({
+    "orchestrator", "planner", "builder", "reviewer", "adjudicator", "redteam",
+})
+_MAX_WORKSPACE_TOKEN_BUDGET = 1_024
 _CORE_SKILL_SET = frozenset(CORE_SKILL_IDS)
 _BUDGETS: dict[str, tuple[int, int]] = {
     "operating-standard": (2_000, 12_000), "core": (1_500, 9_600),
@@ -212,17 +216,30 @@ def check_frontmatter(
     ok_ids = {stem, f"compliance-{stem}"} if kind == "compliance" else ({stem} if stem else set())
     miss = [k for k in _REQ_FM if k not in meta]
     pr, st, nf = meta.get("practice"), meta.get("status"), meta.get("not_for")
-    st_tags = meta.get("stack_tags")
+    rc, st_tags = meta.get("role_class"), meta.get("stack_tags")
     bad_nf = "not_for" in meta and (
         not isinstance(nf, list) or any(not isinstance(i, str) or not i.strip() for i in nf)
     )
     bad_pr = bool(pr) and (not isinstance(pr, str) or pr not in CANONICAL_PRACTICES)
     bad_st = bool(st) and (not isinstance(st, str) or st not in VALID_SKILL_STATUSES)
+    bad_rc = bool(rc) and (not isinstance(rc, str) or rc not in _VALID_ROLE_CLASSES)
+    bad_tb = "token_budget" in meta and (
+        not isinstance(tb, int) or isinstance(tb, bool) or tb <= 0
+    )
+    ws_over_tb = (
+        kind == "workspace-skill"
+        and isinstance(tb, int)
+        and not isinstance(tb, bool)
+        and tb > _MAX_WORKSPACE_TOKEN_BUDGET
+    )
     too_many_tags = kind == "workspace-skill" and isinstance(st_tags, list) and len(st_tags) > 6
     shadows = kind in {"pack-skill", "workspace-skill"} and (
         fid in _CORE_SKILL_SET or (bool(stem) and stem in _CORE_SKILL_SET)
     )
-    over_tok = isinstance(tb, int) and tb > 0 and est_tokens(raw.decode("utf-8")) > tb
+    over_tok = (
+        isinstance(tb, int) and not isinstance(tb, bool) and tb > 0
+        and est_tokens(raw.decode("utf-8")) > tb
+    )
     tag_count = len(st_tags) if isinstance(st_tags, list) else 0
     checks = [
         (shadows, "PB-008", f"Shadows core skill {fid or stem!r}"),
@@ -230,10 +247,15 @@ def check_frontmatter(
         (bool(fid) and not _SLUG_RE.match(fid), "PB-009", f"Invalid frontmatter id: {fid!r}"),
         (bool(fid) and bool(ok_ids) and fid not in ok_ids, "PB-009", f"id {fid!r} != {stem!r}"),
         (bool(vis) and vis not in _VALID_VISIBILITIES, "PB-009", f"Invalid visibility: {vis!r}"),
-        ("token_budget" in meta and (not isinstance(tb, int) or tb <= 0),
-         "PB-009", f"Invalid token_budget: {tb!r}"),
+        (bad_tb, "PB-009", f"Invalid token_budget: {tb!r}"),
+        (
+            ws_over_tb,
+            "PB-009",
+            f"Workspace token_budget {tb} exceeds {_MAX_WORKSPACE_TOKEN_BUDGET}",
+        ),
         (bad_pr, "PB-009", f"Invalid practice: {pr!r}"),
         (bad_st, "PB-009", f"Invalid status: {st!r}"),
+        (bad_rc, "PB-009", f"Invalid role_class: {rc!r}"),
         (bad_nf, "PB-009", f"Invalid not_for (expected list[str]): {nf!r}"),
         (too_many_tags, "PB-009", f"Too many stack_tags ({tag_count} > 6)"),
         (not (lo <= len(raw) <= hi), "PB-010", f"Size {len(raw)} B outside [{lo}, {hi}]"),

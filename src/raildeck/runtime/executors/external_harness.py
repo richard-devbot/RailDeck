@@ -9,7 +9,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from raildeck.contracts import InboxMessage, ToolAction, ToolEffect
@@ -28,11 +28,9 @@ def derive_assignment_id(run_id: str, task_id: str, fencing_epoch: int) -> str:
 
 
 def _accepted_assignment_ids(ctx: WorkerStepContext) -> tuple[str, ...]:
-    current = derive_assignment_id(ctx.run.run_id, ctx.task.task_id, ctx.task.fencing_epoch)
-    if ctx.task.fencing_epoch > 1:
-        prev = derive_assignment_id(ctx.run.run_id, ctx.task.task_id, ctx.task.fencing_epoch - 1)
-        return (current, prev)
-    return (current,)
+    return ExternalHarnessStepExecutor.accepted_assignment_ids(
+        ctx.run.run_id, ctx.task.task_id, ctx.task.fencing_epoch
+    )
 
 
 @dataclass(frozen=True)
@@ -95,17 +93,43 @@ def _missing_handler(action: ToolAction) -> dict[str, Any]:
     raise KeyError(f"No handler registered for tool '{action.tool_name}'")
 
 
+def _str_tuple_field(raw: Mapping[str, Any], key: str) -> tuple[str, ...]:
+    val = raw.get(key, ())
+    if not isinstance(val, (list, tuple)):
+        raise TypeError(f"Action field '{key}' must be a list or tuple")
+    return tuple(str(item) for item in val)
+
+
+def _parse_token_count(raw: Any, field_name: str) -> int:
+    if isinstance(raw, bool):
+        raise TypeError(f"'{field_name}' must be an integer")
+    val = int(raw)
+    if val < 0:
+        raise ValueError(f"'{field_name}' must be >= 0")
+    return val
+
+
 def _parse_action_dict(raw: Mapping[str, Any]) -> HarnessAction:
-    effect_raw = str(raw.get("effect", ToolEffect.EXEC.value))
+    tool_raw = raw["tool_name"]
+    if not isinstance(tool_raw, str) or not tool_raw.strip():
+        raise ValueError("Action 'tool_name' must be a non-empty string")
+    effect_raw = raw.get("effect", ToolEffect.EXEC.value)
+    if not isinstance(effect_raw, str):
+        raise TypeError("Action 'effect' must be a string")
     effect = ToolEffect(effect_raw)
-    args = raw.get("arguments", {})
-    paths = tuple(str(p) for p in raw.get("target_paths", ()))
-    hosts = tuple(str(h) for h in raw.get("target_hosts", ()))
+    raw_args = raw.get("arguments", {})
+    if raw_args is not None and not isinstance(raw_args, Mapping):
+        raise TypeError("Action 'arguments' must be a mapping")
+    args = dict(raw_args) if isinstance(raw_args, Mapping) else {}
+    paths = _str_tuple_field(raw, "target_paths")
+    if not paths and isinstance(p_arg := args.get("path"), str) and p_arg.strip():
+        paths = (p_arg,)
+    hosts = _str_tuple_field(raw, "target_hosts")
     call_id = None if raw.get("call_id") is None else str(raw["call_id"])
     return HarnessAction(
-        tool_name=str(raw["tool_name"]),
+        tool_name=tool_raw.strip(),
         effect=effect,
-        arguments=dict(args) if isinstance(args, Mapping) else {},
+        arguments=args,
         target_paths=paths,
         target_hosts=hosts,
         call_id=call_id,
@@ -117,31 +141,46 @@ def _submission_from_inbox(
     accepted_ids: str | tuple[str, ...],
 ) -> ExternalHarnessSubmission | None:
     payload = msg.payload
-    if payload.get("kind") != "harness_submission":
+    if not isinstance(payload, Mapping) or payload.get("kind") != "harness_submission":
         return None
     allowed = (accepted_ids,) if isinstance(accepted_ids, str) else accepted_ids
     raw_aid = payload.get("assignment_id")
     if not isinstance(raw_aid, str) or raw_aid not in allowed:
         return None
-    raw_actions = payload.get("actions", ())
-    parsed_actions = tuple(
-        _parse_action_dict(item) for item in raw_actions if isinstance(item, Mapping)
-    )
-    raw_cost = payload.get("cost_usd")
-    cost_usd = None if raw_cost is None else Decimal(str(raw_cost))
+    harness_id = str(payload.get("harness_id", msg.sender))
+    try:
+        raw_actions = payload.get("actions", ())
+        if not isinstance(raw_actions, (list, tuple)):
+            raise TypeError("'actions' must be a list or tuple")
+        parsed_actions_list: list[HarnessAction] = []
+        for item in raw_actions:
+            if not isinstance(item, Mapping):
+                raise TypeError("Each action entry must be a mapping")
+            parsed_actions_list.append(_parse_action_dict(item))
+        raw_cost = payload.get("cost_usd")
+        cost_usd = None if raw_cost is None else Decimal(str(raw_cost))
+        if cost_usd is not None and not cost_usd.is_finite():
+            raise ValueError("'cost_usd' must be finite")
+        in_tok = _parse_token_count(payload.get("input_tokens", 0), "input_tokens")
+        out_tok = _parse_token_count(payload.get("output_tokens", 0), "output_tokens")
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        err = f"Malformed harness submission payload ({type(exc).__name__}): {exc}"
+        return ExternalHarnessSubmission(
+            assignment_id=raw_aid, harness_id=harness_id, summary=err, succeeded=False, error=err,
+        )
     artifacts = payload.get("artifacts", {})
     return ExternalHarnessSubmission(
         assignment_id=raw_aid,
-        harness_id=str(payload.get("harness_id", msg.sender)),
+        harness_id=harness_id,
         summary=str(payload.get("summary", msg.body)),
         succeeded=bool(payload.get("succeeded", True)),
-        actions=parsed_actions,
+        actions=tuple(parsed_actions_list),
         artifacts=dict(artifacts) if isinstance(artifacts, Mapping) else {},
         error=None if payload.get("error") is None else str(payload["error"]),
         requires_input=bool(payload.get("requires_input", False)),
         cost_usd=cost_usd,
-        input_tokens=int(payload.get("input_tokens", 0)),
-        output_tokens=int(payload.get("output_tokens", 0)),
+        input_tokens=in_tok,
+        output_tokens=out_tok,
     )
 
 
@@ -182,6 +221,16 @@ def _summarize_call(res: ToolCallResult) -> dict[str, Any]:
 
 class ExternalHarnessStepExecutor:
     """Mode A default executor dispatching bounded stage assignments to external harnesses."""
+
+    @staticmethod
+    def accepted_assignment_ids(
+        run_id: str, task_id: str, fencing_epoch: int
+    ) -> tuple[str, ...]:
+        """Return valid assignment IDs for the task's current (and previous) fencing epoch."""
+        current = derive_assignment_id(run_id, task_id, fencing_epoch)
+        if fencing_epoch > 1:
+            return (current, derive_assignment_id(run_id, task_id, fencing_epoch - 1))
+        return (current,)
 
     def __init__(
         self,

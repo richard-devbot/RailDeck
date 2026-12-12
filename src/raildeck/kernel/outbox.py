@@ -327,7 +327,8 @@ class OutboxStore:
         with self._db.transaction() as conn:
             existing = conn.execute(
                 """
-                SELECT run_id, expected_revision, actor, command_type, payload_json, result_json
+                SELECT run_id, expected_revision, applied_revision, actor, command_type,
+                       payload_json, result_json
                 FROM commands
                 WHERE command_id = ?
                 """,
@@ -335,10 +336,14 @@ class OutboxStore:
             ).fetchone()
             if existing is not None:
                 self._verify_replay_match(existing, run_id, envelope, payload_json)
+                stored_rev = int(existing["applied_revision"])
+                replay_rev = (
+                    stored_rev if stored_rev > 0 else int(existing["expected_revision"]) + 1
+                )
                 return CommandReceipt(
                     command_id=envelope.command_id,
                     replayed=True,
-                    revision=int(existing["expected_revision"]) + 1,
+                    revision=replay_rev,
                     result=json_loads_dict(str(existing["result_json"])),
                 )
 
@@ -367,14 +372,16 @@ class OutboxStore:
             new_revision = int(rev_row["revision"])
             conn.execute(
                 """
-                INSERT INTO commands (command_id, run_id, expected_revision, actor, command_type,
-                                      payload_json, result_json, issued_at, applied_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO commands (command_id, run_id, expected_revision, applied_revision,
+                                      actor, command_type, payload_json, result_json,
+                                      issued_at, applied_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     envelope.command_id,
                     run_id,
                     envelope.expected_revision,
+                    new_revision,
                     envelope.actor,
                     envelope.command_type,
                     payload_json,

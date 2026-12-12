@@ -50,7 +50,11 @@ _DEF_CHECKS = ("rubric_loaded", "output_contract", "evidence_integrity")
 _DEF_FIELDS = ("summary", "evidence_refs")
 _SONNET = {"12-security-threat-model", "13-compliance-checker", "06-architecture", "07-code"}
 _VAL_PREDICATES = frozenset({"raildeck.validation.v1", "raildeck.stage_validation.v1"})
-_NON_SUBSTANTIVE_KEYS = frozenset({"summary", "evidence_refs", "artifact_digest"})
+_NON_SUBSTANTIVE_KEYS = frozenset({
+    "summary", "evidence_refs", "artifact_digest",
+    "model", "playbook_uris", "context_pack_sha256", "compactions",
+    "compacted_refs", "deduped_call_ids", "infra_retries", "tool_calls",
+})
 
 
 class ValidatorSecurityError(ValueError):
@@ -252,7 +256,10 @@ def _inspect_evidence_blob(
         return True, issues
     if ptype == "raildeck.worker_attempt.v1":
         out = norm.get("output") if isinstance(norm, Mapping) else None
-        return (isinstance(out, Mapping) and bool(out)), issues
+        if not isinstance(out, Mapping):
+            return False, issues
+        has_real = any(_non_empty(v) for k, v in out.items() if k not in _NON_SUBSTANTIVE_KEYS)
+        return has_real, issues
     return True, issues
 
 

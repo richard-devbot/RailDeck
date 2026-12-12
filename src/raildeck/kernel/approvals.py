@@ -36,7 +36,11 @@ from raildeck.kernel.db import (
     json_dumps_canonical,
 )
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
-from raildeck.kernel.trust import sign_approval_record
+from raildeck.kernel.trust import (
+    load_operator_public_key,
+    sign_approval_record,
+    verify_approval_row,
+)
 
 if TYPE_CHECKING:
     from raildeck.kernel.ed25519 import Ed25519KeyPair
@@ -382,14 +386,48 @@ class ApprovalStore:
                     f"{prior_gate} and cannot approve {gate_id}",
                 )
 
+    def _trusted_public_keys(
+        self, extra_public_keys: tuple[tuple[str, str], ...] = ()
+    ) -> tuple[tuple[str, str], ...]:
+        keys: list[tuple[str, str]] = []
+        if self._operator_key is not None:
+            keys.append((self._operator_key.key_id, self._operator_key.public_key_hex))
+        if (loaded := load_operator_public_key()) is not None and loaded not in keys:
+            keys.append(loaded)
+        for item in extra_public_keys:
+            if item not in keys:
+                keys.append(item)
+        return tuple(keys)
+
+    def find_invalid_signatures(
+        self,
+        run_id: str,
+        *,
+        extra_public_keys: tuple[tuple[str, str], ...] = (),
+    ) -> list[tuple[str, str]]:
+        """Return `(approval_id, gate_id)` for approved rows lacking a valid Ed25519 signature."""
+        rows = self._db.query_all(
+            "SELECT * FROM approvals WHERE run_id = ? AND decision = 'approved' "
+            "ORDER BY created_at ASC, rowid ASC",
+            (run_id,),
+        )
+        if not rows:
+            return []
+        keys = self._trusted_public_keys(extra_public_keys)
+        return [
+            (str(r["approval_id"]), str(r["gate_id"]))
+            for r in rows
+            if not verify_approval_row(r, self._workspace_root, operator_public_keys=keys)
+        ]
+
     def verify_approval(self, run_id: str, gate_id: str, artifact_digest: str) -> Approval:
-        """Verify an unexpired, exact-digest approval exists using the store clock."""
+        """Verify an unexpired, Ed25519-signed, exact-digest approval using the store clock."""
         return self.verify_approval_check(
             ApprovalCheck(run_id=run_id, gate_id=gate_id, artifact_digest=artifact_digest),
         )
 
     def verify_approval_check(self, check: ApprovalCheck) -> Approval:
-        """Verify latest approval for (run_id, gate_id) matches digest and is unexpired."""
+        """Verify latest approval for (run_id, gate_id) is Ed25519-signed, unexpired, & exact."""
         row = self._db.query_one(
             """
             SELECT * FROM approvals
@@ -401,6 +439,12 @@ class ApprovalStore:
         )
         if row is None:
             raise ApprovalInvalidError(f"No approval recorded for gate {check.gate_id}")
+        if not verify_approval_row(
+            row, self._workspace_root, operator_public_keys=self._trusted_public_keys()
+        ):
+            raise ApprovalInvalidError(
+                f"Approval signature missing or invalid for gate {check.gate_id}",
+            )
         approval = _row_to_approval(row)
         check_time = ensure_utc(self._clock() if check.now is None else check.now)
         if approval.decision != "approved":

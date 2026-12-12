@@ -48,7 +48,9 @@ if TYPE_CHECKING:
     from raildeck.runtime.worker import WorkerStepContext
 
 RUBRIC_ALLOWED_ROLES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
-_RUBRIC_TOKENS = ("rubric", "grading_rubric", "hidden_tests", "validator_rubric", "validator_only")
+_RUBRIC_TOKENS = (
+    "rubric", "grading_rubric", "hidden_tests", "validator_rubric", "validator_only", "human_only",
+)
 _PLAYBOOK_KINDS = frozenset(
     {"operating_standard", "core_role", "stage_playbook", "validator_rubric"}
 )
@@ -105,6 +107,14 @@ def _normalize_role(role: str | AgentRole) -> str:
     return role.value if isinstance(role, AgentRole) else str(role).strip().lower()
 
 
+def _role_root(identity: str) -> str:
+    return identity.strip().lower().split(":", maxsplit=1)[0].split("/", maxsplit=1)[0].strip()
+
+
+def _allowed_visibilities_for_role(role_str: str) -> tuple[str, ...]:
+    return ("public", "validator_only") if role_str in RUBRIC_ALLOWED_ROLES else ("public",)
+
+
 def _load_playbooks(stage_id: str, role_str: str) -> tuple[list[ContextItem], tuple[str, ...]]:
     core_name = (
         "orchestrator" if role_str == "orchestrator"
@@ -154,12 +164,15 @@ def _inject_routed_expertise(routed: RoutedExpertise, budget_tokens: int) -> lis
 
 
 def _is_rubric_record(rec: EvidenceRecord) -> bool:
+    vis = str(rec.subject.get("visibility", "")).strip().lower().replace("-", "_")
     hay = " ".join((
         rec.predicate_type, rec.provider, rec.operation,
-        str(rec.subject.get("kind", "")), str(rec.subject.get("visibility", "")),
+        str(rec.subject.get("kind", "")), vis,
     )).lower()
-    return any(t in hay for t in _RUBRIC_TOKENS) or (
-        str(rec.subject.get("role", "")).lower() == AgentRole.VALIDATOR.value
+    return (
+        vis in {"validator_only", "human_only"}
+        or any(t in hay for t in _RUBRIC_TOKENS)
+        or _role_root(str(rec.subject.get("role", ""))) in RUBRIC_ALLOWED_ROLES
     )
 
 
@@ -253,16 +266,25 @@ def _load_recovery_items(
         )
         body = "Prior Attempts (Crash Recovery):\n" + "\n".join(att_lines)
         items.append(ContextItem("crash_recovery_attempts", "crash_recovery", body))
+    allowed_vis = _allowed_visibilities_for_role(role_str)
+    vis_ph = ", ".join("?" for _ in allowed_vis)
     ev_rows = db.query_all(
-        "SELECT evidence_id, sha256_hex, byte_length, kind, metadata_json "
-        "FROM evidence_index WHERE run_id = ? ORDER BY created_at ASC, evidence_id ASC",
-        (req.run_id,),
+        "SELECT evidence_id, sha256_hex, byte_length, kind, metadata_json, "
+        "visibility, owner_role FROM evidence_index "
+        f"WHERE run_id = ? AND visibility IN ({vis_ph}) "
+        "ORDER BY created_at ASC, evidence_id ASC",
+        (req.run_id, *allowed_vis),
     )
     ev_lines = [
         f"- {r['evidence_id']} | sha256:{r['sha256_hex']} | {r['byte_length']}B | {r['kind']}"
         for r in ev_rows
         if role_str in RUBRIC_ALLOWED_ROLES
-        or not _is_rubric_row(str(r["evidence_id"]), str(r["kind"]), str(r["metadata_json"]), store)
+        or (
+            _role_root(str(r["owner_role"] or "")) not in RUBRIC_ALLOWED_ROLES
+            and not _is_rubric_row(
+                str(r["evidence_id"]), str(r["kind"]), str(r["metadata_json"]), store
+            )
+        )
     ]
     if ev_lines:
         body = "Sealed Evidence Pointers:\n" + "\n".join(ev_lines)
@@ -270,23 +292,49 @@ def _load_recovery_items(
     return items
 
 
-def _load_inbox_item(db: KernelDatabase | None, req: ContextCompileRequest) -> ContextItem | None:
+def _inbox_entry_allowed(
+    role_str: str, allowed_vis: tuple[str, ...], vis_raw: str, roles: tuple[str, str]
+) -> bool:
+    vis = vis_raw.strip().lower().replace("-", "_") or "public"
+    if vis not in allowed_vis:
+        return False
+    if role_str in RUBRIC_ALLOWED_ROLES:
+        return True
+    return all(_role_root(r) not in RUBRIC_ALLOWED_ROLES for r in roles)
+
+
+def _load_inbox_item(
+    db: KernelDatabase | None, req: ContextCompileRequest, role_str: str
+) -> ContextItem | None:
+    allowed_vis = _allowed_visibilities_for_role(role_str)
+    vis_ph = ", ".join("?" for _ in allowed_vis)
     seen: set[str] = set()
     lines: list[str] = []
     if db is not None:
         rows = db.query_all(
-            "SELECT message_id, sender, kind, body FROM inbox "
-            "WHERE run_id = ? AND recipient = ? AND acked_at IS NULL "
+            "SELECT message_id, sender, kind, body, visibility, owner_role FROM inbox "
+            f"WHERE run_id = ? AND recipient = ? AND acked_at IS NULL "
+            f"AND visibility IN ({vis_ph}) "
             "ORDER BY created_at ASC, rowid ASC",
-            (req.run_id, req.task_id),
+            (req.run_id, req.task_id, *allowed_vis),
         )
         for r in rows:
+            if not _inbox_entry_allowed(
+                role_str, allowed_vis, str(r["visibility"] or "public"),
+                (str(r["owner_role"] or ""), str(r["sender"] or "")),
+            ):
+                continue
             seen.add(mid := str(r["message_id"]))
             lines.append(f"- [{r['kind']}] {mid} from {r['sender']}: {r['body']}")
     for msg in req.unread_messages:
-        if msg.message_id not in seen:
-            seen.add(msg.message_id)
-            lines.append(f"- [{msg.kind}] {msg.message_id} from {msg.sender}: {msg.body}")
+        if msg.message_id in seen:
+            continue
+        if not _inbox_entry_allowed(
+            role_str, allowed_vis, str(msg.visibility), (str(msg.owner_role), msg.sender)
+        ):
+            continue
+        seen.add(msg.message_id)
+        lines.append(f"- [{msg.kind}] {msg.message_id} from {msg.sender}: {msg.body}")
     if not lines:
         return None
     body = "Unacknowledged Inbox Whispers:\n" + "\n".join(lines)
@@ -390,7 +438,7 @@ class ContextCompiler:
             call_value=routed_budget_tokens
         )
         items.extend(_inject_routed_expertise(routed, exp_budget))
-        if inbox_item := _load_inbox_item(active_db, request):
+        if inbox_item := _load_inbox_item(active_db, request, role_str):
             items.append(inbox_item)
         if self._okf_store is not None and (
             okf_item := _load_okf_item(self._okf_store, request.stage_id, workspace)

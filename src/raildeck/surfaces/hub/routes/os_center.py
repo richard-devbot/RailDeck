@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import OutboxEvent, SkillTrustTier
+from raildeck.contracts.skills import validate_human_approver
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OutboxEventInput
@@ -32,6 +34,7 @@ from raildeck.surfaces.hub.routes._os_data import (
 )
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _resolve_run(hub: Any, requested: str | None) -> tuple[str | None, bool]:
@@ -171,6 +174,10 @@ def _route_skill_approve(hub: Any, req: HttpRequest) -> HttpResponse:
     approver = hub.auth.verify_request_approver(req.headers)
     if approver is None:
         return json_response({"error": "Approver token required"}, status=403)
+    try:
+        approved_by = validate_human_approver(str(approver.principal_id))
+    except ValueError as exc:
+        return json_response({"error": str(exc)}, status=403)
     skill_id = req.path_params.get("skill_id", "").strip()
     if not skill_id:
         return json_response({"error": "skill_id is required"}, status=400)
@@ -179,7 +186,12 @@ def _route_skill_approve(hub: Any, req: HttpRequest) -> HttpResponse:
     except (UnicodeDecodeError, ValueError) as exc:
         return json_response({"error": f"Invalid JSON body: {exc}"}, status=400)
     raw_sha = data.get("expected_sha256")
-    expected_sha = str(raw_sha).strip() if raw_sha is not None and str(raw_sha).strip() else None
+    expected_sha = raw_sha.strip().lower() if isinstance(raw_sha, str) else ""
+    if not _SHA256_HEX_RE.match(expected_sha):
+        return json_response(
+            {"error": "expected_sha256 must be a 64-character hex SHA-256 digest"},
+            status=400,
+        )
     raw_tier = str(data.get("trust_tier") or SkillTrustTier.T3_WORKSPACE_APPROVED.value).strip()
     try:
         trust_tier = SkillTrustTier(raw_tier)
@@ -193,7 +205,7 @@ def _route_skill_approve(hub: Any, req: HttpRequest) -> HttpResponse:
     try:
         receipt = _synthesizer_for(hub).approve_workspace_skill(
             skill_id,
-            approved_by=str(approver.principal_id),
+            approved_by=approved_by,
             expected_sha256=expected_sha,
             trust_tier=trust_tier,
         )
@@ -236,6 +248,10 @@ def _route_skill_reject(hub: Any, req: HttpRequest) -> HttpResponse:
     approver = hub.auth.verify_request_approver(req.headers)
     if approver is None:
         return json_response({"error": "Approver token required"}, status=403)
+    try:
+        rejected_by = validate_human_approver(str(approver.principal_id))
+    except ValueError as exc:
+        return json_response({"error": str(exc)}, status=403)
     skill_id = req.path_params.get("skill_id", "").strip()
     if not skill_id:
         return json_response({"error": "skill_id is required"}, status=400)
@@ -253,7 +269,7 @@ def _route_skill_reject(hub: Any, req: HttpRequest) -> HttpResponse:
     before_seq = hub.stores.outbox.latest_seq(source_run) if _run_exists(hub, source_run) else 0
     try:
         receipt = _synthesizer_for(hub).reject_workspace_skill(
-            skill_id, rejected_by=str(approver.principal_id), reason=reason
+            skill_id, rejected_by=rejected_by, reason=reason
         )
     except WorkspaceSkillNotFoundError as exc:
         return json_response({"error": str(exc)}, status=404)

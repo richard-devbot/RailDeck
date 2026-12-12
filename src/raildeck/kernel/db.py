@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -24,6 +25,8 @@ from raildeck.kernel._schema import (
     apply_migration_v3,
     ensure_v3_triggers,
     has_existing_kernel_tables,
+    needs_commands_v3_rebuild,
+    rebuild_commands_v3,
 )
 from raildeck.kernel.os_compat import (
     ExclusiveFileLock,
@@ -88,16 +91,22 @@ class KernelDatabase:
         db_path: Path | str,
         *,
         busy_timeout_ms: int | None = None,
+        read_only: bool = False,
     ) -> None:
         resolved_timeout = DEFAULT_LIMIT_REGISTRY.get("sqlite_busy_timeout_ms").resolve(
             call_value=busy_timeout_ms,
         )
         self._path = Path(db_path)
-        set_private_dir(self._path.parent)
+        self._read_only = read_only
+        if not read_only:
+            set_private_dir(self._path.parent)
         reject_symlink_or_foreign_owner(self._path)
         self._busy_timeout_ms = resolved_timeout
         self._lock = threading.RLock()
         self._tx_depth = 0
+        if read_only:
+            self._conn = self._connect_read_only(resolved_timeout)
+            return
         self._conn = sqlite3.connect(
             str(self._path),
             timeout=resolved_timeout / 1000.0,
@@ -108,6 +117,28 @@ class KernelDatabase:
         self._configure_pragmas()
         self._migrate()
         set_private_file(self._path)
+
+    def _connect_read_only(self, timeout_ms: int) -> sqlite3.Connection:
+        resolved = self._path.resolve()
+        wal_exists = Path(f"{resolved}-wal").exists()
+        immutable = "" if (os.access(resolved.parent, os.W_OK) or wal_exists) else "&immutable=1"
+        uri = f"{resolved.as_uri()}?mode=ro{immutable}"
+        conn = sqlite3.connect(
+            uri,
+            uri=True,
+            timeout=timeout_ms / 1000.0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute(f"PRAGMA busy_timeout={timeout_ms}")
+        return conn
+
+    @property
+    def read_only(self) -> bool:
+        """Return True if this database handle was opened in forensic read-only mode."""
+        return self._read_only
 
     @property
     def path(self) -> Path:
@@ -147,6 +178,21 @@ class KernelDatabase:
         finally:
             self._conn.execute("PRAGMA foreign_keys=ON")
 
+    def _run_commands_v3_rebuild(self) -> None:
+        self._conn.execute("PRAGMA foreign_keys=OFF")
+        self._conn.execute("PRAGMA legacy_alter_table=OFF")
+        try:
+            with self.transaction() as conn:
+                rebuild_commands_v3(conn)
+                ensure_v3_triggers(conn)
+                fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if fk_violations:
+                    raise sqlite3.IntegrityError(
+                        f"commands V3 rebuild aborted due to FK violations: {fk_violations!r}"
+                    )
+        finally:
+            self._conn.execute("PRAGMA foreign_keys=ON")
+
     def _migrate(self) -> None:
         now_iso = dt_to_iso(utc_now())
         with self._lock:
@@ -161,6 +207,9 @@ class KernelDatabase:
                 ver = self._current_schema_version_unlocked()
             if ver < 3:
                 self._run_v3_rebuild(now_iso)
+                return
+            if needs_commands_v3_rebuild(self._conn):
+                self._run_commands_v3_rebuild()
                 return
             with self.transaction() as conn:
                 ensure_v3_triggers(conn)
@@ -186,7 +235,8 @@ class KernelDatabase:
         with self._lock:
             is_outer = self._tx_depth == 0
             sp_name = f"rdk_sp_{self._tx_depth}"
-            self._conn.execute("BEGIN IMMEDIATE" if is_outer else f"SAVEPOINT {sp_name}")
+            begin_sql = "BEGIN" if self._read_only else "BEGIN IMMEDIATE"
+            self._conn.execute(begin_sql if is_outer else f"SAVEPOINT {sp_name}")
             self._tx_depth += 1
             try:
                 yield self._conn

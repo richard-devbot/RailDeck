@@ -306,28 +306,20 @@ class ContextBudgeter:
         working = list(messages)
         original_tokens = sum(_estimate_message_tokens(m) for m in working)
         pressure = self.evaluate_pressure(original_tokens)
-        if pressure == "normal":
-            return MessageCompactionResult(
-                tuple(working), original_tokens, original_tokens, "normal"
-            )
-        if pressure == "warn":
-            warn = (
-                f"Message history pressure warning: {original_tokens}/"
-                f"{self._config.max_window_tokens} tokens"
-            )
-            return MessageCompactionResult(
-                tuple(working), original_tokens, original_tokens, "warn", warnings=(warn,)
-            )
+        over_compact_band = pressure == "compacted"
 
         store = evidence_store if evidence_store is not None else self._evidence_store
         effective_run = run_id if run_id is not None else self._run_id
         current_tokens = original_tokens
         refs: list[EvidenceRef] = []
         for idx in _message_eviction_order(working):
-            if current_tokens < self._config.compact_threshold:
-                break
             msg = working[idx]
             old_tokens = _estimate_message_tokens(msg)
+            need_pressure_evict = (
+                over_compact_band and current_tokens >= self._config.compact_threshold
+            )
+            if not need_pressure_evict and old_tokens <= self._config.max_item_tokens:
+                continue
             meta = {"message_index": str(idx), "role": msg.role, "tool": msg.name or ""}
             raw_bytes, digest, stub, _ = _preview_stub(msg.content, meta)
             replaced = cast(M, dataclasses.replace(cast(Any, msg), content=stub))
@@ -338,6 +330,19 @@ class ContextBudgeter:
             current_tokens = current_tokens - old_tokens + new_tokens
             working[idx] = replaced
             refs.append(ref)
+
+        if not over_compact_band and not refs:
+            if pressure == "normal":
+                return MessageCompactionResult(
+                    tuple(working), original_tokens, original_tokens, "normal"
+                )
+            warn = (
+                f"Message history pressure warning: {original_tokens}/"
+                f"{self._config.max_window_tokens} tokens"
+            )
+            return MessageCompactionResult(
+                tuple(working), original_tokens, original_tokens, "warn", warnings=(warn,)
+            )
 
         warnings = (
             ("Pinned messages exceed compact_ratio after evicting prior turns",)

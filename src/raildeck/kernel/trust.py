@@ -71,8 +71,22 @@ def _reject_symlink_or_foreign_owner_fast(path: Path) -> None:
         return
     if stat.S_ISLNK(st.st_mode):
         raise PermissionError(f"Refusing symlinked trust path: {path}")
-    if os.name == "posix" and st.st_uid != os.geteuid():
+    if os.name != "posix":
+        return
+    if st.st_uid != os.geteuid():
         raise PermissionError(f"Refusing foreign-owned trust path {path} (uid={st.st_uid})")
+    is_reg, is_dir = stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode)
+    if is_reg and path.name == "operator.json" and path.parent.name == "keys":
+        if st.st_mode & 0o077:
+            raise PermissionError(
+                f"Refusing overly permissive operator key {path} "
+                f"(mode={stat.S_IMODE(st.st_mode):04o})"
+            )
+    elif (is_reg or is_dir) and (st.st_mode & 0o022):
+        raise PermissionError(
+            f"Refusing group/world-writable trust path {path} "
+            f"(mode={stat.S_IMODE(st.st_mode):04o})"
+        )
 
 
 def _check_home_chain(home: Path, target: Path) -> None:
@@ -106,7 +120,7 @@ def operator_key_path(home: Path | None = None) -> Path:
 
 def _ensure_private_dir_fast(path: Path) -> None:
     _reject_symlink_or_foreign_owner_fast(path)
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     _reject_symlink_or_foreign_owner_fast(path)
     if os.name == "posix":
         os.chmod(path, 0o700)
@@ -379,24 +393,56 @@ def _is_approval_unexpired(raw_expires: object, now: datetime) -> bool:
     return exp_utc > now_utc
 
 
+def verify_approval_row(
+    row: Mapping[str, Any] | sqlite3.Row,
+    workspace_root: Path | str,
+    *,
+    operator_public_keys: tuple[tuple[str, str], ...] | None = None,
+) -> bool:
+    """Verify Ed25519 operator signature and workspace binding on a persisted approval row."""
+    from raildeck.kernel.ed25519 import verify_signature
+
+    try:
+        row_key_id = row["operator_key_id"]
+        sig_hex = row["operator_sig_hex"]
+    except (KeyError, IndexError, TypeError):
+        return False
+    if (
+        not isinstance(row_key_id, str)
+        or not row_key_id
+        or not isinstance(sig_hex, str)
+        or not sig_hex
+    ):
+        return False
+    candidates = operator_public_keys
+    if candidates is None:
+        loaded = load_operator_public_key()
+        candidates = (loaded,) if loaded is not None else ()
+    matched_pub = next(
+        (pub for kid, pub in candidates if hmac.compare_digest(kid, row_key_id)), None
+    )
+    if matched_pub is None:
+        return False
+    try:
+        sig_bytes = bytes.fromhex(sig_hex)
+        ws_norm = normalize_path(str(workspace_root))
+        rec = {k: str(row[k]) for k in _APPROVAL_SIG_FIELDS if k != "workspace_root"}
+    except (KeyError, IndexError, TypeError, ValueError, OSError):
+        return False
+    rec["workspace_root"] = ws_norm
+    return verify_signature(matched_pub, canonical_approval_signing_bytes(rec), sig_bytes)
+
+
 def _verify_candidate_rows(
-    rows: list[sqlite3.Row], op_pub_hex: str, ws_norm: str, check_now: datetime
+    rows: list[sqlite3.Row], pub: tuple[str, str], ws_norm: str, check_now: datetime
 ) -> bool:
     if not rows:
         return False
-    from raildeck.kernel.ed25519 import verify_signature
-
+    keys = (pub,)
     for row in rows:
-        sig_hex = row["operator_sig_hex"]
-        if not _is_approval_unexpired(row["expires_at"], check_now) or not isinstance(sig_hex, str):
+        if not _is_approval_unexpired(row["expires_at"], check_now):
             continue
-        try:
-            sig_bytes = bytes.fromhex(sig_hex)
-        except ValueError:
-            continue
-        rec = {k: str(row[k]) for k in _APPROVAL_SIG_FIELDS if k != "workspace_root"}
-        rec["workspace_root"] = ws_norm
-        if verify_signature(op_pub_hex, canonical_approval_signing_bytes(rec), sig_bytes):
+        if verify_approval_row(row, ws_norm, operator_public_keys=keys):
             return True
     return False
 
@@ -412,7 +458,7 @@ def has_verified_approval(
         return False
     if not db_path.is_file():
         return False
-    op_key_id, op_pub_hex = pub
+    op_key_id = pub[0]
     try:
         ws_norm = normalize_path(str(ws_path))
         uri = f"{db_path.resolve().as_uri()}?mode=ro"
@@ -433,4 +479,4 @@ def has_verified_approval(
             ).fetchall()
     except (OSError, sqlite3.Error, ValueError):
         return False
-    return _verify_candidate_rows(rows, op_pub_hex, ws_norm, utc_now() if now is None else now)
+    return _verify_candidate_rows(rows, pub, ws_norm, utc_now() if now is None else now)

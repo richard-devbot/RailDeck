@@ -683,7 +683,9 @@ async def test_pipeline_driver_openai_default_url_compact_retry_and_command_chec
                     error="context_length_exceeded: maximum context length reached",
                 )
             return StepResult(
-                summary=f"Succeeded after compaction on {ctx.task.stage}", succeeded=True
+                summary=f"Succeeded after compaction on {ctx.task.stage}",
+                succeeded=True,
+                output={"stage": ctx.task.stage, "compacted": True},
             )
 
     overflow_exec = _OverflowOnceExecutor()

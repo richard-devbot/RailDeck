@@ -29,10 +29,15 @@ FORBIDDEN_SKILL_APPROVERS: frozenset[str] = frozenset({
     "",
     "agent",
     "orchestrator",
+    "planner",
     "builder",
     "validator",
+    "adjudicator",
+    "redteam",
     "self-harden",
     "skill-synthesizer",
+    "subagent",
+    "worker",
     "pending",
     "auto",
     "system",
@@ -40,6 +45,33 @@ FORBIDDEN_SKILL_APPROVERS: frozenset[str] = frozenset({
     "llm",
     "model",
 })
+
+FORBIDDEN_SKILL_APPROVER_PREFIXES: tuple[str, ...] = (
+    "agent-",
+    "agent_",
+    "bot-",
+    "bot_",
+    "llm-",
+    "llm_",
+    "model-",
+    "model_",
+    "auto-",
+    "auto_",
+    "system-",
+    "system_",
+    "orchestrator-",
+    "orchestrator_",
+    "planner-",
+    "planner_",
+    "builder-",
+    "builder_",
+    "validator-",
+    "validator_",
+    "adjudicator-",
+    "adjudicator_",
+    "redteam-",
+    "redteam_",
+)
 
 
 class SkillTrustTier(StrEnum):
@@ -91,13 +123,20 @@ def _check_practice(value: str, *, allow_empty: bool = False) -> str:
     return value
 
 
-def _check_human_approver(value: str) -> str:
+def validate_human_approver(value: str) -> str:
+    """Validate that `value` identifies an accountable human rather than an agent/bot identity."""
     cleaned = value.strip()
-    if cleaned.lower() in FORBIDDEN_SKILL_APPROVERS:
+    lowered = cleaned.lower()
+    if lowered in FORBIDDEN_SKILL_APPROVERS or lowered.startswith(
+        FORBIDDEN_SKILL_APPROVER_PREFIXES
+    ):
         raise ValueError(
             f"approved_by={value!r} is forbidden; skill approval requires an accountable human"
         )
     return cleaned
+
+
+_check_human_approver = validate_human_approver
 
 
 class SkillGapSignal(ContractModel):
@@ -280,6 +319,7 @@ class SkillPromotionReceipt(ContractModel):
 __all__ = [
     "CANONICAL_SKILL_PRACTICES",
     "FORBIDDEN_SKILL_APPROVERS",
+    "FORBIDDEN_SKILL_APPROVER_PREFIXES",
     "SkillGapSignal",
     "SkillGapTrigger",
     "SkillLintFinding",
@@ -289,4 +329,5 @@ __all__ = [
     "SkillStatus",
     "SkillTrustTier",
     "WorkspaceSkillRecord",
+    "validate_human_approver",
 ]

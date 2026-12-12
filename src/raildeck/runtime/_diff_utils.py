@@ -25,7 +25,7 @@ def _validate_rel_parts(rel_path: str) -> tuple[str, ...]:
     ):
         raise ValueError(f"Absolute path rejected: {rel_path!r}")
     parts = tuple(normalized.split("/"))
-    if not parts or any(part in _FORBIDDEN_COMPONENTS for part in parts):
+    if not parts or any(part.lower() in _FORBIDDEN_COMPONENTS for part in parts):
         raise ValueError(f"Forbidden path component in relative path: {rel_path!r}")
     return parts
 

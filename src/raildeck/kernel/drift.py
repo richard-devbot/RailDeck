@@ -39,6 +39,7 @@ _G2_ALIASES = frozenset({"G2", "G2_REVIEW"})
 _G3_ALIASES = frozenset({"G3", "G3_RELEASE"})
 _SOD_GATE_GROUPS: tuple[tuple[frozenset[str], frozenset[str]], ...] = ((_G2_ALIASES, _G3_ALIASES),)
 _EV_IO_ERRS = (EvidenceTamperError, EvidenceNotFoundError, SecurityPathError, OSError)
+_OUTBOX_PAGE_SIZE = 5_000
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,28 @@ def _check_digest_consistency(
     return findings
 
 
+def _check_deployed_gate_presence(
+    run_id: str, deployed_tasks: list[Task], approvals: list[Approval]
+) -> list[DriftFinding]:
+    if not deployed_tasks:
+        return []
+    deploy_tid = deployed_tasks[0].task_id
+    g2 = _latest_canonical_gate(approvals, _G2_ALIASES)
+    g3 = _latest_canonical_gate(approvals, _G3_ALIASES)
+    findings: list[DriftFinding] = []
+    for label, apr in (("G2", g2), ("G3", g3)):
+        if apr is None or apr.decision != "approved":
+            findings.append(_finding(
+                run_id, ("approval_integrity", "critical"),
+                (f"deploy_missing:{label}", deploy_tid),
+                (
+                    f"09-deployment task '{deploy_tid}' succeeded without approved {label} gate.",
+                    f"Quarantine deployment and obtain independent signed {label} approval.",
+                ),
+            ))
+    return findings
+
+
 class TraceabilityDriftScanner:
     """Inspects persisted run state, 0400 evidence blobs, DoR decisions, and approvals."""
 
@@ -242,7 +265,7 @@ class TraceabilityDriftScanner:
         findings: list[DriftFinding] = []
         findings.extend(self._scan_evidence(run_id))
         findings.extend(self._scan_decisions(run_id, run.stage, run.state, tasks))
-        findings.extend(self._scan_approvals(run_id, check_now))
+        findings.extend(self._scan_approvals(run_id, check_now, tasks))
         findings.extend(self._scan_tasks_and_breakers(run_id, task_store, tasks))
 
         ordered = tuple(
@@ -378,14 +401,29 @@ class TraceabilityDriftScanner:
                     digests.add(val.strip())
         return digests
 
-    def _scan_approvals(self, run_id: str, check_now: datetime) -> list[DriftFinding]:
+    def _scan_approvals(
+        self, run_id: str, check_now: datetime, tasks: list[Task] | None = None
+    ) -> list[DriftFinding]:
         approval_store = ApprovalStore(self._db)
         approvals = approval_store.list_approvals(run_id)
         release_digests = self._collect_release_digests(run_id)
-        if not approvals and not release_digests:
+        deployed_tasks = [
+            t for t in (tasks or ())
+            if t.stage.strip().lower() == "09-deployment" and t.state is TaskState.SUCCEEDED
+        ]
+        if not approvals and not release_digests and not deployed_tasks:
             return []
         builders = approval_store.derive_run_builders(run_id)
         findings = _check_sod_conflicts(run_id, approvals, builders)
+        findings.extend(_check_deployed_gate_presence(run_id, deployed_tasks, approvals))
+        for aid, gid in approval_store.find_invalid_signatures(run_id):
+            findings.append(_finding(
+                run_id, ("approval_integrity", "critical"), (f"sig:{aid}", None),
+                (
+                    f"Approval '{aid}' for gate '{gid}' has missing or invalid Ed25519 signature.",
+                    "Reject unsigned/tampered approval and re-approve via operator-signed flow.",
+                ),
+            ))
         findings.extend(_check_digest_consistency(run_id, approvals, release_digests))
         for gate_id, latest in sorted(_latest_approvals_by_gate(approvals).items()):
             if latest.decision == "rejected":
@@ -457,9 +495,27 @@ class TraceabilityDriftScanner:
         return findings
 
     def _scan_outbox_breakers(self, run_id: str, seen_tasks: set[str]) -> list[DriftFinding]:
-        events = OutboxStore(self._db).list_events(run_id, after_seq=0, limit=5_000)
+        outbox = OutboxStore(self._db)
         findings: list[DriftFinding] = []
         reported: set[str] = set(seen_tasks)
+        after_seq = 0
+        while True:
+            events = outbox.list_events(run_id, after_seq=after_seq, limit=_OUTBOX_PAGE_SIZE)
+            if not events:
+                break
+            after_seq = events[-1].seq
+            self._collect_breaker_events(run_id, events, reported, findings)
+            if len(events) < _OUTBOX_PAGE_SIZE:
+                break
+        return findings
+
+    @staticmethod
+    def _collect_breaker_events(
+        run_id: str,
+        events: list[Any],
+        reported: set[str],
+        findings: list[DriftFinding],
+    ) -> None:
         for evt in events:
             is_trip = evt.event_type == "breaker.tripped" or (
                 evt.event_type == "task.validation_committed"
@@ -478,7 +534,6 @@ class TraceabilityDriftScanner:
                     "Investigate repeated failure signature before resuming execution.",
                 ),
             ))
-        return findings
 
 
 __all__ = ["DriftFinding", "DriftReport", "DriftSeverity", "TraceabilityDriftScanner"]

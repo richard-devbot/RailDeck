@@ -36,6 +36,7 @@ class GuardrailRejectionSpec(TypedDict):
     approved_by: str
     source_run_id: str
     source_evidence_id: str
+    effect: NotRequired[ToolEffect | None]
     role: NotRequired[AgentRole | None]
     path_globs: NotRequired[tuple[str, ...]]
     host_globs: NotRequired[tuple[str, ...]]
@@ -185,6 +186,13 @@ def compile_guardrail_from_rejection(
     role = kwargs.get("role")
     if role is not None and not isinstance(role, AgentRole):
         raise ValueError("role must be an AgentRole or None")
+    if "effect" in kwargs:
+        raw_effect = kwargs["effect"]
+        if raw_effect is not None and not isinstance(raw_effect, ToolEffect):
+            raise ValueError("effect must be a ToolEffect or None")
+        rule_effect: ToolEffect | None = raw_effect
+    else:
+        rule_effect = action.effect
 
     raw_paths = kwargs.get("path_globs")
     if raw_paths is None:
@@ -200,7 +208,7 @@ def compile_guardrail_from_rejection(
     digest = canonical_sha256(
         {
             "tool_name": tool_name,
-            "effect": action.effect.value,
+            "effect": None if rule_effect is None else rule_effect.value,
             "role": None if role is None else role.value,
             "path_globs": list(path_globs),
             "host_globs": list(host_globs),
@@ -211,7 +219,7 @@ def compile_guardrail_from_rejection(
     cedar_expr = render_cedar_forbid(
         {
             "tool_name": tool_name,
-            "effect": action.effect,
+            "effect": rule_effect,
             "role": role,
             "path_globs": path_globs,
             "host_globs": host_globs,
@@ -222,7 +230,7 @@ def compile_guardrail_from_rejection(
         title=title,
         reason=reason,
         tool_name=tool_name,
-        effect=action.effect,
+        effect=rule_effect,
         role=role,
         path_globs=path_globs,
         host_globs=host_globs,

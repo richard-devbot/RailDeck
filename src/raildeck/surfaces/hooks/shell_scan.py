@@ -15,20 +15,22 @@ from collections.abc import Mapping
 from itertools import groupby
 from typing import Any
 
-_PATH_SCALAR_KEYS = (
-    "Path", "path", "file_path", "filePath", "target_file", "TargetFile", "TargetPath",
-    "target_path", "AbsolutePath", "absolute_path", "DirectoryPath", "directory_path",
-    "SearchPath", "search_path", "SearchDirectory", "search_directory", "dir_path", "dirPath",
-    "DirPath", "directory", "Directory", "root", "Root", "root_dir", "rootDir", "ScriptPath",
-    "script_path", "cwd", "workdir", "working_directory", "notebook_path", "notebookPath",
-    "NotebookPath", "filename", "file", "destination", "dest", "source", "src",
-)
-_PATH_LIST_KEYS = ("paths", "Paths", "files", "Files", "target_paths")
-_CMD_KEYS = ("command", "CommandLine", "cmd", "command_line", "script",
-             "Script", "code", "Code", "shell_command", "ShellCommand")
-_EXEC_INPUT_KEYS, _HOST_KEYS = ("Input", "input"), ("host", "Host", "hostname", "Hostname")
-_PATCH_KEYS = ("patch", "diff", "input", "Input", "raw_patch", "patch_text", "patchText")
-_URL_KEYS = ("url", "Url", "URL", "uri", "Uri", "URI", "endpoint", "Endpoint")
+_PATH_SCALAR_KEYS = frozenset({
+    "path", "file_path", "filepath", "file_uri", "fileuri", "target_file", "targetfile",
+    "target_path", "targetpath", "target_dir", "targetdir", "absolute_path", "absolutepath",
+    "directory_path", "directorypath", "search_path", "searchpath", "search_directory",
+    "searchdirectory", "dir_path", "dirpath", "directory", "root", "root_dir", "rootdir",
+    "script_path", "scriptpath", "cwd", "workdir", "working_directory", "notebook_path",
+    "notebookpath", "filename", "file", "destination", "dest", "source", "src",
+})
+_PATH_LIST_KEYS = frozenset({"paths", "files", "target_paths", "targetpaths"})
+_CMD_KEYS = frozenset({
+    "command", "commandline", "cmd", "command_line", "script", "code",
+    "shell_command", "shellcommand",
+})
+_EXEC_INPUT_KEYS, _HOST_KEYS = frozenset({"input"}), frozenset({"host", "hostname"})
+_PATCH_KEYS = frozenset({"patch", "diff", "input", "raw_patch", "patch_text", "patchtext"})
+_URL_KEYS = frozenset({"url", "uri", "endpoint"})
 _REDIR_OPS = frozenset({">", ">>", "<", "<>", ">|", "&>", "&>>"})
 _SHELL_SEPS = frozenset({";", "&", "&&", "|", "||", "(", ")"})
 _SHELL_OPS = _SHELL_SEPS | _REDIR_OPS
@@ -56,9 +58,10 @@ _PROTECTED_SUBSTR_RE = re.compile(
     r"\.raildeck(?:[\\/][^\s'\"`<>|;(),]+)?|\.ssh(?:[\\/][^\s'\"`<>|;(),]+)?|\.aws(?:[\\/]"
     r"[^\s'\"`<>|;(),]+)?|\.gnupg(?:[\\/][^\s'\"`<>|;(),]+)?|\.kube(?:[\\/][^\s'\"`<>|;(),]+)?|"
     r"\.opencode(?:[\\/][^\s'\"`<>|;(),]+)?|\.gemini[\\/](?:config(?:[\\/][^\s'\"`<>|;(),]+)?|"
-    r"settings\.json|antigravity[\\/](?:mcp_config|hooks)\.json)|\.claude[\\/]settings"
+    r"settings[A-Za-z0-9_.-]*\.json|antigravity[\\/](?:mcp_config|hooks)\.json)|\.claude[\\/]settings"
     r"[A-Za-z0-9_.-]*|\.codex[\\/](?:config\.toml|hooks\.json)|\.cursor[\\/](?:mcp|hooks)\.json|"
-    r"\.config[\\/]gh(?:[\\/][^\s'\"`<>|;(),]+)?|\.docker[\\/]config\.json|\.mcp\.json|"
+    r"\.config[\\/](?:gh|opencode)(?:[\\/][^\s'\"`<>|;(),]+)?|\.docker[\\/]config\.json|"
+    r"\.codeium[\\/]windsurf[\\/]mcp_config\.json|opencode\.jsonc?|\.mcp\.json|"
     r"\.claude\.json|\.netrc|\.npmrc|\.pypirc|\.env(?:\.[A-Za-z0-9_.-]+)?)"
     r"(?=$|[\s'\"`<>|;(),:\]}])", re.I,
 )
@@ -68,7 +71,17 @@ _PROTECTED_GLOB_ANCHORS = (
     ".gemini", ".opencode")
 _NETWORK_CLIS = frozenset({
     "curl", "wget", "http", "xh", "nc", "ncat", "netcat", "ssh", "scp", "rsync", "ftp", "sftp",
-    "telnet", "dig", "nslookup", "host"})
+    "telnet", "dig", "nslookup", "host", "openssl", "socat"})
+_SUBSHELL_CLIS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
+_OPENSSL_NET_SUBCMDS = frozenset({"s_client", "s_server", "s_time", "ocsp"})
+_SOCAT_NET_PREFIX_RE = re.compile(
+    r"^(?:(?:tcp|udp|sctp)[46]?(?:-(?:connect|sendto|datagram))?|openssl(?:-connect)?|"
+    r"socks4a?|proxy|ip[46]?):([^,]+)",
+    re.I,
+)
+_UNBALANCED_SUBSHELL_C_RE = re.compile(
+    r"\b(?:ba|z|da|k|a)?sh\s+(?:-[^\s]*\s+)*-[A-Za-z]*c\s+['\"](.+)", re.I
+)
 _COLON_REMOTE_CLIS, _CMD_WRAPPERS = frozenset({"scp", "rsync"}), frozenset({
     "sudo", "env", "timeout", "time", "command", "nohup", "nice", "exec", "stdbuf", "xargs"})
 _WRAPPER_VAL_FLAGS: dict[str, frozenset[str]] = {
@@ -94,6 +107,10 @@ _INTERP_PRIMITIVES = (
     "codecs.decode", "buffer.from", "atob(", "read_text(", "read_bytes(", "urllib.request",
     "http.client", "os.system(", "os.popen(", "io.fileio", "fileio(", "socket.", "import socket",
     "from socket", "os.open(", "subprocess.", "ctypes", "importlib", "getattr(", "linecache")
+_GOV_SUB = frozenset({
+    ("skill", "approve"), ("skill", "reject"),
+    ("principal", "register"), ("principal", "deactivate"),
+})
 _OBF_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(p, f), m) for p, f, m in (
     (r"(?:(?:base64\s+(?:[^\n|;&]*\s)?(?:-[A-Za-z]*[dD]\b|--decode\b)|xxd\s+(?:[^\n|;&]*\s)?"
      r"-r\b|openssl\s+(?:enc|base64)\s+(?:[^\n|;&]*\s)?-d\b)[^\n;&]*\|\s*(?:(?:env|xargs)\s+)?"
@@ -118,10 +135,11 @@ _OBF_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(p, f), m
     (r"(?:^|[;&|(\s])(?:[^\s;&|()]*[\\/])?[gmna]?awk\b[^\n;&|]*(?:\bENVIRON\b|\bsystem\s*\(|"
      r'\bgetline\b|"[^"]{1,8}"\s*"[^"]{1,8}"|\\"[^"\\]{1,8}\\"\s*\\"[^"\\]{1,8}\\")', 0,
      "Blocked awk string-concatenation/probing expression."),
-    (r"(?:^|[;&|(\s])(?:[^\s;&|()]*[\\/])?(?:rdk|raildeck|python(?:\d+(?:\.\d+)*)?\s+"
-     r"(?:-[A-Za-z]+\s+)*-m\s+raildeck\.surfaces\.cli\.app)\s+(?:skill\s+(?:approve|reject)\b|"
-     r"trust\b|principal\s+(?:register|deactivate)\b|setup\b)", re.I,
-     "Blocked human-only Raildeck governance CLI invocation via shell."),
+    (r"(?:^|[;&|(\s])set\s+(?:-[A-Za-z]+\s+)*--(?:\s|$)[\s\S]*?\$(?:\{[0-9@*][^}]*\}|[0-9@*])", 0,
+     "Blocked positional parameter obfuscation via set -- in shell command."),
+    (r"(?:^|[\s'\"/\\=;&|(])(?:\.[^\s'\"/\\;&|()]*\{[^\s{}]*,[^\s{}]*\}|"
+     r"\{(?:\.[^\s{}]*,[^\s{}]*|[^\s{}]*,\.[^\s{}]*)\})", 0,
+     "Blocked brace-expansion dot-path obfuscation in shell command."),
 ))
 
 
@@ -135,9 +153,61 @@ def _norm_cand(raw: str) -> str:
     return _ENV_HOME_RE.sub(r"~\1", raw.strip().rstrip(",;").lstrip("@"))
 
 
+def _iter_arg_vals(arguments: Mapping[str, Any], keys: frozenset[str]) -> list[Any]:
+    return [v for k, v in arguments.items() if isinstance(k, str) and k.lower() in keys]
+
+
+def _subshell_c_payload(seg: list[str], start: int) -> str | None:
+    pos, saw_c = start, False
+    while pos < len(seg):
+        tok = seg[pos]
+        if tok == "--":
+            return seg[pos + 1] if saw_c and pos + 1 < len(seg) else None
+        if tok in {"-o", "+o"}:
+            pos += 2
+            continue
+        if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+            saw_c = True
+        elif not tok.startswith(("-", "+")):
+            return tok if saw_c else None
+        pos += 1
+    return None
+
+
+def _extract_subshell_cmds(cmd: str) -> list[str]:
+    if (toks := _tokenize(cmd)) is None:
+        m = _UNBALANCED_SUBSHELL_C_RE.search(cmd)
+        return [m.group(1)] if m else []
+    found: list[str] = []
+    for seg in _segments(toks):
+        idx, _ = _skip_wrappers(seg)
+        if idx >= len(seg):
+            continue
+        exe = _base_exe(seg[idx])
+        if exe in _SUBSHELL_CLIS and (inner := _subshell_c_payload(seg, idx + 1)):
+            found.append(inner)
+        elif exe == "eval" and idx + 1 < len(seg):
+            found.append(" ".join(seg[idx + 1 :]))
+    return found
+
+
+def _expand_shell_cmds(cmds: list[str]) -> list[str]:
+    expanded, seen, queue = list[str](), set[str](), [(c, 0) for c in cmds]
+    while queue:
+        cmd, depth = queue.pop(0)
+        if not (s := cmd.strip()) or s in seen:
+            continue
+        seen.add(s)
+        expanded.append(s)
+        if depth < 3:
+            queue.extend((inner, depth + 1) for inner in _extract_subshell_cmds(s))
+    return expanded
+
+
 def _cmd_vals(arguments: Mapping[str, Any], is_exec: bool) -> list[str]:
-    keys = (*_CMD_KEYS, *_EXEC_INPUT_KEYS) if is_exec else _CMD_KEYS
-    return [v for k in keys if isinstance(v := arguments.get(k), str) and v.strip()]
+    keys = (_CMD_KEYS | _EXEC_INPUT_KEYS) if is_exec else _CMD_KEYS
+    raw = [v for v in _iter_arg_vals(arguments, keys) if isinstance(v, str) and v.strip()]
+    return _expand_shell_cmds(raw)
 
 
 def _decode_file_uri(raw: str) -> str | None:
@@ -159,6 +229,14 @@ def _tokenize(cmd: str) -> list[str] | None:
         return list(lex)
     except ValueError:
         return None
+
+
+def _base_exe(tok: str) -> str:
+    return tok.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+
+
+def _segments(toks: list[str]) -> list[list[str]]:
+    return [list(g) for k, g in groupby(toks, key=lambda t: t not in _SHELL_SEPS) if k]
 
 
 def _match_protected_glob(raw_tok: str) -> tuple[str, bool] | None:
@@ -183,7 +261,7 @@ def _match_protected_glob(raw_tok: str) -> tuple[str, bool] | None:
 def _skip_wrappers(seg: list[str]) -> tuple[int, bool]:
     idx, used_xargs, active = 0, False, ""
     while idx < len(seg):
-        tok, base = seg[idx], seg[idx].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+        tok, base = seg[idx], _base_exe(seg[idx])
         if _VAR_ASSIGN_RE.match(tok) or (active == "timeout" and _DURATION_RE.match(tok)):
             idx += 1
         elif base in _CMD_WRAPPERS:
@@ -208,11 +286,10 @@ def _curl_config_arg(seg: list[str], pos: int) -> tuple[bool, str | None, int]:
 
 
 def _extract_token_paths(tokens: list[str], paths: list[str], seen: set[str]) -> None:
-    for seg in (list(g) for k, g in groupby(tokens, key=lambda t: t not in _SHELL_SEPS) if k):
+    for seg in _segments(tokens):
         idx, _ = _skip_wrappers(seg)
         pos = idx + 1
-        while (idx < len(seg) and seg[idx].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() == "curl"
-               and pos < len(seg)):
+        while idx < len(seg) and _base_exe(seg[idx]) == "curl" and pos < len(seg):
             m, cfg, step = _curl_config_arg(seg, pos)
             if m and cfg and cfg != "-":
                 _add(paths, seen, _norm_cand(cfg))
@@ -272,16 +349,18 @@ def _extract_patch_paths(patch_text: str, paths: list[str], seen: set[str]) -> N
 def extract_target_paths(arguments: Mapping[str, Any], *, is_exec: bool = False) -> tuple[str, ...]:
     """Extract target file/directory paths from path/URL keys, shell commands, and patch diffs."""
     paths, seen = list[str](), set[str]()
-    for val in (arguments.get(k) for k in (*_PATH_SCALAR_KEYS, *_PATH_LIST_KEYS)):
+    for val in _iter_arg_vals(arguments, _PATH_SCALAR_KEYS | _PATH_LIST_KEYS):
         for s in ([val] if isinstance(val, str) else val if isinstance(val, list) else ()):
             if isinstance(s, str):
                 _add(paths, seen, _decode_file_uri(s) or s)
-    for d in (_decode_file_uri(v) for k in _URL_KEYS if isinstance(v := arguments.get(k), str)):
+    for d in (_decode_file_uri(v) for v in _iter_arg_vals(arguments, _URL_KEYS)
+              if isinstance(v, str)):
         if d:
             _add(paths, seen, d)
     for v in _cmd_vals(arguments, is_exec):
         _extract_shell_paths(v, paths, seen)
-    for v in (x for k in _PATCH_KEYS if isinstance(x := arguments.get(k), str) and x.strip()):
+    for v in (x for x in _iter_arg_vals(arguments, _PATCH_KEYS)
+              if isinstance(x, str) and x.strip()):
         _extract_patch_paths(v, paths, seen)
     return tuple(paths)
 
@@ -315,10 +394,28 @@ def _parse_schemeless_host(token: str, *, require_colon: bool = False) -> str | 
         return None
 
 
+def _extract_cli_host(cmd: str, tok: str, req_colon: bool) -> str | None:
+    if cmd == "socat" and (m := _SOCAT_NET_PREFIX_RE.match(tok)):
+        spec = m.group(1)
+        if h := _parse_schemeless_host(spec):
+            return h
+        if not spec.startswith("[") and spec.count(":") >= 2:
+            return _parse_schemeless_host(spec.split(":", 1)[0])
+        return None
+    raw = (
+        tok.split("=", 1)[1]
+        if tok.startswith(("--url=", "--proxy=", "-connect=", "--connect="))
+        else ("" if tok.startswith("-") else tok)
+    )
+    return _parse_schemeless_host(raw, require_colon=req_colon) if raw else None
+
+
 def _scan_network_segment(seg: list[str], hosts: list[str], seen: set[str]) -> None:
     idx, used_xargs = _skip_wrappers(seg)
-    cmd = seg[idx].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() if idx < len(seg) else ""
+    cmd = _base_exe(seg[idx]) if idx < len(seg) else ""
     if cmd not in _NETWORK_CLIS:
+        return
+    if cmd == "openssl" and not any(t.lower() in _OPENSSL_NET_SUBCMDS for t in seg[idx + 1 :]):
         return
     req_colon, before_len, pos = cmd in _COLON_REMOTE_CLIS, len(hosts), idx + 1
     while pos < len(seg):
@@ -327,12 +424,10 @@ def _scan_network_segment(seg: list[str], hosts: list[str], seen: set[str]) -> N
         if is_cfg:
             _add(hosts, seen, _OBF_SENTINEL_HOST)
             pos += step
-        elif tok in _REDIR_OPS or tok in _NET_VALUE_FLAGS:
+        elif tok in _REDIR_OPS or (cmd != "socat" and tok in _NET_VALUE_FLAGS):
             pos += 2
         else:
-            raw = (tok.split("=", 1)[1] if tok.startswith(("--url=", "--proxy="))
-                   else ("" if tok.startswith("-") else tok))
-            if raw and (host := _parse_schemeless_host(raw, require_colon=req_colon)):
+            if host := _extract_cli_host(cmd, tok, req_colon):
                 _add(hosts, seen, host)
             pos += 1
     if used_xargs and len(hosts) == before_len:
@@ -342,10 +437,10 @@ def _scan_network_segment(seg: list[str], hosts: list[str], seen: set[str]) -> N
 def extract_target_hosts(arguments: Mapping[str, Any], *, is_exec: bool = False) -> tuple[str, ...]:
     """Extract target hostnames from URL/host args, shell URLs, and schemeless network CLIs."""
     hosts, seen = list[str](), set[str]()
-    for host_v in (x for k in _HOST_KEYS if isinstance(x := arguments.get(k), str)):
+    for host_v in (x for x in _iter_arg_vals(arguments, _HOST_KEYS) if isinstance(x, str)):
         _add(hosts, seen, host_v)
-    urls = [u.strip() for k in _URL_KEYS if isinstance(u := arguments.get(k), str)
-            and not u.strip().lower().startswith("file://")]
+    urls = [u.strip() for u in _iter_arg_vals(arguments, _URL_KEYS)
+            if isinstance(u, str) and not u.strip().lower().startswith("file://")]
     cmds = _cmd_vals(arguments, is_exec)
     if urls or any(_SCHEME_URL_RE.search(v) for v in cmds):
         from urllib.parse import urlparse
@@ -356,7 +451,7 @@ def extract_target_hosts(arguments: Mapping[str, Any], *, is_exec: bool = False)
         for m in _VAR_SCHEME_URL_RE.finditer(val):
             _add(hosts, seen, _parse_schemeless_host(m.group(1)) or _OBF_SENTINEL_HOST)
         toks = _tokenize(val) or re.sub(r"['\"]", "", val).split()
-        for seg in (list(g) for k, g in groupby(toks, key=lambda t: t not in _SHELL_SEPS) if k):
+        for seg in _segments(toks):
             _scan_network_segment(seg, hosts, seen)
     return tuple(hosts)
 
@@ -377,6 +472,24 @@ def _has_var_constructed_exec(cmd: str) -> bool:
     return False
 
 
+def _has_gov_cli_invocation(cmd: str) -> bool:
+    norm = cmd.replace("`", ";").replace("$(", "; ")
+    for seg in _segments(_tokenize(norm) or re.sub(r"['\"]", "", norm).split()):
+        idx, _ = _skip_wrappers(seg)
+        if idx >= len(seg):
+            continue
+        exe, rest = _base_exe(seg[idx]), [t.lower() for t in seg[idx + 1 :]]
+        if exe.startswith("python") and "-m" in rest:
+            mp = rest.index("-m")
+            if mp + 1 < len(rest) and rest[mp + 1] == "raildeck.surfaces.cli.app":
+                exe, rest = "rdk", rest[mp + 2 :]
+        if exe in {"rdk", "raildeck"} and rest and (
+            rest[0] in {"trust", "setup"} or tuple(rest[:2]) in _GOV_SUB
+        ):
+            return True
+    return False
+
+
 def detect_shell_obfuscation(arguments: Mapping[str, Any], *, is_exec: bool = False) -> str | None:
     """Return a deny reason if any shell command argument uses obfuscation/evasion, else None."""
     for val in _cmd_vals(arguments, is_exec):
@@ -386,6 +499,8 @@ def detect_shell_obfuscation(arguments: Mapping[str, Any], *, is_exec: bool = Fa
             return f"Blocked inline interpreter obfuscation/probing primitive '{prim}'."
         if msg := next((m for pat, m in _OBF_RULES if pat.search(val)), None):
             return msg
+        if _has_gov_cli_invocation(val):
+            return "Blocked human-only Raildeck governance CLI invocation via shell."
         if hit := next((g for t in _RAW_SHELL_SPLIT_RE.findall(val)
                         if (g := _match_protected_glob(t))), None):
             return f"Blocked protected-path glob wildcard matching '{hit[0]}'."

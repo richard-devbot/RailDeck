@@ -731,8 +731,16 @@ def test_drift_scanner_wave_c2_builder_sod_digest_zero_attempt_and_unscoped_evid
         )
         leased = tasks.lease_task(t0.task_id, "worker-0")
         fence = LeaseFence("worker-0", leased.fencing_epoch)
-        for st in (TaskState.RUNNING, TaskState.VALIDATING, TaskState.SUCCEEDED):
+        for st in (TaskState.RUNNING, TaskState.VALIDATING):
             tasks.transition_task(t0.task_id, st, fence=fence)
+        # Seed a corrupted 0-attempt SUCCEEDED row directly (TaskStore blocks VALIDATING->SUCCEEDED
+        # with 0 attempts) so TraceabilityDriftScanner can prove it catches DB tampering.
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE tasks SET state = 'succeeded', lease_owner = NULL, "
+                "lease_expires_at = NULL WHERE task_id = ?",
+                (t0.task_id,),
+            )
 
         approvals.register_principal(PrincipalCreate("ext-b", "ExtB", ("reviewer",), "p1"))
         approvals.register_principal(PrincipalCreate("rel-1", "Rel1", ("releaser",), "p2"))

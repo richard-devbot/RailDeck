@@ -282,13 +282,17 @@ def normalize_imported_skill(
         ))[:_MAX_WORKSPACE_STACK_TAGS]
         or ("*",)
     )
+    caller_pr = practice.strip().lower()
     meta_pr = meta.practice.strip().lower()
-    chosen_practice = (
-        meta_pr if meta_pr in CANONICAL_PRACTICES else _sanitize_yaml_token(practice, "practice")
-    )
+    if caller_pr:
+        chosen_practice = _sanitize_yaml_token(caller_pr, "practice")
+    elif meta_pr in CANONICAL_PRACTICES:
+        chosen_practice = meta_pr
+    else:
+        chosen_practice = "app-engineering"
     meta_rc = meta.role_class.strip().lower()
     role_class = meta_rc if meta_rc in _CANONICAL_ROLE_CLASSES else "builder"
-    budget = max(meta.token_budget, min(1_024, est_tokens(body_clean) + 180))
+    budget = min(1_024, max(meta.token_budget, est_tokens(body_clean) + 180))
     safe_source = _sanitize_yaml_scalar(source_label, "source_label")
     safe_version = _sanitize_yaml_scalar(meta.version or "1.0.0", "version")
     header = "\n".join([

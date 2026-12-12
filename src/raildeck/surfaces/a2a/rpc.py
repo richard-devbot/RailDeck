@@ -62,6 +62,11 @@ A2A_TASKS_CANCEL_TOOL = "a2a.tasks.cancel"
 _RESTRICTED_A2A_ROLES: frozenset[AgentRole] = frozenset(
     {AgentRole.VALIDATOR, AgentRole.ADJUDICATOR, AgentRole.REDTEAM}
 )
+_AUTONOMY_RANK: dict[AutonomyLevel, int] = {
+    AutonomyLevel.READ_ONLY_RECON: 0,
+    AutonomyLevel.SUPERVISED_WRITES: 1,
+    AutonomyLevel.AUTO_PILOT: 2,
+}
 _ERR_INVALID_REQUEST, _ERR_METHOD_NOT_FOUND = -32600, -32601
 _ERR_INVALID_PARAMS, _ERR_INTERNAL = -32602, -32603
 _ERR_POLICY_DENIED, _ERR_TASK_NOT_FOUND, _ERR_STATE_CONFLICT = -32001, -32004, -32009
@@ -206,6 +211,13 @@ class A2ARpcDispatcher:
         self, req: FederatedTaskRequest, run_id: str, stage: str
     ) -> tuple[Decision, EnforcementTier]:
         tier = propagate_enforcement_tier(req.enforcement_tier, self._config.enforcement_tier)
+        autonomy = self._config.autonomy_level
+        try:
+            existing_run = self._tasks.get_run(run_id)
+            if _AUTONOMY_RANK[existing_run.autonomy_level] < _AUTONOMY_RANK[autonomy]:
+                autonomy = existing_run.autonomy_level
+        except RunNotFoundError:
+            pass
         action = ToolAction(
             tool_name=req.tool_name, effect=req.effect,
             arguments={
@@ -217,7 +229,7 @@ class A2ARpcDispatcher:
         ctx = PolicyContext(
             run_id=run_id, task_id=req.delegation_id, stage=stage,
             actor_id=f"a2a:{req.source_repo}", role=AgentRole.ORCHESTRATOR,
-            autonomy_level=self._config.autonomy_level, enforcement_tier=tier,
+            autonomy_level=autonomy, enforcement_tier=tier,
             budget_ceiling=req.effective_ceiling(), parent_ceiling=req.parent_ceiling,
             workspace_root=self._config.workspace_root,
             registered_tools=self._config.registered_tools,
@@ -313,11 +325,21 @@ class A2ARpcDispatcher:
         self._tiers[req.delegation_id] = fed_res.enforcement_tier
         return _rpc_ok(req_id, fed_res.model_dump(mode="json"))
 
-    async def _handle_tasks_send(self, req_id: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    async def _handle_tasks_send(
+        self, req_id: Any, params: Mapping[str, Any], caller_actor: str | None = None
+    ) -> dict[str, Any]:
         try:
             fed_req, opt_run_id, stage = _parse_send_request(params, self._config.repo_id)
         except (ValueError, ValidationError) as exc:
             return _rpc_err(req_id, _ERR_INVALID_PARAMS, str(exc))
+        actor = caller_actor.strip() if caller_actor else ""
+        if actor and not actor.startswith("approver:") and not hmac.compare_digest(
+            fed_req.source_repo, actor
+        ):
+            msg = f"Claimed source_repo '{fed_req.source_repo}' does not match '{actor}'"
+            return _rpc_err(
+                req_id, _ERR_POLICY_DENIED, msg, {"rule_id": "A2A_OWNERSHIP_DENIED"}
+            )
         run_id = opt_run_id or f"run_a2a_{fed_req.delegation_id}"
         decision, tier = self._authorize_send(fed_req, run_id, stage)
         if not decision.is_allowed:
@@ -348,9 +370,17 @@ class A2ARpcDispatcher:
         task_id = _extract_task_id(params)
         if not task_id:
             return None, _rpc_err(req_id, _ERR_INVALID_PARAMS, f"{tool_name} requires 'task_id'")
-        caller_repo = str(params.get("source_repo") or "").strip()
-        if not caller_repo and caller_actor and not caller_actor.startswith("approver:"):
-            caller_repo = caller_actor.strip()
+        claimed_repo = str(params.get("source_repo") or "").strip()
+        actor = caller_actor.strip() if caller_actor else ""
+        if actor and not actor.startswith("approver:"):
+            if claimed_repo and not hmac.compare_digest(claimed_repo, actor):
+                msg = f"Claimed source_repo '{claimed_repo}' does not match caller '{actor}'"
+                return None, _rpc_err(
+                    req_id, _ERR_POLICY_DENIED, msg, {"rule_id": "A2A_OWNERSHIP_DENIED"}
+                )
+            caller_repo = actor
+        else:
+            caller_repo = claimed_repo
         if not caller_repo:
             return None, _rpc_err(
                 req_id, _ERR_POLICY_DENIED, "A2A task operation requires 'source_repo'",
@@ -479,7 +509,7 @@ class A2ARpcDispatcher:
             if method == "agent/card":
                 return _rpc_ok(req_id, self.agent_card())
             if method == "tasks/send":
-                return await self._handle_tasks_send(req_id, raw_params)
+                return await self._handle_tasks_send(req_id, raw_params, caller_actor)
             if method == "tasks/get":
                 return self._handle_tasks_get(req_id, raw_params, caller_actor)
             if method == "tasks/cancel":

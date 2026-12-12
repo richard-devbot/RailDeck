@@ -54,8 +54,11 @@ def resolve_hook_binary(hook_binary: str | None = None) -> str:
         return hook_binary.strip()
     exe_name = "rdk-hook.exe" if os.name == "nt" else "rdk-hook"
     sibling = Path(sys.executable).parent / exe_name
-    if sibling.is_file():
-        return str(sibling)
+    try:
+        if sibling.is_file():
+            return str(sibling)
+    except OSError:
+        pass
     return shutil.which("rdk-hook") or "rdk-hook"
 
 
@@ -345,11 +348,15 @@ def inspect_client_hooks(spec: ClientSpec, *, home: Path | None = None) -> dict[
         return _hooks_summary(None, (), (), supported=False)
 
     expected = list_harness_hook_events(harness)
-    if target.is_symlink() or not target.is_file():
-        return _hooks_summary(str(target), expected, expected, supported=True)
     try:
+        if target.is_symlink() or not target.is_file():
+            return _hooks_summary(str(target), expected, expected, supported=True)
         parsed = _parse_json_object(target.read_bytes())
-    except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+    except OSError as exc:
+        summary = _hooks_summary(str(target), expected, expected, supported=True)
+        summary["error"] = f"io_error: {exc}"
+        return summary
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
         return _hooks_summary(str(target), expected, expected, supported=True)
 
     event_maps = _extract_event_maps(harness, parsed)
