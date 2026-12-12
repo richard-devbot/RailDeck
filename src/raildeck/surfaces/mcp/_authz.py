@@ -16,12 +16,31 @@ from raildeck.surfaces.mcp.evidence_guard import RUBRIC_ALLOWED_ROLES
 _CANONICAL_ROLE_NAMES: frozenset[str] = frozenset(
     {"orchestrator", "builder", "validator", "adjudicator", "redteam"}
 )
+_RESTRICTED_PROVIDER_NAMES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
 _VALIDATOR_PROVIDER_PREFIXES: tuple[str, ...] = (
     "validator.",
     "raildeck.runtime.validator.",
     "raildeck.validator.",
+    "adjudicator.",
+    "raildeck.runtime.adjudicator.",
+    "raildeck.adjudicator.",
+    "redteam.",
+    "raildeck.runtime.redteam.",
+    "raildeck.redteam.",
 )
-_VALIDATOR_PREDICATE_MARKERS: tuple[str, ...] = ("validator", "validation", "rubric")
+_VALIDATOR_PREDICATE_MARKERS: tuple[str, ...] = (
+    "validator",
+    "validation",
+    "rubric",
+    "adjudicator",
+    "adjudication",
+    "redteam",
+)
+_AUTONOMY_RANK: dict[AutonomyLevel, int] = {
+    AutonomyLevel.READ_ONLY_RECON: 0,
+    AutonomyLevel.SUPERVISED_WRITES: 1,
+    AutonomyLevel.AUTO_PILOT: 2,
+}
 _NON_TERMINAL_STATES_SQL = "state NOT IN ('succeeded', 'failed', 'cancelled')"
 
 
@@ -90,27 +109,45 @@ def _is_unexpired(expires_at: Any, now_utc: datetime) -> bool:
     return parsed.astimezone(UTC) > now_utc
 
 
-def _load_approved_digests(db: Any, run_id: str) -> frozenset[str]:
+def _load_approved_digests(
+    db: Any, run_id: str, workspace_root: Path | str | None
+) -> frozenset[str]:
+    if workspace_root is None:
+        return frozenset()
+    from raildeck.kernel.trust import verify_approval_row
+
     now_utc = datetime.now(UTC)
     rows = db.query_all(
-        "SELECT artifact_digest, expires_at FROM approvals "
-        "WHERE run_id = ? AND decision = 'approved'",
+        "SELECT approval_id, run_id, gate_id, principal_id, role, artifact_digest, "
+        "decision, created_at, expires_at, operator_key_id, operator_sig_hex "
+        "FROM approvals WHERE run_id = ? AND decision = 'approved' "
+        "AND operator_key_id IS NOT NULL AND operator_sig_hex IS NOT NULL",
         (run_id,),
     )
     return frozenset(
         str(row["artifact_digest"])
         for row in rows
-        if row["artifact_digest"] and _is_unexpired(row["expires_at"], now_utc)
+        if row["artifact_digest"]
+        and _is_unexpired(row["expires_at"], now_utc)
+        and verify_approval_row(row, workspace_root)
     )
 
 
-def _find_active_read_only_run(db: Any) -> str | None:
-    row = db.query_one(
-        f"SELECT run_id FROM runs WHERE {_NON_TERMINAL_STATES_SQL} "
-        "AND autonomy_level = ? ORDER BY updated_at DESC LIMIT 1",
-        (AutonomyLevel.READ_ONLY_RECON.value,),
+def _more_restrictive(a: AutonomyLevel, b: AutonomyLevel) -> AutonomyLevel:
+    return a if _AUTONOMY_RANK[a] <= _AUTONOMY_RANK[b] else b
+
+
+def _find_most_restrictive_active_run(db: Any) -> tuple[str, AutonomyLevel] | None:
+    rows = db.query_all(
+        f"SELECT run_id, autonomy_level FROM runs WHERE {_NON_TERMINAL_STATES_SQL} "
+        "ORDER BY updated_at DESC"
     )
-    return None if row is None else str(row["run_id"])
+    best: tuple[str, AutonomyLevel] | None = None
+    for row in rows:
+        level = AutonomyLevel(str(row["autonomy_level"]))
+        if best is None or _AUTONOMY_RANK[level] < _AUTONOMY_RANK[best[1]]:
+            best = (str(row["run_id"]), level)
+    return best
 
 
 def _lookup_run_row(db: Any, run_id: str) -> Any:
@@ -126,6 +163,8 @@ def resolve_run_autonomy_and_approvals(
     db: Any,
     arguments: Mapping[str, Any],
     default_autonomy: AutonomyLevel | str,
+    *,
+    workspace_root: Path | str | None = None,
 ) -> tuple[str, AutonomyLevel, frozenset[str]]:
     """Resolve effective `(run_id, autonomy_level, approved_digests)` from persisted state."""
     default_level = _parse_autonomy(default_autonomy)
@@ -133,6 +172,9 @@ def resolve_run_autonomy_and_approvals(
     task_id = _extract_id(arguments, "task_id", "taskId")
     if db is None:
         return explicit_run or "mcp-session", default_level, frozenset()
+    ws = workspace_root
+    if ws is None and hasattr(db, "path") and isinstance(db.path, Path):
+        ws = db.path.parent.parent if db.path.parent.name == ".raildeck" else db.path.parent
     try:
         if explicit_run is not None:
             row = _lookup_run_row(db, explicit_run)
@@ -140,10 +182,11 @@ def resolve_run_autonomy_and_approvals(
                 return (
                     explicit_run,
                     AutonomyLevel(str(row["autonomy_level"])),
-                    _load_approved_digests(db, explicit_run),
+                    _load_approved_digests(db, explicit_run, ws),
                 )
-            if _find_active_read_only_run(db) is not None:
-                return explicit_run, AutonomyLevel.READ_ONLY_RECON, frozenset()
+            strictest = _find_most_restrictive_active_run(db)
+            if strictest is not None:
+                return explicit_run, _more_restrictive(strictest[1], default_level), frozenset()
             return explicit_run, default_level, frozenset()
         if task_id is not None:
             trow = db.query_one("SELECT run_id FROM tasks WHERE task_id = ?", (task_id,))
@@ -154,22 +197,14 @@ def resolve_run_autonomy_and_approvals(
                     return (
                         rid,
                         AutonomyLevel(str(rrow["autonomy_level"])),
-                        _load_approved_digests(db, rid),
+                        _load_approved_digests(db, rid, ws),
                     )
-        ro_run = _find_active_read_only_run(db)
-        if ro_run is not None:
-            return ro_run, AutonomyLevel.READ_ONLY_RECON, frozenset()
-        active = db.query_one(
-            f"SELECT run_id, autonomy_level FROM runs WHERE {_NON_TERMINAL_STATES_SQL} "
-            "ORDER BY updated_at DESC LIMIT 1"
-        )
-        if active is not None:
-            rid = str(active["run_id"])
-            return (
-                rid,
-                AutonomyLevel(str(active["autonomy_level"])),
-                _load_approved_digests(db, rid),
-            )
+        strictest = _find_most_restrictive_active_run(db)
+        if strictest is not None:
+            rid, level = strictest
+            if level is AutonomyLevel.READ_ONLY_RECON:
+                return rid, level, frozenset()
+            return rid, level, _load_approved_digests(db, rid, ws)
         return "mcp-session", default_level, frozenset()
     except (sqlite3.Error, ValueError):
         return explicit_run or "mcp-session", AutonomyLevel.READ_ONLY_RECON, frozenset()
@@ -178,19 +213,24 @@ def resolve_run_autonomy_and_approvals(
 def _resolve_for_runtime(
     runtime: Any, arguments: Mapping[str, Any]
 ) -> tuple[str, AutonomyLevel, frozenset[str]]:
+    ws = runtime.workspace_root
     if runtime._db is not None:
-        return resolve_run_autonomy_and_approvals(runtime._db, arguments, runtime.default_autonomy)
+        return resolve_run_autonomy_and_approvals(
+            runtime._db, arguments, runtime.default_autonomy, workspace_root=ws
+        )
     db_path: Path = runtime._db_path
     if db_path.is_file() and not db_path.is_symlink():
         try:
             with _ReadOnlySqliteView(db_path) as ro_db:
                 return resolve_run_autonomy_and_approvals(
-                    ro_db, arguments, runtime.default_autonomy
+                    ro_db, arguments, runtime.default_autonomy, workspace_root=ws
                 )
         except sqlite3.Error:
             explicit_run = _extract_id(arguments, "run_id", "runId")
             return explicit_run or "mcp-session", AutonomyLevel.READ_ONLY_RECON, frozenset()
-    return resolve_run_autonomy_and_approvals(None, arguments, runtime.default_autonomy)
+    return resolve_run_autonomy_and_approvals(
+        None, arguments, runtime.default_autonomy, workspace_root=ws
+    )
 
 
 def _extract_target_paths(tool_name: str, arguments: Mapping[str, Any]) -> tuple[str, ...]:
@@ -248,23 +288,28 @@ def check_builder_provenance(
     predicate_type: str = "",
     subject: Mapping[str, Any] | None = None,
 ) -> None:
-    """Reject non-privileged sessions attempting to forge validator/rubric evidence provenance."""
+    """Reject non-privileged sessions attempting to forge checker/rubric evidence provenance."""
     role_key = session_role.strip().lower()
     if role_key in RUBRIC_ALLOWED_ROLES:
         return
     prov = provider.strip().lower()
-    if prov == "validator" or prov.startswith(_VALIDATOR_PROVIDER_PREFIXES):
+    is_restricted_prov = (
+        prov in _RESTRICTED_PROVIDER_NAMES
+        or prov.startswith(_VALIDATOR_PROVIDER_PREFIXES)
+        or any(f".{r}." in prov or prov.endswith(f".{r}") for r in _RESTRICTED_PROVIDER_NAMES)
+    )
+    if is_restricted_prov:
         raise PermissionError(
-            f"Role '{role_key}' cannot write evidence with validator provider {provider!r}."
+            f"Role '{role_key}' cannot write evidence with checker provider {provider!r}."
         )
     pred = predicate_type.strip().lower()
     if any(marker in pred for marker in _VALIDATOR_PREDICATE_MARKERS):
         raise PermissionError(
-            f"Role '{role_key}' cannot write validator/rubric predicate {predicate_type!r}."
+            f"Role '{role_key}' cannot write checker/rubric predicate {predicate_type!r}."
         )
     if isinstance(subject, Mapping):
         subj_role = _role_root(str(subject.get("role") or ""))
-        subj_vis = str(subject.get("visibility") or "").strip().lower()
+        subj_vis = str(subject.get("visibility") or "").strip().lower().replace("-", "_")
         if subj_role in RUBRIC_ALLOWED_ROLES or subj_vis in {"validator_only", "human_only"}:
             raise PermissionError(
                 f"Role '{role_key}' cannot forge restricted subject role/visibility metadata."
@@ -310,16 +355,26 @@ _RESERVED_INBOX_SENDERS: frozenset[str] = frozenset(
 )
 
 
+def identity_matches_role(identity: str, role: str) -> bool:
+    """Return True if `identity` is bound to `role` (exact or delimited role instance prefix)."""
+    ident = identity.strip().lower()
+    r = role.strip().lower()
+    if not ident or not r:
+        return False
+    return ident == r or ident.startswith((f"{r}:", f"{r}-", f"{r}/"))
+
+
 def check_inbox_sender_impersonation(session_role: str, sender: str) -> None:
-    """Block MCP sessions from impersonating reserved or cross-role inbox senders."""
+    """Bind MCP inbox sender strictly to `session_role` (never reserved or cross-role)."""
     s_role = session_role.strip().lower()
-    root = _role_root(sender)
-    if root in _RESERVED_INBOX_SENDERS:
+    cleaned = sender.strip().lower()
+    if not cleaned:
+        raise PermissionError("MCP inbox sender must be non-empty.")
+    root = _role_root(cleaned)
+    head = root.split("-", maxsplit=1)[0].split("_", maxsplit=1)[0].split(".", maxsplit=1)[0]
+    if root in _RESERVED_INBOX_SENDERS or head in _RESERVED_INBOX_SENDERS:
         raise PermissionError(f"MCP agent sessions cannot spoof reserved sender {sender!r}")
-    head = root.split("-", maxsplit=1)[0].split("_", maxsplit=1)[0]
-    if (root in _CANONICAL_ROLE_NAMES and root != s_role) or (
-        head in _CANONICAL_ROLE_NAMES and head != s_role
-    ):
+    if not identity_matches_role(cleaned, s_role):
         raise PermissionError(
             f"MCP session role '{s_role}' cannot impersonate sender role {sender!r}."
         )

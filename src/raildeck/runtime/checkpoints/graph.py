@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -399,6 +400,20 @@ class CheckpointGraph:
             return CheckpointInspection(
                 node, False, "", (), (), node.parent_id, f"Snapshot directory missing: {snap_path}"
             )
+        if os.name == "posix":
+            try:
+                if os.lstat(snap_path).st_mode & 0o222:
+                    return CheckpointInspection(
+                        node,
+                        False,
+                        "",
+                        (),
+                        (),
+                        node.parent_id,
+                        f"Snapshot root directory is writable (immutability violated): {snap_path}",
+                    )
+            except OSError as exc:
+                return CheckpointInspection(node, False, "", (), (), node.parent_id, str(exc))
         try:
             computed = compute_tree_digest(snap_path)
             files = tuple(sorted(list_tree_files(snap_path).keys()))

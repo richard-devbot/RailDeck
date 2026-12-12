@@ -25,14 +25,24 @@ _EVENT_TYPE_MARKERS: tuple[str, ...] = ("rubric", "hidden_test", "validator_only
 _VALIDATOR_PREDICATES: frozenset[str] = frozenset({
     "raildeck.validation.v1", "raildeck.stage_validation.v1",
     "raildeck.rubric.v1", "raildeck.validator_rubric.v1",
+    "raildeck.adjudication.v1", "raildeck.redteam.v1",
 })
-_VALIDATOR_PROVIDER_PREFIXES = ("validator.", "raildeck.runtime.validator.", "raildeck.validator.")
+_VALIDATOR_PROVIDER_PREFIXES = (
+    "validator.", "raildeck.runtime.validator.", "raildeck.validator.",
+    "adjudicator.", "raildeck.runtime.adjudicator.", "raildeck.adjudicator.",
+    "redteam.", "raildeck.runtime.redteam.", "raildeck.redteam.",
+)
 _RAW_PREDICATE_MARKERS = (
     "raildeck.validation.v1", "raildeck.stage_validation.v1",
     "raildeck.runtime.validator.", "raildeck.validator.",
+    "raildeck.runtime.adjudicator.", "raildeck.adjudicator.",
+    "raildeck.runtime.redteam.", "raildeck.redteam.",
 )
 _SEP_RE = re.compile(r"[\s_-]+")
-_B64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/]{20,}={0,2}")
+_B64_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{4,}"
+    r"(?:[\r\n]+[A-Za-z0-9+/_-]{4,})*={0,2}(?![A-Za-z0-9+/=_-])"
+)
 _HEX_ONLY_RE = re.compile(r"^[0-9a-fA-F]+$")
 _MAX_SCAN_DEPTH = 12
 _B64_MAX_TOKENS = 32
@@ -63,44 +73,71 @@ def _contains_raw_predicate(text: str) -> bool:
     return any(marker in lowered for marker in _RAW_PREDICATE_MARKERS)
 
 
+def _norm_visibility(raw: Any) -> str:
+    return _SEP_RE.sub("_", str(raw or "").strip().lower())
+
+
 def _is_validator_provider(provider: str) -> bool:
     low = provider.strip().lower()
-    return low == "validator" or low.startswith(_VALIDATOR_PROVIDER_PREFIXES)
+    return low in RUBRIC_ALLOWED_ROLES or low.startswith(_VALIDATOR_PROVIDER_PREFIXES)
 
 
 def _is_validator_predicate(predicate: str) -> bool:
     low = predicate.strip().lower()
     return bool(low) and (
-        low in _VALIDATOR_PREDICATES or "validator" in low or "validation" in low or "rubric" in low
+        low in _VALIDATOR_PREDICATES
+        or any(
+            m in low
+            for m in ("validator", "validation", "rubric", "adjudicator", "adjudication", "redteam")
+        )
     )
 
 
-def _decode_b64_token(token: str, budget: _ScanBudget) -> str | None:
-    if _HEX_ONLY_RE.match(token) or len(token) % 4 == 1:
-        return None
-    padded = token + ("=" * ((-len(token)) % 4))
+def _is_b64_candidate(token: str) -> bool:
+    if len(token) < 8 or len(token) % 4 == 1:
+        return False
+    return not (token.islower() or token.isupper() or _HEX_ONLY_RE.match(token))
+
+
+def _decode_b64_token(token: str, budget: _ScanBudget) -> tuple[str | None, bool]:
+    """Decode one base64/base64url token; return `(decoded_or_none, budget_exhausted)`."""
+    if not _is_b64_candidate(token):
+        return None, False
+    if budget.tokens_left <= 0 or budget.bytes_left <= 0:
+        return None, True
+    normalized = token.replace("-", "+").replace("_", "/")
+    padded = normalized + ("=" * ((-len(normalized)) % 4))
     max_chars = (budget.bytes_left // 3) * 4
-    if max_chars < 4:
-        return None
-    if len(padded) > max_chars:
-        padded = padded[:max_chars]
+    if max_chars < 4 or len(padded) > max_chars:
+        budget.bytes_left = 0
+        return None, True
     budget.tokens_left -= 1
     try:
         raw = base64.b64decode(padded, validate=True)
     except (ValueError, binascii.Error):
-        return None
+        return None, False
     budget.bytes_left -= len(raw)
-    return raw.decode("utf-8", errors="ignore")
+    return raw.decode("utf-8", errors="ignore"), False
+
+
+def _token_hits_marker(token: str, budget: _ScanBudget) -> bool:
+    decoded, exhausted = _decode_b64_token(token, budget)
+    if exhausted:
+        return True
+    return decoded is not None and (_contains_markers(decoded) or _contains_raw_predicate(decoded))
 
 
 def _scan_b64_text(text: str, budget: _ScanBudget) -> bool:
-    if len(text) < 20 or budget.tokens_left <= 0 or budget.bytes_left <= 0:
+    if len(text) < 8:
         return False
     for match in _B64_TOKEN_RE.finditer(text):
-        if budget.tokens_left <= 0 or budget.bytes_left <= 0:
-            break
-        decoded = _decode_b64_token(match.group(0), budget)
-        if decoded and (_contains_markers(decoded) or _contains_raw_predicate(decoded)):
+        raw_tok = match.group(0)
+        collapsed = raw_tok.replace("\r", "").replace("\n", "")
+        if _token_hits_marker(collapsed, budget):
+            return True
+        if ("\n" in raw_tok or "\r" in raw_tok) and any(
+            _token_hits_marker(line, budget) for line in raw_tok.splitlines()
+        ):
             return True
     return False
 
@@ -139,12 +176,12 @@ def _has_restricted_subject(data: Mapping[str, Any]) -> bool:
     if not isinstance(subject, Mapping):
         return False
     role = _role_root(str(subject.get("role") or ""))
-    vis = str(subject.get("visibility") or "").strip().lower()
+    vis = _norm_visibility(subject.get("visibility"))
     return role in RUBRIC_ALLOWED_ROLES or vis in {"validator_only", "human_only"}
 
 
 def _is_restricted_mapping(data: Mapping[str, Any], budget: _ScanBudget | None = None) -> bool:
-    vis = str(data.get("visibility") or "").strip().lower()
+    vis = _norm_visibility(data.get("visibility"))
     if vis in {"validator_only", "human_only"}:
         return True
     if _role_root(str(data.get("owner_role") or "")) in RUBRIC_ALLOWED_ROLES:
@@ -156,20 +193,26 @@ def _is_restricted_mapping(data: Mapping[str, Any], budget: _ScanBudget | None =
     return _has_restricted_subject(data) or _scan_value(data, _CANONICAL_MARKERS, 0, budget)
 
 
+def _contains_human_only_visibility(value: Any, depth: int = 0) -> bool:
+    if depth > _MAX_SCAN_DEPTH:
+        return True
+    if isinstance(value, Mapping):
+        if _norm_visibility(value.get("visibility")) == "human_only":
+            return True
+        return any(
+            _contains_human_only_visibility(item, depth + 1) for item in value.values()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_human_only_visibility(item, depth + 1) for item in value)
+    return False
+
+
 def _is_human_only_blob(raw_bytes: bytes) -> bool:
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return False
-    if not isinstance(parsed, Mapping):
-        return False
-    if str(parsed.get("visibility") or "").strip().lower() == "human_only":
-        return True
-    subj = parsed.get("subject")
-    return (
-        isinstance(subj, Mapping)
-        and str(subj.get("visibility") or "").strip().lower() == "human_only"
-    )
+    return _contains_human_only_visibility(parsed)
 
 
 def _scan_json_or_text(text: str) -> bool:
@@ -275,11 +318,7 @@ def is_rubric_restricted_event(event: Mapping[str, Any]) -> bool:
 
 
 def _strip_human_only(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        item
-        for item in items
-        if str(item.get("visibility") or "public").strip().lower() != "human_only"
-    ]
+    return [item for item in items if not _contains_human_only_visibility(item)]
 
 
 def filter_outbox_events_for_role(

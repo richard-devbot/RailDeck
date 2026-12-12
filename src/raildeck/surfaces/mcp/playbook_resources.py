@@ -329,9 +329,9 @@ def handle_playbook_tool(
     """Dispatch `get_stage_playbook`, `discover_skills`, and `get_skill_playbook`."""
     import raildeck.playbooks.loader as pl
 
-    packs_loader, session_role = options.get("packs_loader"), options.get("session_role", "builder")
+    packs_loader, raw_role = options.get("packs_loader"), options.get("session_role", "builder")
+    pinned_role = str(raw_role or "builder").strip().lower() or "builder"
     if name == "get_stage_playbook":
-        pinned_role = str(session_role or "builder").strip().lower() or "builder"
         doc, std = pl.load_stage_playbook(str(args["stage_id"])), pl.load_operating_standard()
         out: dict[str, Any] = {
             "stage_id": doc.id, "role": pinned_role, "playbook_uri": doc.uri, "title": doc.title,
@@ -353,7 +353,11 @@ def handle_playbook_tool(
             practice=pr, workspace_root=workspace_root, packs_loader=packs_loader,
         )
     sid, kind = str(args["skill_id"]).strip(), str(args.get("kind") or "skill").strip().lower()
-    if kind == "workspace-skill":
+    if kind == "workspace-skill" or (
+        kind == "skill"
+        and sid.lower() not in pl.CORE_SKILL_IDS
+        and bool(query_ws_skill_rows(workspace_root, ("approved",), skill_id=sid))
+    ):
         item = _read_workspace_skill_resource(workspace_root, sid)["contents"][0]
         m = item["_meta"]
         return {"id": sid, "kind": "workspace-skill", "source": "workspace", "uri": item["uri"],
@@ -361,7 +365,11 @@ def handle_playbook_tool(
                 "content": item["text"], "practice": m["practice"],
                 "trust_tier": m["trust_tier"], "approved_by": m["approved_by"]}
     if kind == "lens" or (kind == "skill" and sid.lower() in pl.CORE_SKILL_IDS):
-        doc = pl.load_lens(sid) if kind == "lens" else pl.load_core_skill(sid)
+        doc = (
+            pl.load_lens(sid, caller_role=pinned_role)
+            if kind == "lens"
+            else pl.load_core_skill(sid)
+        )
         return {"id": doc.id, "kind": kind, "source": "core", "uri": doc.uri, "title": doc.title,
                 "sha256": doc.sha256, "bytes_len": doc.bytes_len, "content": doc.content}
     return fetch_pack_markdown(sid, kind, packs_loader=packs_loader)

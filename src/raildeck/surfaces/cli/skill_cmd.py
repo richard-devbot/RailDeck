@@ -18,7 +18,7 @@ _TRIGGERS = ("explicit_request", "router_miss", "repeated_failure", "policy_codi
 _ROLE_CLASSES = ("orchestrator", "planner", "builder", "reviewer", "adjudicator", "redteam")
 _EXPORT_FORMATS = ("agentskills",)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-_NON_HUMAN_ROLES = frozenset({"builder", "agent", "bot"})
+_HUMAN_APPROVER_ROLES = frozenset({"approver", "admin", "human", "reviewer", "security_reviewer"})
 
 
 def _emit_json(payload: dict[str, Any]) -> None:
@@ -82,6 +82,15 @@ def _resolve_approver_secret(args: argparse.Namespace) -> str:
     raise ValueError("Provide --secret-env <VAR> or --secret <str>")
 
 
+def _verify_human_principal(db: Any, principal_id: str, secret: str) -> bool:
+    from raildeck.kernel.approvals import ApprovalStore
+
+    principal = ApprovalStore(db).authenticate(principal_id, secret)
+    if principal is None or not principal.active:
+        return False
+    return any(r.strip().lower() in _HUMAN_APPROVER_ROLES for r in principal.roles)
+
+
 @contextlib.contextmanager
 def _open_runtime(
     ws: Path, db_path: Path, *, auth: tuple[str, str] | None = None
@@ -97,22 +106,8 @@ def _open_runtime(
     with KernelDatabase(db_path) as db:
         verifier = None
         if auth is not None:
-            from raildeck.kernel.approvals import ApprovalStore
-
             auth_pid, auth_secret = auth
-            approvals = ApprovalStore(db)
-
-            def _verify_human_principal(_actor: str) -> bool:
-                principal = approvals.authenticate(auth_pid, auth_secret)
-                if principal is None or not principal.active:
-                    return False
-                return any(
-                    r.strip().lower() not in _NON_HUMAN_ROLES
-                    for r in principal.roles
-                    if r.strip()
-                )
-
-            verifier = _verify_human_principal
+            verifier = lambda _actor: _verify_human_principal(db, auth_pid, auth_secret)  # noqa: E731
         store = WorkspaceSkillStore(db)
         deps = SynthesizerDeps(
             workspace_root=ws, store=store,
@@ -250,18 +245,27 @@ def _handle_propose(args: argparse.Namespace) -> int:
 
 
 def _handle_approve(args: argparse.Namespace) -> int:
+    from raildeck.contracts.skills import validate_human_approver
+
     as_json, (ws, db_path) = bool(args.as_json), _resolve_ws_db(args)
     expected_sha = str(args.expected_sha256).strip().lower()
     if not _SHA256_HEX_RE.match(expected_sha):
         return _emit_error("Invalid --expected-sha256 (expected 64-char hex)", as_json=as_json)
     if not db_path.is_file():
         return _emit_error(f"Workspace skill not found: {args.skill_id!r}", as_json=as_json)
-    principal_id = str(args.principal_id or args.approved_by).strip()
+    approved_by = str(args.approved_by).strip()
+    principal_id = str(args.principal_id or approved_by).strip()
+    if args.principal_id and principal_id != approved_by:
+        return _emit_error(
+            "--principal-id must match --approved-by (authenticated principal must match actor)",
+            as_json=as_json,
+        )
     try:
+        approved_by = validate_human_approver(approved_by)
         secret = _resolve_approver_secret(args)
         with _open_runtime(ws, db_path, auth=(principal_id, secret)) as (_, synth):
             receipt = synth.approve_workspace_skill(
-                str(args.skill_id), approved_by=str(args.approved_by), expected_sha256=expected_sha
+                str(args.skill_id), approved_by=approved_by, expected_sha256=expected_sha
             )
     except Exception as exc:  # noqa: BLE001
         return _emit_error(str(exc), as_json=as_json)
@@ -276,14 +280,28 @@ def _handle_approve(args: argparse.Namespace) -> int:
 
 
 def _handle_reject(args: argparse.Namespace) -> int:
-    as_json = bool(args.as_json)
-    ws, db_path = _resolve_ws_db(args)
+    from raildeck.contracts.skills import validate_human_approver
+
+    as_json, (ws, db_path) = bool(args.as_json), _resolve_ws_db(args)
     if not db_path.is_file():
         return _emit_error(f"Workspace skill not found: {args.skill_id!r}", as_json=as_json)
+    rejected_by = str(args.rejected_by).strip()
+    principal_id = str(args.principal_id or rejected_by).strip()
+    if args.principal_id and principal_id != rejected_by:
+        return _emit_error(
+            "--principal-id must match --rejected-by (authenticated principal must match actor)",
+            as_json=as_json,
+        )
     try:
-        with _open_runtime(ws, db_path) as (_, synth):
+        rejected_by = validate_human_approver(rejected_by)
+        secret = _resolve_approver_secret(args)
+        with _open_runtime(ws, db_path, auth=(principal_id, secret)) as (store, synth):
+            if not _verify_human_principal(store.db, principal_id, secret):
+                return _emit_error(
+                    f"Principal verification failed for {rejected_by!r}", as_json=as_json
+                )
             receipt = synth.reject_workspace_skill(
-                str(args.skill_id), rejected_by=str(args.rejected_by), reason=str(args.reason)
+                str(args.skill_id), rejected_by=rejected_by, reason=str(args.reason)
             )
     except Exception as exc:  # noqa: BLE001
         return _emit_error(str(exc), as_json=as_json)
@@ -385,6 +403,9 @@ def _register_mutation_cmds(sub: Any) -> None:
     rej_p.add_argument("skill_id", help="Workspace skill ID to reject.")
     rej_p.add_argument("--rejected-by", required=True, help="Accountable human reviewer name.")
     rej_p.add_argument("--reason", required=True, help="Rejection reason recorded in ledger.")
+    rej_p.add_argument("--principal-id", default=None, help="Auth principal ID.")
+    rej_p.add_argument("--secret-env", default=None, help="Env var holding principal secret.")
+    rej_p.add_argument("--secret", default=None, help="Principal secret string.")
     _add_ws_flags(rej_p)
     rej_p.set_defaults(handler=_handle_reject)
 

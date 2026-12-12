@@ -30,6 +30,10 @@ from raildeck.surfaces.hub.ui.studio2d import normalize_stage_id
 
 _STAGE_ORDER = {s.stage_id: i for i, s in enumerate(STAGE_META_15)}
 _STAGE_LABEL = {s.stage_id: s.short_label for s in STAGE_META_15}
+_STAGE_STATE_RANK: dict[str, int] = {
+    "running": 8, "validating": 7, "leased": 6, "input_required": 5,
+    "queued": 4, "failed": 3, "succeeded": 2, "cancelled": 1,
+}
 _SOD_G2, _SOD_G3 = frozenset({"G2", "G2_REVIEW"}), frozenset({"G3", "G3_RELEASE"})
 _ALWAYS_ALERT_TYPES = frozenset({
     "breaker.tripped", "hook.pre_tool_denied", "hook.pre_tool_approval", "approval.input_required",
@@ -268,7 +272,12 @@ def build_gate_rail(
     """Build 15-stage progress rail & 6 canonical G0..G4 gate milestone statuses."""
     by_stage: dict[str, Task] = {}
     for task in tasks:
-        by_stage.setdefault(normalize_stage_id(task.stage, task.role.value), task)
+        sid = normalize_stage_id(task.stage, task.role.value)
+        prev = by_stage.get(sid)
+        if prev is None or (
+            _STAGE_STATE_RANK.get(task.state.value, 0) > _STAGE_STATE_RANK.get(prev.state.value, 0)
+        ):
+            by_stage[sid] = task
     stages = [
         {"stage_id": s.stage_id, "short_label": s.short_label, "title": s.title, "gate": s.gate,
          "state": by_stage[s.stage_id].state.value if s.stage_id in by_stage else "idle",

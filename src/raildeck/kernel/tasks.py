@@ -53,7 +53,7 @@ _ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     _L: frozenset({_R, _Q, _I, _C}),
     _R: frozenset({_V, _I, _F, _C}),
     _V: frozenset({_S, _Q, _F, _I, _C}),
-    _I: frozenset({_Q, _L, _R, _F, _C}),
+    _I: frozenset({_Q, _F, _C}),
     _S: frozenset(),
     _F: frozenset(),
     _C: frozenset(),
@@ -349,6 +349,16 @@ class TaskStore:
                 raise InvalidTransitionError(
                     f"Illegal transition {task.state.value} -> {new_state.value}",
                 )
+            if task.state is _V and new_state is _S:
+                att_cnt = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM attempts WHERE task_id = ?", (task_id,)
+                    ).fetchone()["cnt"]
+                )
+                if att_cnt == 0:
+                    raise InvalidTransitionError(
+                        f"Cannot transition {task_id} validating -> succeeded with 0 attempts",
+                    )
             clear_lease = int(new_state in _LEASE_CLEARING_STATES)
             clear_susp = int(new_state is not _I)
             conn.execute(

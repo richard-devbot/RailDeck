@@ -155,13 +155,25 @@ class LazyMcpRuntime:
         req = McpAuthzRequest(tool_name, effect_str, arguments, registered_tools)
         return authorize_mcp_tool(self, req)
 
+    def _read_checked_evidence(self, ev_id: str) -> bytes:
+        from raildeck.kernel.evidence import EvidenceNotFoundError
+        from raildeck.surfaces.mcp.evidence_guard import RUBRIC_ALLOWED_ROLES
+
+        try:
+            raw = self._evidence.get_bytes(ev_id)
+            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
+            return bytes(raw)
+        except (EvidenceNotFoundError, PermissionError) as exc:
+            if self._session_role not in RUBRIC_ALLOWED_ROLES:
+                raise PermissionError("Evidence unavailable or access denied") from exc
+            raise
+
     def execute_tool(self, name: str, args: dict[str, Any], budget_bytes: int) -> dict[str, Any]:
         self.ensure()
         inner_budget = max(_MIN_DELIVERY_BUDGET, budget_bytes - _MCP_ENVELOPE_RESERVE)
         if name in {"get_evidence", "inspect_evidence_view"}:
             ev_id = str(args["evidence_id"])
-            raw = self._evidence.get_bytes(ev_id)
-            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
+            raw = self._read_checked_evidence(ev_id)
             if name == "get_evidence":
                 page = self._delivery.deliver(raw, budget_bytes=inner_budget)
             else:
@@ -301,8 +313,7 @@ class LazyMcpRuntime:
         self.ensure()
         if uri.startswith("raildeck://evidence/"):
             ev_id = uri.removeprefix("raildeck://evidence/")
-            raw = self._evidence.get_bytes(ev_id)
-            assert_evidence_accessible(self._session_role, raw, db=self._db, evidence_id=ev_id)
+            raw = self._read_checked_evidence(ev_id)
             body = raw.decode("utf-8", "replace")
             return {"contents": [{"uri": uri, "mimeType": "application/json", "text": body}]}
         if uri.startswith("raildeck://run/") and uri.endswith("/status"):

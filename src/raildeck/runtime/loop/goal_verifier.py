@@ -378,6 +378,10 @@ class GoalVerifier:
         for issue in self._check_required_gates(approvals, owners, ensure_utc(utc_now())):
             if issue not in bad:
                 bad.append(issue)
+        for _aid, gid in self._approvals.find_invalid_signatures(run_id):
+            sig_issue = f"invalid_approval_signature:{gid}"
+            if sig_issue not in bad:
+                bad.append(sig_issue)
         simulated = self._is_simulated_run(run_id, approvals, owners)
         metrics: dict[str, Any] = {
             "approvals": len(approvals), "violations": len(bad), "simulated": simulated,

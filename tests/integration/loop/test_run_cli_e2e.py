@@ -19,6 +19,7 @@ from raildeck.runtime.executors import (
     LlmExecutorConfig,
     LlmRequest,
     LlmResponse,
+    LlmToolCall,
     LlmTransportError,
 )
 from raildeck.runtime.loop.pipeline_driver import (
@@ -44,11 +45,20 @@ class _FlakyThenOkLlmTransport:
             self.prompts.append(request.messages[0].content)
         if self.calls == 1:
             raise LlmTransportError("Service temporarily unavailable", status_code=503)
+        if not any(m.role == "tool" for m in request.messages):
+            read_call = LlmToolCall(f"call_read_{self.calls}", "fs.read", {"path": "README.md"})
+            return LlmResponse(
+                content="Reading workspace README",
+                tool_calls=(read_call,),
+                input_tokens=60,
+                output_tokens=20,
+                cost_usd=Decimal("0.0020"),
+            )
         return LlmResponse(
             content=f"Completed via fake LLM (call #{self.calls})",
-            input_tokens=120,
-            output_tokens=45,
-            cost_usd=Decimal("0.0042"),
+            input_tokens=60,
+            output_tokens=25,
+            cost_usd=Decimal("0.0022"),
         )
 
 
@@ -197,7 +207,11 @@ async def test_pipeline_driver_setup_needs_blocks_stage_and_resume_skips_succeed
     class _TrackingExecutor:
         async def execute(self, ctx: WorkerStepContext) -> StepResult:
             executed_on_resume.append(ctx.task.stage)
-            return StepResult(summary=f"Resumed {ctx.task.stage}", succeeded=True)
+            return StepResult(
+                summary=f"Resumed {ctx.task.stage}",
+                succeeded=True,
+                output={"stage": ctx.task.stage, "resumed": True},
+            )
 
     with PipelineDriver(db_path) as driver:
         first = await driver.start_run(
@@ -241,6 +255,7 @@ async def test_pipeline_driver_setup_needs_blocks_stage_and_resume_skips_succeed
 async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Path) -> None:
     ws = tmp_path / "ws-modes"
     ws.mkdir()
+    (ws / "README.md").write_text("# Workspace README\n", encoding="utf-8")
 
     # 1. Mode A ("external") without provider suspends cleanly with prepared JIT context.
     with PipelineDriver(tmp_path / "ext-wait" / "kernel.sqlite3") as driver:

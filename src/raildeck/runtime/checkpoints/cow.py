@@ -69,12 +69,13 @@ class FileDiffEntry:
 def _split_excluded_dirs(excluded_dirs: frozenset[str]) -> _ExcludedPair:
     if excluded_dirs == DEFAULT_EXCLUDED_DIRS:
         return ROOT_ONLY_EXCLUDED_DIRS, ANY_DEPTH_EXCLUDED_DIRS
-    return frozenset(), excluded_dirs
+    return frozenset(), frozenset(d.lower() for d in excluded_dirs)
 
 
 def _is_excluded_dir(name: str, is_root: bool, excluded_pair: _ExcludedPair) -> bool:
     root_only, any_depth = excluded_pair
-    return name in any_depth or (is_root and name in root_only)
+    low = name.lower()
+    return low in any_depth or (is_root and low in root_only)
 
 
 def _check_symlink_contained(link_path: Path, resolved_root: Path) -> Path:
@@ -358,7 +359,9 @@ def _dst_is_inside_excluded(src_root: Path, dst_root: Path, excluded_pair: _Excl
         return True
     rel_parts = dst_root.relative_to(src_root).parts
     root_only, any_depth = excluded_pair
-    return bool(rel_parts and rel_parts[0] in root_only) or any(p in any_depth for p in rel_parts)
+    return bool(rel_parts and rel_parts[0].lower() in root_only) or any(
+        p.lower() in any_depth for p in rel_parts
+    )
 
 
 def create_cow_snapshot(

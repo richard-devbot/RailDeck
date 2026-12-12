@@ -32,10 +32,14 @@ HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     ".codex/hooks.json",
     ".cursor/mcp.json",
     ".cursor/hooks.json",
-    ".gemini/settings.json",
+    ".gemini/settings*.json",
     ".gemini/antigravity/mcp_config.json",
     ".gemini/antigravity/hooks.json",
     ".opencode",
+    ".config/opencode",
+    "opencode.json",
+    "opencode.jsonc",
+    ".codeium/windsurf/mcp_config.json",
 )
 
 # Host credential stores and secret-bearing configs (blocked even on READ unless signed approval).

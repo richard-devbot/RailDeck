@@ -404,6 +404,56 @@ def test_mandatory_fence_validating_reclaim_dag_cycles_and_suspension_kind(
         assert cleared.suspension_kind is None
 
 
+def test_input_required_direct_transitions_and_validating_attempt_guard(tmp_path: Path) -> None:
+    with KernelDatabase(tmp_path / "k.db") as db:
+        tasks = TaskStore(db)
+        tasks.create_run(_make_run("run-1"))
+        tasks.create_task(_make_task("t1"))
+
+        leased1 = tasks.lease_task("t1", "w1")
+        tasks.suspend_for_input(
+            "t1", "hold", fence=LeaseFence("w1", leased1.fencing_epoch), suspension_kind="manual"
+        )
+        with pytest.raises(InvalidTransitionError):
+            tasks.transition_task("t1", TaskState.LEASED)
+        with pytest.raises(InvalidTransitionError):
+            tasks.transition_task("t1", TaskState.RUNNING)
+        assert tasks.transition_task("t1", TaskState.QUEUED).state is TaskState.QUEUED
+
+        # VALIDATING -> SUCCEEDED rejects 0 attempts; VALIDATING -> QUEUED with 0 attempts succeeds.
+        leased2 = tasks.lease_task("t1", "w2")
+        fence2 = LeaseFence("w2", leased2.fencing_epoch)
+        tasks.transition_task("t1", TaskState.RUNNING, fence=fence2)
+        tasks.transition_task("t1", TaskState.VALIDATING, fence=fence2)
+        with pytest.raises(InvalidTransitionError, match="0 attempts"):
+            tasks.transition_task("t1", TaskState.SUCCEEDED, fence=fence2)
+        assert tasks.transition_task("t1", TaskState.QUEUED, fence=fence2).state is TaskState.QUEUED
+
+        # Once >=1 attempt is recorded, VALIDATING -> SUCCEEDED is allowed.
+        leased3 = tasks.lease_task("t1", "w3")
+        fence3 = LeaseFence("w3", leased3.fencing_epoch)
+        tasks.transition_task("t1", TaskState.RUNNING, fence=fence3)
+        tasks.finish_validation_and_schedule_retry(
+            ValidationOutcomeInput(
+                attempt=Attempt(
+                    attempt_id="att-t1-retry",
+                    task_id="t1",
+                    run_id="run-1",
+                    fencing_epoch=leased3.fencing_epoch,
+                    verdict=ValidationVerdict.FAIL,
+                ),
+                lease_owner="w3",
+            )
+        )
+        leased4 = tasks.lease_task("t1", "w4")
+        fence4 = LeaseFence("w4", leased4.fencing_epoch)
+        tasks.transition_task("t1", TaskState.RUNNING, fence=fence4)
+        tasks.transition_task("t1", TaskState.VALIDATING, fence=fence4)
+        assert tasks.transition_task("t1", TaskState.SUCCEEDED, fence=fence4).state is (
+            TaskState.SUCCEEDED
+        )
+
+
 def test_breaker_hydrate_and_compute_policy_digest() -> None:
     from raildeck.contracts import (
         AutonomyLevel,

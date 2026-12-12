@@ -25,7 +25,7 @@ from raildeck.kernel.db import KernelDatabase
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
-from raildeck.runtime.executors import LlmExecutorConfig, LlmRequest, LlmResponse
+from raildeck.runtime.executors import LlmExecutorConfig, LlmRequest, LlmResponse, LlmToolCall
 from raildeck.runtime.loop.goal_verifier import GoalPredicate, GoalSpec, GoalVerifier
 from raildeck.runtime.loop.pipeline_driver import (
     PipelineDriver,
@@ -40,11 +40,19 @@ class _StubLlmTransport:
     """Deterministic stub transport for verifying `--mode llm` read-only tool scope."""
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
+        if not any(m.role == "tool" for m in request.messages):
+            return LlmResponse(
+                content="Reading workspace README",
+                tool_calls=(LlmToolCall("call_ro_1", "fs.read", {"path": "README.md"}),),
+                input_tokens=20,
+                output_tokens=5,
+                cost_usd=Decimal("0.0005"),
+            )
         return LlmResponse(
             content="Read-only analysis complete",
-            input_tokens=40,
-            output_tokens=15,
-            cost_usd=Decimal("0.0010"),
+            input_tokens=20,
+            output_tokens=10,
+            cost_usd=Decimal("0.0005"),
         )
 
 
@@ -357,6 +365,7 @@ async def test_llm_mode_surfaces_read_only_tool_scope_and_mode_help_clarity(
 ) -> None:
     ws = tmp_path / "llm-ws"
     ws.mkdir()
+    (ws / "README.md").write_text("# LLM scope workspace\n", encoding="utf-8")
     db_path = tmp_path / "llm-state" / "kernel.sqlite3"
 
     with PipelineDriver(db_path) as driver:

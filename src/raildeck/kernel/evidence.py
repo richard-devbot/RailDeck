@@ -37,11 +37,17 @@ _EVIDENCE_ID_RE = re.compile(r"^ev_[0-9a-f]{64}$")
 _SAFE_CACHE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _SENSITIVE_KEY_TOKENS = (".env", ".git", "id_rsa", "id_ed25519", "credentials", "secrets", "..")
 _PRIVILEGED_ROLES: frozenset[str] = frozenset({"validator", "adjudicator", "redteam"})
-_VALIDATOR_PROVIDER_PREFIXES = ("validator.", "raildeck.runtime.validator.", "raildeck.validator.")
+_VALIDATOR_PROVIDER_PREFIXES = (
+    "validator.", "raildeck.runtime.validator.", "raildeck.validator.",
+    "adjudicator.", "raildeck.runtime.adjudicator.", "raildeck.adjudicator.",
+    "redteam.", "raildeck.runtime.redteam.", "raildeck.redteam.",
+)
 _VALIDATOR_PREDICATES = frozenset({
     "raildeck.validation.v1", "raildeck.stage_validation.v1",
     "raildeck.rubric.v1", "raildeck.validator_rubric.v1",
+    "raildeck.adjudication.v1", "raildeck.redteam.v1",
 })
+_RESTRICTED_PRED_MARKERS = ("validator", "rubric", "adjudicator", "adjudication", "redteam")
 _VISIBILITY_RANK: dict[str, int] = {"public": 0, "validator_only": 1, "human_only": 2}
 
 
@@ -68,9 +74,11 @@ class _BlobIndexEntry:
 
 def _is_validator_hint(provider: str, predicate: str, kind: str = "") -> bool:
     prov, pred = provider.strip().lower(), predicate.strip().lower()
-    if prov == "validator" or prov.startswith(_VALIDATOR_PROVIDER_PREFIXES):
+    if prov in _PRIVILEGED_ROLES or prov.startswith(_VALIDATOR_PROVIDER_PREFIXES):
         return True
-    if pred and (pred in _VALIDATOR_PREDICATES or "validator" in pred or "rubric" in pred):
+    if pred and (
+        pred in _VALIDATOR_PREDICATES or any(m in pred for m in _RESTRICTED_PRED_MARKERS)
+    ):
         return True
     return "rubric" in kind.lower()
 
@@ -427,15 +435,28 @@ class EvidenceStore:
         return record
 
     def get_record(self, evidence_id: str) -> EvidenceRecord:
-        """Load and tamper-verify a stored semantic `EvidenceRecord`."""
-        raw = self.get_bytes(evidence_id)
+        """Load and tamper-verify a stored semantic `EvidenceRecord` (requires `.json` record)."""
+        valid = _validate_evidence_id(evidence_id)
+        json_path = self._blobs_dir / f"{valid}.json"
+        reject_symlink_or_foreign_owner(json_path)
+        if not json_path.exists():
+            raise EvidenceNotFoundError(f"Evidence record not found: {valid}")
+        if self._db is not None:
+            row = self._db.query_one(
+                "SELECT kind FROM evidence_index WHERE evidence_id = ?", (valid,)
+            )
+            if row is None or str(row["kind"]) != "record":
+                raise EvidenceTamperError(
+                    f"Evidence {valid} is not indexed as kind='record'"
+                )
+        raw = self.get_bytes(valid)
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise EvidenceTamperError(f"Corrupt JSON in evidence record {evidence_id}") from exc
+            raise EvidenceTamperError(f"Corrupt JSON in evidence record {valid}") from exc
         if not isinstance(payload, dict):
-            raise EvidenceTamperError(f"Evidence record {evidence_id} is not a JSON object")
-        payload["evidence_id"] = evidence_id
+            raise EvidenceTamperError(f"Evidence record {valid} is not a JSON object")
+        payload["evidence_id"] = valid
         return EvidenceRecord.model_validate(payload)
 
     def store_bundle(self, bundle: EvidenceBundle) -> tuple[str, str]:

@@ -66,7 +66,7 @@ def _validate_contender_id(contender_id: str) -> str:
 
 def _copy_clean_tree(src: Path, dst: Path) -> None:
     def _ignore(_directory: str, names: list[str]) -> set[str]:
-        return {name for name in names if name in _SKIP_DIRS}
+        return {name for name in names if name.lower() in _SKIP_DIRS}
 
     shutil.copytree(src, dst, symlinks=True, ignore=_ignore)
 
@@ -74,7 +74,7 @@ def _copy_clean_tree(src: Path, dst: Path) -> None:
 def _iter_rel_files(root: Path) -> dict[str, Path]:
     found: dict[str, Path] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [d for d in sorted(dirnames) if d not in _SKIP_DIRS]
+        dirnames[:] = [d for d in sorted(dirnames) if d.lower() not in _SKIP_DIRS]
         cur = Path(dirpath)
         for name in sorted(filenames):
             path = cur / name

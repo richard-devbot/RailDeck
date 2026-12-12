@@ -15,6 +15,10 @@ _STAGE_FILL: dict[str, str] = {
     "validating": "var(--wn)", "input_required": "var(--wn)", "failed": "var(--cr)",
     "queued": "var(--b)", "cancelled": "var(--b)", "idle": "var(--b)",
 }
+_STAGE_STATE_RANK: dict[str, int] = {
+    "running": 8, "validating": 7, "leased": 6, "input_required": 5,
+    "queued": 4, "failed": 3, "succeeded": 2, "cancelled": 1,
+}
 _GATE_COLOR: dict[str, str] = {
     "approved": "var(--ok)", "unlocked": "var(--ok)", "pending": "var(--wn)",
     "rejected": "var(--cr)", "locked": "var(--m)",
@@ -336,10 +340,15 @@ def render_validation_trend_svg(validation_trend: Mapping[str, Any]) -> str:
 def _derive_gate_rail_from_projection(projection: Mapping[str, Any]) -> dict[str, Any]:
     raw_desks = projection.get("desks")
     by_stage: dict[str, Mapping[str, Any]] = {}
-    if isinstance(raw_desks, Sequence):
-        for desk in raw_desks:
-            if isinstance(desk, Mapping):
-                by_stage.setdefault(normalize_stage_id(desk.get("stage"), desk.get("role")), desk)
+    for desk in raw_desks if isinstance(raw_desks, Sequence) else ():
+        if not isinstance(desk, Mapping):
+            continue
+        sid = normalize_stage_id(desk.get("stage"), desk.get("role"))
+        prev = by_stage.get(sid)
+        cur_r = _STAGE_STATE_RANK.get(str(desk.get("state") or "").strip().lower(), 0)
+        prev_r = -1 if prev is None else _STAGE_STATE_RANK.get(str(prev.get("state") or "").strip().lower(), 0)  # noqa: E501
+        if cur_r > prev_r:
+            by_stage[sid] = desk
     pend_raw = projection.get("pending_approvals")
     pend_ids = {
         str(p.get("gate_id") if isinstance(p, Mapping) else p)

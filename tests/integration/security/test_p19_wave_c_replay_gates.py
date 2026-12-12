@@ -84,7 +84,7 @@ from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.runtime._diff_utils import parse_unified_diff_hunks, validate_safe_rel_path
 from raildeck.runtime.checkpoints.graph import CheckpointGraph
 from raildeck.runtime.dag_scheduler import DagScheduler, SchedulerDeps
-from raildeck.runtime.executors import LlmExecutorConfig, LlmRequest, LlmResponse
+from raildeck.runtime.executors import LlmExecutorConfig, LlmRequest, LlmResponse, LlmToolCall
 from raildeck.runtime.loop.goal_verifier import GoalPredicate, GoalSpec, GoalVerifier
 from raildeck.runtime.loop.pipeline_driver import PipelineDriver, PipelineRunSpec
 from raildeck.runtime.loop.self_harden import (
@@ -124,12 +124,19 @@ class _StubLlmTransport:
     """Deterministic offline LLM transport stub for verifying `--mode llm` gates."""
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
-        del request
+        if not any(m.role == "tool" for m in request.messages):
+            return LlmResponse(
+                content="Inspecting main.py",
+                tool_calls=(LlmToolCall("call_wc_read", "fs.read", {"path": "main.py"}),),
+                input_tokens=16,
+                output_tokens=8,
+                cost_usd=Decimal("0.0002"),
+            )
         return LlmResponse(
             content="Stage analysis completed",
-            input_tokens=32,
-            output_tokens=16,
-            cost_usd=Decimal("0.0005"),
+            input_tokens=16,
+            output_tokens=8,
+            cost_usd=Decimal("0.0003"),
         )
 
 

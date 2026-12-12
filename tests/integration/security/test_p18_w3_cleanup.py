@@ -21,6 +21,7 @@ from raildeck.surfaces.mcp.apps_ui import (
     GATE_REVIEW_UI_URI,
     HUMAN_ONLY_NOTICE,
     MCP_APP_MIME_TYPE,
+    STRICT_APP_CSP,
     render_gate_review_html,
 )
 from raildeck.surfaces.mcp.server import RaildeckMcpServer
@@ -79,12 +80,16 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
         assert "No active run" in empty_item["text"]
         assert "phase3-placeholder" not in empty_item["text"]
         assert "phase3-placeholder" not in json.dumps(empty_item["_meta"])
-        assert empty_item["_meta"] == {
+        empty_meta = empty_item["_meta"]
+        assert isinstance(empty_meta.get("etag"), str) and empty_meta["etag"].startswith('"')
+        assert {k: v for k, v in empty_meta.items() if k != "etag"} == {
             "sep": "SEP-1865",
             "version": "2.2.0",
             "humanOnly": True,
             "pendingCount": 0,
             "approvalCount": 0,
+            "projectionSchema": "StudioProjection",
+            "ui": {"csp": STRICT_APP_CSP},
         }
 
         # Seed a real run, one recorded approval, and one pending gate event in SQLite.

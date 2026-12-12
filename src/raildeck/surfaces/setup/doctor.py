@@ -27,6 +27,7 @@ ClientHealthStatus = Literal[
     "ok",
     "missing",
     "invalid",
+    "io_error",
     "unregistered",
     "disabled",
     "broken_binary",
@@ -95,9 +96,12 @@ def _command_exists(command: str) -> bool:
         return False
     if "/" in command or "\\" in command:
         path = Path(command)
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                return False
+            return True if os.name != "posix" else os.access(path, os.X_OK)
+        except OSError:
             return False
-        return True if os.name != "posix" else os.access(path, os.X_OK)
     return shutil.which(command) is not None
 
 
@@ -161,11 +165,13 @@ def _entry_result(
 
 def _check_single_client(client: ClientSpec, target: Path) -> ClientDoctorCheck:
     effective_format = resolve_config_format(client, target)
-    if not target.is_file():
-        return _check_failure(client, target, "missing", f"Config file not found: {target}")
     try:
+        if not target.is_file():
+            return _check_failure(client, target, "missing", f"Config file not found: {target}")
         parsed = parse_config(target.read_text(encoding="utf-8"), effective_format)
-    except (ConfigFormatError, OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
+        return _check_failure(client, target, "io_error", f"io_error: {exc}")
+    except (ConfigFormatError, UnicodeDecodeError) as exc:
         return _check_failure(client, target, "invalid", f"Invalid {effective_format}: {exc}")
 
     table = parsed.get(client.server_key)
@@ -242,8 +248,13 @@ def _check_client_with_fallback(
     if primary.ok or not allow_plugin_fallback or primary.status not in {"missing", "unregistered"}:
         return primary
     plugin_target = resolve_plugin_config_path(client)
-    if plugin_target is None or plugin_target == target or not plugin_target.is_file():
+    if plugin_target is None or plugin_target == target:
         return primary
+    try:
+        if not plugin_target.is_file():
+            return primary
+    except OSError as exc:
+        return _check_failure(client, plugin_target, "io_error", f"io_error: {exc}")
     plugin_check = _check_single_client(client, plugin_target)
     if plugin_check.ok or primary.status == "missing":
         return plugin_check

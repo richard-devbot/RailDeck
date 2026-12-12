@@ -247,11 +247,34 @@ def test_skill_approve_rejects_agent_names_and_supports_human_reject(
     assert rc_builder != 0
     assert err_builder["ok"] is False
 
+    # Unauthenticated reject fails closed; authenticated human reviewer succeeds.
+    rc_rej_noauth, rej_noauth = _run_cli(
+        [
+            "skill", "reject", "billing-guard",
+            "--rejected-by", "bob.reviewer",
+            "--reason", "Superseded by org standard",
+            "--workspace", str(tmp_path),
+            "--json",
+        ],
+        capsys,
+    )
+    assert rc_rej_noauth != 0
+    assert rej_noauth["ok"] is False
+
+    rev_env = _register_principal(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "bob.reviewer",
+        roles="reviewer,approver",
+        env_var="RDK_TEST_REVIEWER_SEC",
+    )
     rc_rej, rej = _run_cli(
         [
             "skill", "reject", "billing-guard",
             "--rejected-by", "bob.reviewer",
             "--reason", "Superseded by org standard",
+            "--secret-env", rev_env,
             "--workspace", str(tmp_path),
             "--json",
         ],

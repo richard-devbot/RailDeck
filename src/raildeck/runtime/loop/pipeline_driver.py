@@ -41,6 +41,21 @@ VALID_PROFILES: frozenset[str] = frozenset({"lean-mvp", "business-flex", "enterp
 _LEGACY_DRYRUN_IDS: tuple[str, ...] = ("dryrun-builder", "dryrun-reviewer", "dryrun-releaser")
 
 
+def _external_read_handler(ws: Path) -> rr.ToolHandler:
+    base = _workspace_read_tool(ws).handler
+    if base is None:
+        raise RuntimeError("Workspace read tool handler missing")
+
+    def _handle(action: rc.ToolAction) -> Any:
+        if not action.arguments.get("path") and action.target_paths:
+            action = action.model_copy(
+                update={"arguments": {**action.arguments, "path": action.target_paths[0]}}
+            )
+        return base(action)
+
+    return _handle
+
+
 @dataclass(frozen=True)
 class ResumeRunOptions:
     """Execution options shared by `resume_run` and `PipelineRunSpec`."""
@@ -182,7 +197,7 @@ class PipelineDriver:
         ev, ts, db, dc = self.evidence_store, self.task_store, self.db, self.decisions
         comp = make_context_compiler(db, ev, self.okf_store)
         pkr = rs.StageContextPacker(ev, rk.DeliveryBudgeter(ev), compiler=comp)
-        reg_tools = frozenset({"fs.read"}) if cfg.mode == "llm" else frozenset()
+        reg_tools = frozenset({"fs.read"}) if cfg.mode in {"llm", "external"} else frozenset()
         wrk = rr.TaskWorker(rr.WorkerDeps(
             ts, self._broker, ev, inbox_store=self.inbox,
             registered_tools=reg_tools, okf_db_path=self._okf_db_path,
@@ -273,7 +288,10 @@ class PipelineDriver:
             hc = cfg.harness_config or rx.ExternalHarnessConfig(
                 wait_timeout_seconds=0.05, poll_interval_seconds=0.01, suspend_on_timeout=True
             )
-            ex = rx.ExternalHarnessStepExecutor(hc, submission_provider=cfg.submission_provider)
+            handlers = {"fs.read": _external_read_handler(ws)} if ws.is_dir() else {}
+            ex = rx.ExternalHarnessStepExecutor(
+                hc, tool_handlers=handlers, submission_provider=cfg.submission_provider
+            )
             return _MeteredRetryExecutor(ex, ("raildeck.external_harness", hc.harness_id), pol)
         tr = cfg.llm_transport
         if tr is None:
@@ -331,6 +349,18 @@ class PipelineDriver:
                     return "dry-run"
         return "external"
 
+    def _has_matching_harness_submission(self, run_id: str, task: rc.Task) -> bool:
+        accepted = rx.ExternalHarnessStepExecutor.accepted_assignment_ids(
+            run_id, task.task_id, task.fencing_epoch
+        )
+        for msg in self.inbox.receive_unread(run_id, task.task_id):
+            if msg.payload.get("kind") != "harness_submission":
+                continue
+            raw_aid = msg.payload.get("assignment_id")
+            if isinstance(raw_aid, str) and raw_aid in accepted:
+                return True
+        return False
+
     def _resume_eligible_inputs(
         self, run_id: str, opts: ResumeRunOptions, orch: rs.SdlcStageOrchestrator
     ) -> None:
@@ -338,8 +368,7 @@ class PipelineDriver:
             if task.suspension_kind == "external_harness":
                 has_sub = (
                     opts.submission_provider is not None or opts.step_executor is not None
-                    or any(m.payload.get("kind") == "harness_submission"
-                           for m in self.inbox.receive_unread(run_id, task.task_id))
+                    or self._has_matching_harness_submission(run_id, task)
                 )
                 if has_sub:
                     self.task_store.resume_from_input(

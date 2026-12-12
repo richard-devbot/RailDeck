@@ -298,7 +298,7 @@ def _query_param(query: Mapping[str, list[str]], key: str) -> str | None:
 
 def build_gate_review_resource(
     runtime: Any, *, uri: str = GATE_REVIEW_UI_URI,
-    run_id: str | None = None, include_ui_meta: bool = False,
+    run_id: str | None = None, include_ui_meta: bool = True,
 ) -> dict[str, Any]:
     """Build a strictly read-only SEP-1865 Gate Review MCP resource from persisted state."""
     query = parse_qs(urlsplit(uri).query, keep_blank_values=False)

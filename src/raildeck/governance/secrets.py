@@ -22,9 +22,9 @@ DEFAULT_ENV_ALLOWLIST: frozenset[str] = frozenset(
 PROMPT_BLOCK_CATEGORIES: frozenset[str] = frozenset(
     {
         "pem_private_key", "jwt_token", "openai_anthropic_key", "stripe_key",
-        "github_token", "aws_access_key", "google_api_key", "slack_token",
-        "npm_token", "pypi_token", "huggingface_token", "azure_storage_key",
-        "sendgrid_api_key", "url_credentials", "ed25519_seed_hex",
+        "github_token", "aws_access_key", "aws_secret_access_key", "google_api_key",
+        "slack_token", "npm_token", "pypi_token", "huggingface_token",
+        "azure_storage_key", "sendgrid_api_key", "url_credentials", "ed25519_seed_hex",
     }
 )
 
@@ -48,14 +48,22 @@ _LOCALHOST_DUMMY_PASSWORDS: frozenset[str] = frozenset(
     }
 )
 
+_PEM_NL = r"(?:(?:\\r)?\\n|\r?\n)"
+
 _SECRET_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "pem_private_key",
         re.compile(
             r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----"
             r"(?:[\s\S]+?-----END (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|"
-            r"\r?\n(?:(?:Version|Proc-Type|Comment|DEK-Info):[^\n]*\r?\n)*"
-            r"(?:\r?\n)?(?:[A-Za-z0-9+/=]{16,}\r?\n?)+)"
+            + _PEM_NL
+            + r"(?:(?:Version|Proc-Type|Comment|DEK-Info):[^\r\n]*?"
+            + _PEM_NL
+            + r")*(?:"
+            + _PEM_NL
+            + r")?(?:[A-Za-z0-9+/=]{16,}(?:"
+            + _PEM_NL
+            + r")?)+)"
         ),
     ),
     ("bearer_header", re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s\"']+")),
@@ -77,6 +85,12 @@ _SECRET_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
     ),
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    (
+        "aws_secret_access_key",
+        re.compile(
+            r"""(?i)(aws_secret_access_key['"]?\s*[:=]\s*['"]?)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"""
+        ),
+    ),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
     ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b")),
@@ -159,7 +173,7 @@ def _apply_secret_pattern(
     pattern: re.Pattern[str],
     replacement: str,
 ) -> tuple[str, int]:
-    if label in {"bearer_header", "azure_storage_key"}:
+    if label in {"bearer_header", "azure_storage_key", "aws_secret_access_key"}:
         return pattern.subn(lambda m: f"{m.group(1)}{replacement}", text)
     if label == "bearer_token":
         return _subn_filtered(

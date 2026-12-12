@@ -89,6 +89,16 @@ _OUTBOX_DDL = (
     "owner_role TEXT NOT NULL DEFAULT 'kernel', "
     "prev_hash TEXT NOT NULL, chain_sha256 TEXT NOT NULL) STRICT"
 )
+_COMMANDS_DDL = (
+    "CREATE TABLE {name} ("
+    "command_id TEXT PRIMARY KEY, "
+    "run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE RESTRICT, "
+    "expected_revision INTEGER NOT NULL, "
+    "applied_revision INTEGER NOT NULL DEFAULT 0, "
+    "actor TEXT NOT NULL, command_type TEXT NOT NULL, "
+    "payload_json TEXT NOT NULL, result_json TEXT NOT NULL, "
+    "issued_at TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT"
+)
 _POLICY_PROPOSALS_DDL = (
     "CREATE TABLE IF NOT EXISTS policy_proposals ("
     "proposal_id TEXT PRIMARY KEY, "
@@ -144,11 +154,7 @@ V3_FRESH_TABLE_STATEMENTS: tuple[str, ...] = (
     _OUTBOX_DDL.format(name="IF NOT EXISTS outbox"),
     "CREATE INDEX IF NOT EXISTS idx_outbox_run_seq ON outbox(run_id, seq)",
     "CREATE INDEX IF NOT EXISTS idx_outbox_run_vis_seq ON outbox(run_id, visibility, seq)",
-    "CREATE TABLE IF NOT EXISTS commands ("
-    "command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE, "
-    "expected_revision INTEGER NOT NULL, actor TEXT NOT NULL, command_type TEXT NOT NULL, "
-    "payload_json TEXT NOT NULL, result_json TEXT NOT NULL, issued_at TEXT NOT NULL, "
-    "applied_at TEXT NOT NULL) STRICT",
+    _COMMANDS_DDL.format(name="IF NOT EXISTS commands"),
     "CREATE TABLE IF NOT EXISTS evidence_index ("
     "evidence_id TEXT PRIMARY KEY, run_id TEXT, blob_path TEXT NOT NULL, "
     "sha256_hex TEXT NOT NULL, byte_length INTEGER NOT NULL, kind TEXT NOT NULL, "
@@ -204,6 +210,10 @@ V3_TRIGGER_STATEMENTS: tuple[str, ...] = (
     "CREATE TRIGGER IF NOT EXISTS trg_policy_proposals_no_delete "
     "BEFORE DELETE ON policy_proposals "
     "BEGIN SELECT RAISE(ABORT, 'policy_proposals cannot be deleted'); END",
+    "CREATE TRIGGER IF NOT EXISTS trg_commands_no_update "
+    "BEFORE UPDATE ON commands BEGIN SELECT RAISE(ABORT, 'commands is append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS trg_commands_no_delete "
+    "BEFORE DELETE ON commands BEGIN SELECT RAISE(ABORT, 'commands is append-only'); END",
 )
 
 
@@ -350,6 +360,41 @@ def _rebuild_outbox_v3(conn: sqlite3.Connection) -> None:
     )
 
 
+def needs_commands_v3_rebuild(conn: sqlite3.Connection) -> bool:
+    """Return True if `commands` lacks `applied_revision` or `ON DELETE RESTRICT`."""
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(commands)").fetchall()}
+    if not cols:
+        return False
+    if "applied_revision" not in cols:
+        return True
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'commands'"
+    ).fetchone()
+    return row is None or "ON DELETE RESTRICT" not in str(row[0]).upper()
+
+
+def rebuild_commands_v3(conn: sqlite3.Connection) -> None:
+    """Rebuild `commands` with `ON DELETE RESTRICT` and `applied_revision`, preserving rows."""
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(commands)").fetchall()}
+    conn.execute("DROP TRIGGER IF EXISTS trg_commands_no_update")
+    conn.execute("DROP TRIGGER IF EXISTS trg_commands_no_delete")
+    conn.execute("DROP TABLE IF EXISTS commands_v3")
+    conn.execute(_COMMANDS_DDL.format(name="commands_v3"))
+    rev_expr = (
+        "CASE WHEN applied_revision > 0 THEN applied_revision ELSE expected_revision + 1 END"
+        if "applied_revision" in cols
+        else "expected_revision + 1"
+    )
+    conn.execute(
+        "INSERT INTO commands_v3 (command_id, run_id, expected_revision, applied_revision, "
+        "actor, command_type, payload_json, result_json, issued_at, applied_at) "
+        f"SELECT command_id, run_id, expected_revision, {rev_expr}, "
+        "actor, command_type, payload_json, result_json, issued_at, applied_at FROM commands"
+    )
+    conn.execute("DROP TABLE commands")
+    conn.execute("ALTER TABLE commands_v3 RENAME TO commands")
+
+
 def apply_migration_v3(conn: sqlite3.Connection, applied_at: str) -> None:
     """Upgrade a V2 database to V3: RESTRICT FKs, outbox hash chain, proposals, & triggers."""
     ensure_approval_sig_columns(conn)
@@ -361,6 +406,7 @@ def apply_migration_v3(conn: sqlite3.Connection, applied_at: str) -> None:
     for spec in _SIMPLE_REBUILDS:
         _rebuild_simple_table(conn, spec)
     _rebuild_outbox_v3(conn)
+    rebuild_commands_v3(conn)
     ensure_v3_triggers(conn)
     fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
     if fk_violations:

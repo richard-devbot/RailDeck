@@ -108,7 +108,14 @@ def _resolve_fast_workspace(
 
 def _is_safe_read_path(raw: str, ws_real: str) -> bool:
     cleaned = raw.strip()
-    if not cleaned or "file://" in cleaned.lower() or ".." in cleaned or "\\" in cleaned:
+    if (
+        not cleaned
+        or "\x00" in cleaned
+        or cleaned.startswith("~")
+        or "file://" in cleaned.lower()
+        or ".." in cleaned
+        or "\\" in cleaned
+    ):
         return False
     lowered = cleaned.lower()
     if any(tok in lowered for tok in _PROTECTED_SUBSTRS):
@@ -171,7 +178,9 @@ def _verify_okf_row(row: tuple[object, object, object], raw_tool: str) -> bool:
         return False
     if data.get("effect") not in {None, "read"} or data.get("role") not in {None, "builder"}:
         return True
-    return data.get("tool_name") not in {"*", "read", raw_tool}
+    if data.get("effect") == "read":
+        return False
+    return data.get("tool_name") not in (_FAST_READ_TOOLS | {"*", "read", raw_tool, None})
 
 
 def _okf_allows_fast_read(ws_real: str, raw_tool: str) -> bool:

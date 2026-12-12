@@ -9,6 +9,7 @@ import os
 import sqlite3
 import stat
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
@@ -23,6 +24,7 @@ from raildeck.contracts import (
     Task,
     TaskState,
     ToolAction,
+    canonical_json_bytes,
     sha256_hex,
     utc_now,
 )
@@ -31,7 +33,9 @@ from raildeck.governance.crystallizer import CrystallizedRule
 from raildeck.governance.policy import action_digest, compute_policy_digest
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.attestation import compute_run_verdict, verify_flight_recorder_bundle
-from raildeck.kernel.db import KernelDatabase, ensure_utc, json_loads_dict
+from raildeck.kernel.budgets import BudgetLedger
+from raildeck.kernel.db import KernelDatabase, ensure_utc, iso_to_dt, json_loads_dict
+from raildeck.kernel.ed25519 import key_id_from_public_bytes
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OUTBOX_CHAIN_VERSION, OutboxStore
 from raildeck.kernel.tasks import TaskStore
@@ -87,7 +91,7 @@ def _verify_outbox_pillar(
     res = OutboxStore(db).verify_chain(run_id)
     errors = list(res.errors)
     rows = db.query_all(
-        "SELECT seq, task_id, event_type, actor, payload_json FROM outbox "
+        "SELECT seq, task_id, event_type, actor, payload_json, occurred_at FROM outbox "
         "WHERE run_id = ? ORDER BY seq ASC",
         (run_id,),
     )
@@ -337,14 +341,47 @@ def _collect_run_builders(
     return builders
 
 
+def _derive_deploy_at(
+    tasks: list[Task], outbox_rows: list[sqlite3.Row], stmt: dict[str, Any]
+) -> datetime:
+    deploy_tids = {t.task_id for t in tasks if t.stage.strip().lower() == "09-deployment"}
+    release_dt: datetime | None = None
+    succeeded_commit_dt: datetime | None = None
+    any_commit_dt: datetime | None = None
+    for row in outbox_rows:
+        etype = str(row["event_type"])
+        if etype == "release.executed":
+            release_dt = iso_to_dt(str(row["occurred_at"]))
+        elif etype == "task.validation_committed" and row["task_id"] in deploy_tids:
+            ev_dt = iso_to_dt(str(row["occurred_at"]))
+            any_commit_dt = ev_dt
+            if json_loads_dict(str(row["payload_json"])).get("next_state") == "succeeded":
+                succeeded_commit_dt = ev_dt
+    for candidate in (release_dt, succeeded_commit_dt, any_commit_dt):
+        if candidate is not None:
+            return candidate
+    gen_at = stmt.get("predicate", {}).get("generated_at")
+    if isinstance(gen_at, str) and gen_at.strip():
+        try:
+            return iso_to_dt(gen_at)
+        except ValueError:
+            pass
+    return utc_now()
+
+
 def _check_deployment_gates(
-    latest_g2: Approval | None, latest_g3: Approval | None, errors: list[str]
+    latest_g2: Approval | None,
+    latest_g3: Approval | None,
+    deploy_at: datetime,
+    errors: list[str],
 ) -> None:
-    now = utc_now()
+    ref_time = ensure_utc(deploy_at)
     for label, apr in (("G2", latest_g2), ("G3", latest_g3)):
         if apr is None or apr.decision != "approved":
             errors.append(f"09-deployment succeeded without approved {label} gate")
-        elif ensure_utc(apr.expires_at) <= now:
+        elif ensure_utc(apr.created_at) > ref_time:
+            errors.append(f"09-deployment {label} approval was created after deployment")
+        elif ensure_utc(apr.expires_at) <= ref_time:
             errors.append(f"09-deployment {label} approval is expired")
     if latest_g2 is not None and latest_g3 is not None:
         d2, d3 = latest_g2.artifact_digest, latest_g3.artifact_digest
@@ -352,12 +389,29 @@ def _check_deployment_gates(
             errors.append("09-deployment G2/G3 artifact_digest mismatch or empty")
 
 
+def _extra_pub_keys(public_key_hex: str | None) -> tuple[tuple[str, str], ...]:
+    if not public_key_hex or not public_key_hex.strip():
+        return ()
+    cleaned = public_key_hex.strip().lower()
+    try:
+        raw = bytes.fromhex(cleaned)
+    except ValueError:
+        return ()
+    if len(raw) != 32:
+        return ()
+    return ((key_id_from_public_bytes(raw), cleaned),)
+
+
 def _check_sod_invariants(
-    db: KernelDatabase, run_id: str, tasks: list[Task], outbox_rows: list[sqlite3.Row]
-) -> list[str]:
+    db: KernelDatabase,
+    run_id: str,
+    tasks: list[Task],
+    outbox_rows: list[sqlite3.Row],
+) -> tuple[list[str], Approval | None, Approval | None]:
     errors, builders = [], _collect_run_builders(db, run_id, tasks, outbox_rows)
+    approval_store = ApprovalStore(db)
     g2_p, g3_p, latest_g2, latest_g3 = set[str](), set[str](), None, None
-    for apr in ApprovalStore(db).list_approvals(run_id):
+    for apr in approval_store.list_approvals(run_id):
         u = apr.gate_id.strip().upper()
         gate = "G2" if u in {"G2", "G2_REVIEW"} else ("G3" if u in {"G3", "G3_RELEASE"} else u)
         latest_g2 = apr if gate == "G2" else latest_g2
@@ -372,16 +426,57 @@ def _check_sod_invariants(
             g3_p.add(apr.principal_id)
     if overlap := sorted(g2_p & g3_p):
         errors.append(f"SoD violation: G2/G3 principal overlap: {overlap}")
-    deployed = any(
-        t.stage.strip().lower() == "09-deployment" and t.state is TaskState.SUCCEEDED for t in tasks
-    )
-    if deployed:
-        _check_deployment_gates(latest_g2, latest_g3, errors)
+    return errors, latest_g2, latest_g3
+
+
+def _check_predicate_db_parity(
+    db: KernelDatabase,
+    run_id: str,
+    stmt: dict[str, Any],
+    tasks: list[Task],
+) -> list[str]:
+    pred = stmt["predicate"]
+    task_store = TaskStore(db)
+    tasks_out = [t.model_dump(mode="json", exclude={"run_id", "budget_ceiling"}) for t in tasks]
+    attempts_out = [
+        {
+            **a.model_dump(mode="json", exclude={"run_id", "cost_usd"}),
+            "cost_display": a.cost_display,
+        }
+        for t in tasks
+        for a in task_store.list_attempts(t.task_id)
+    ]
+    approvals_out = [
+        apr.model_dump(mode="json", exclude={"run_id"})
+        for apr in ApprovalStore(db).list_approvals(run_id)
+    ]
+    budget = BudgetLedger(db).summarize(run_id)
+    telemetry_out = {
+        **asdict(budget),
+        "total_cost_usd": (
+            None
+            if budget.total_cost_usd is None
+            else format(budget.total_cost_usd.normalize(), "f")
+        ),
+        "cost_display": budget.cost_display,
+    }
+    errors: list[str] = []
+    for section, db_val in (
+        ("tasks", tasks_out),
+        ("attempts", attempts_out),
+        ("approvals", approvals_out),
+        ("telemetry", telemetry_out),
+    ):
+        if canonical_json_bytes(db_val) != canonical_json_bytes(pred.get(section)):
+            errors.append(f"predicate.{section} diverges from persisted SQLite {section}")
     return errors
 
 
 def _verify_dag_verdict_sod_pillar(
-    db: KernelDatabase, run_id: str, stmt: dict[str, Any], outbox_rows: list[sqlite3.Row]
+    db: KernelDatabase,
+    run_id: str,
+    stmt: dict[str, Any],
+    outbox_rows: list[sqlite3.Row],
 ) -> list[str]:
     task_store = TaskStore(db)
     run, tasks = task_store.get_run(run_id), task_store.list_tasks(run_id)
@@ -393,7 +488,15 @@ def _verify_dag_verdict_sod_pillar(
     )
     if pred_v != expected_v:
         errors.append(f"verdict mismatch: predicate={pred_v!r} recomputed={expected_v!r}")
-    errors.extend(_check_sod_invariants(db, run_id, tasks, outbox_rows))
+    sod_errs, latest_g2, latest_g3 = _check_sod_invariants(db, run_id, tasks, outbox_rows)
+    errors.extend(sod_errs)
+    deployed = any(
+        t.stage.strip().lower() == "09-deployment" and t.state is TaskState.SUCCEEDED for t in tasks
+    )
+    if deployed:
+        deploy_at = _derive_deploy_at(tasks, outbox_rows, stmt)
+        _check_deployment_gates(latest_g2, latest_g3, deploy_at, errors)
+    errors.extend(_check_predicate_db_parity(db, run_id, stmt, tasks))
     return errors
 
 
@@ -419,13 +522,19 @@ def replay_verify_bundle(
     raw_state = options.get("state_dir")
     state_dir = resolved_db.parent if raw_state is None else Path(raw_state).resolve()
     pred_outbox = stmt["predicate"].get("outbox", {})
-    with KernelDatabase(resolved_db) as db:
+    with KernelDatabase(resolved_db, read_only=True) as db:
         evidence = EvidenceStore(evidence_dir, db=db)
         outbox_rows, outbox_errs = _verify_outbox_pillar(db, dsse.run_id, pred_outbox)
         blobs, ev_errs = _verify_evidence_pillar(db, evidence, dsse.run_id, stmt)
         cp_count, cp_errs = _verify_checkpoints_pillar(state_dir, dsse.run_id, stmt, outbox_rows)
         tool_count, policy_errs = _verify_policy_replay_pillar(blobs)
         dag_sod_errs = _verify_dag_verdict_sod_pillar(db, dsse.run_id, stmt, outbox_rows)
+        for aid, gid in ApprovalStore(db).find_invalid_signatures(
+            dsse.run_id, extra_public_keys=_extra_pub_keys(options.get("public_key_hex"))
+        ):
+            dag_sod_errs.append(
+                f"Approval {aid!r} ({gid}) missing or invalid Ed25519 operator signature"
+            )
     all_errors = (*outbox_errs, *ev_errs, *cp_errs, *policy_errs, *dag_sod_errs)
     checks = {
         "dsse_signature": True, "outbox_chain": not outbox_errs,

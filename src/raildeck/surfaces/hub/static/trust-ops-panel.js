@@ -21,7 +21,10 @@ function node(tag, attrs = {}, ...children) {
   return el;
 }
 
-const getRunId = () => document.body?.dataset?.runId || "";
+function getRunId() {
+  const rid = String(document.body?.dataset?.runId || "").trim();
+  return rid && rid !== "none" ? rid : "";
+}
 
 function withRun(base, extra = {}) {
   const qs = new URLSearchParams();
@@ -159,6 +162,10 @@ async function hydrateSecurity() {
 
 function wireSecurityActions() {
   byId("sec-drift-rescan")?.addEventListener("click", async () => {
+    if (!getRunId()) {
+      renderDrift({ findings: [] });
+      return;
+    }
     const res = await fetch(withRun("/api/drift"));
     if (res.ok) renderDrift(await res.json().catch(() => ({})));
   });

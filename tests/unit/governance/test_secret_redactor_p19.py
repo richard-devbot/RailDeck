@@ -178,6 +178,7 @@ def test_prompt_block_categories_cover_all_hard_blocks_and_exclude_bearer() -> N
         "stripe_key",
         "github_token",
         "aws_access_key",
+        "aws_secret_access_key",
         "google_api_key",
         "slack_token",
         "npm_token",

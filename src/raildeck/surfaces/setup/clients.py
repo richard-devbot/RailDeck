@@ -247,14 +247,53 @@ def resolve_plugin_config_path(spec: ClientSpec, *, home: Path | None = None) ->
     return _expand_template(spec.plugin_config_path_template, home=home)
 
 
+def _safe_exists(path: Path) -> bool:
+    """Return True if `path` exists; return False on `OSError` (e.g. `PermissionError`)."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _safe_is_file(path: Path) -> bool:
+    """Return True if `path` is a regular file; return False on `OSError`."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _has_existing_subroot(path: Path, base: Path) -> bool:
+    """Return True when an ancestor strictly below `base` exists (e.g. `chmod 000` host dir)."""
+    cur = path.parent
+    while cur != base and cur != cur.parent:
+        if _safe_exists(cur):
+            return True
+        cur = cur.parent
+    return False
+
+
+def _path_present_or_locked(path: Path, base: Path) -> bool:
+    """Return True if `path` exists or its host subdir below `base` exists but is unreadable."""
+    try:
+        return path.exists()
+    except OSError:
+        return _has_existing_subroot(path, base)
+
+
 def detect_installed_clients(home: Path | None = None) -> list[ClientSpec]:
     """Detect clients whose config file, plugin config, or host marker exists."""
+    base = Path.home() if home is None else home
     detected: list[ClientSpec] = []
     for client in _CLIENT_SPECS:
         cfg_path = resolve_config_path(client, home=home)
         marker_path = _expand_template(client.detect_marker_template, home=home)
         plugin_cfg = resolve_plugin_config_path(client, home=home)
-        has_plugin = plugin_cfg is not None and plugin_cfg.exists()
-        if cfg_path.exists() or marker_path.exists() or has_plugin:
+        has_plugin = plugin_cfg is not None and _path_present_or_locked(plugin_cfg, base)
+        if (
+            _path_present_or_locked(cfg_path, base)
+            or _path_present_or_locked(marker_path, base)
+            or has_plugin
+        ):
             detected.append(client)
     return detected
