@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 SKILL_MAX_BYTES = 12_288
-EXPECTED_VERSION = "2.1.0"
+EXPECTED_VERSION = "2.2.0"
 
 # (label, manifest_rel, mcp_rel, server_name, expected_profile)
 PLUGIN_BUNDLES: tuple[tuple[str, str, str, str, str], ...] = (

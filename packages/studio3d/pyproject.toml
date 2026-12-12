@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "raildeck-studio3d"
-version = "2.1.0"
+version = "2.2.0"
 description = "Optional cutaway isometric glass-office 3D/2D renderer for Raildeck."
 readme = "README.md"
 license = "Apache-2.0"

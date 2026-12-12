@@ -200,15 +200,19 @@ async function refreshOps(runId) {
       }), "No open DoR questions.");
     }
   } catch (_) {}
-  try {
-    const res = await fetch(`/api/drift${q}`);
-    if (res.ok) {
-      const data = await res.json(), findings = Array.isArray(data.findings) ? data.findings : [], badge = $("drift-badge");
-      if (badge) { badge.textContent = findings.length ? `${findings.length} drift` : "Clean"; badge.className = findings.length ? "pill pill-critical live-badge" : "pill pill-ok live-badge"; }
-      if ($("semantic-drift-badge")) $("semantic-drift-badge").textContent = `Drift: ${findings.length}`;
-      replaceList($("drift-findings"), findings.slice(0, 10).map((f) => mk("li", "gate-item", `${f.category || f.kind || "drift"}: ${f.detail || f.message || ""}`)), "Traceability clean — 0 drift findings.");
-    }
-  } catch (_) {}
+  if (runId) {
+    try {
+      const res = await fetch(`/api/drift${q}`);
+      if (res.ok) {
+        const data = await res.json(), findings = Array.isArray(data.findings) ? data.findings : [], badge = $("drift-badge");
+        if (badge) { badge.textContent = findings.length ? `${findings.length} drift` : "Clean"; badge.className = findings.length ? "pill pill-critical live-badge" : "pill pill-ok live-badge"; }
+        if ($("semantic-drift-badge")) $("semantic-drift-badge").textContent = `Drift: ${findings.length}`;
+        replaceList($("drift-findings"), findings.slice(0, 10).map((f) => mk("li", "gate-item", `${f.category || f.kind || "drift"}: ${f.detail || f.message || ""}`)), "Traceability clean — 0 drift findings.");
+      }
+    } catch (_) {}
+  } else {
+    replaceList($("drift-findings"), [], "Traceability clean — 0 drift findings.");
+  }
 }
 
 function wireDeskInspector(runId) {

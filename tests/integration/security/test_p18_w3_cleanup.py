@@ -81,7 +81,7 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
         assert "phase3-placeholder" not in json.dumps(empty_item["_meta"])
         assert empty_item["_meta"] == {
             "sep": "SEP-1865",
-            "version": "2.1.0",
+            "version": "2.2.0",
             "humanOnly": True,
             "pendingCount": 0,
             "approvalCount": 0,
@@ -159,7 +159,7 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
             assert "phase3-placeholder" not in html
             assert "phase3-placeholder" not in json.dumps(meta)
             assert meta["sep"] == "SEP-1865"
-            assert meta["version"] == "2.1.0"
+            assert meta["version"] == "2.2.0"
             assert meta["humanOnly"] is True
             assert meta["pendingCount"] == 1
             assert meta["approvalCount"] == 1

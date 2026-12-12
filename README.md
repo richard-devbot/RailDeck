@@ -8,7 +8,7 @@
 
 ## Verified Engineering Footprint
 
-Measured on the `2.1.0` release wheel and live repository CI:
+Measured on the `2.2.0` release wheel and live repository CI:
 
 | Metric | Verified Value |
 | :--- | :--- |
@@ -200,8 +200,8 @@ Core Raildeck stays minimal by keeping domain packs, 3D visuals, and OTel SDK bi
 
 | Extra | Package(s) | Purpose |
 | :--- | :--- | :--- |
-| `raildeck[packs]` | `raildeck-packs>=2.1.0,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
-| `raildeck[studio3d]` | `raildeck-studio3d>=2.1.0,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
+| `raildeck[packs]` | `raildeck-packs>=2.2.0,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
+| `raildeck[studio3d]` | `raildeck-studio3d>=2.2.0,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
 | `raildeck[otel]` | `opentelemetry-api`, `opentelemetry-sdk` | Content-filtered OpenTelemetry outbox exporter (`rdk otel`). |
 
 ---

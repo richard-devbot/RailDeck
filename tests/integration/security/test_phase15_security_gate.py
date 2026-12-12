@@ -1,4 +1,4 @@
-"""Phase 15 Adversarial Live Security & Day-1 Hardening E2E Gate (v2.1.0).
+"""Phase 15 Adversarial Live Security & Day-1 Hardening E2E Gate (v2.2.0).
 
 Deterministically proves end-to-end closure of all 9 P0 launch blockers plus W5A
 12-event Hooks Mastery & live Antigravity fixes in one definitive gate suite.
@@ -648,22 +648,22 @@ def test_p0_8_day1_adopt_cow_venv_and_rstack_reimport_safe(
 
 
 def test_p0_9_version_lockstep_210_windows_env_and_clean_artifacts() -> None:
-    """P0-9: 2.1.0 lockstep across all 3 packages + release-please + Windows env + no stray dir."""
-    assert raildeck.__version__ == "2.1.0"
+    """P0-9: 2.2.0 lockstep across all 3 packages + release-please + Windows env + no stray dir."""
+    assert raildeck.__version__ == "2.2.0"
     for rel in (
         "pyproject.toml",
         "packages/packs/pyproject.toml",
         "packages/studio3d/pyproject.toml",
     ):
         data = tomllib.loads((REPO_ROOT / rel).read_text(encoding="utf-8"))
-        assert data["project"]["version"] == "2.1.0", rel
+        assert data["project"]["version"] == "2.2.0", rel
 
     srv = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
-    assert srv["version"] == "2.1.0"
-    assert all(pkg["version"] == "2.1.0" for pkg in srv["packages"])
+    assert srv["version"] == "2.2.0"
+    assert all(pkg["version"] == "2.2.0" for pkg in srv["packages"])
 
     manifest = json.loads((REPO_ROOT / ".release-please-manifest.json").read_text("utf-8"))
-    assert manifest["."] == "2.1.0"
+    assert manifest["."] == "2.2.0"
 
     rp_cfg = json.loads((REPO_ROOT / "release-please-config.json").read_text("utf-8"))
     extra_paths = {item["path"] for item in rp_cfg["packages"]["."]["extra-files"]}

@@ -299,11 +299,12 @@ def render_studio3d_html(
         f'data-revision="{int(scene.get("revision", 0) or 0)}"'
         + (f' data-csrf-hint="{_esc(csrf_hint)}"' if csrf_hint else "")
     )
+    meta_csp = csp_header.replace(" frame-ancestors 'none';", "")
     scene_json, ws_json = _safe_json_for_script(scene), _safe_json_for_script(safe_ws)
     return (
         '<!DOCTYPE html>\n<html lang="en" data-theme="dark">\n<head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{csp_header}">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{meta_csp}">\n'
         f"{csrf_meta}"
         f"<title>Raildeck Studio 3D — {title_run}</title>\n"
         f"{importmap_tag}\n"

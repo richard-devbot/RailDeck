@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 OFFICE_MINI_UI_URI = "ui://raildeck/office-mini"
 GATE_REVIEW_UI_URI = "ui://raildeck/gate-review"
 MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
-APP_UI_VERSION = "2.1.0"
+APP_UI_VERSION = "2.2.0"
 HUMAN_ONLY_NOTICE = "Approvals require Tier-2 principal auth in Raildeck Hub or CLI: rdk deck"
 STRICT_APP_CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
