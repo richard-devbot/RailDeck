@@ -75,7 +75,13 @@ def _stage_temp_file(target: Path, data: bytes) -> Path:
     set_private_dir(target.parent)
     reject_symlink_or_foreign_owner(target)
     tmp_path = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     fd = os.open(tmp_path, flags, 0o600)
     try:
         view = memoryview(data)

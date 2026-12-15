@@ -285,9 +285,10 @@ def _try_native_cow_entry(src_entry: Path, dst_entry: Path) -> CowStrategy | Non
     cp_bin = shutil.which("cp")
     if cp_bin is None:
         return None
+    strategy: CowStrategy
     if sys.platform == "darwin":
         cmd = [cp_bin, "-cRp", "--", str(src_entry), str(dst_entry)]
-        strategy: CowStrategy = "apfs_cow"
+        strategy = "apfs_cow"
     elif sys.platform.startswith("linux"):
         cmd = [cp_bin, "--reflink=auto", "-Rp", "--", str(src_entry), str(dst_entry)]
         strategy = "reflink_cow"

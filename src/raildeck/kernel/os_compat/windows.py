@@ -57,8 +57,9 @@ def set_private_file(path: Path) -> None:
 def set_readonly_file(path: Path) -> None:
     """Apply read-only attribute and user read-only ACL on Windows."""
     reject_symlink_or_foreign_owner(path)
-    _apply_icacls(path, "R")
+    # Set FILE_ATTRIBUTE_READONLY before icacls revokes WRITE_ATTRIBUTES.
     os.chmod(path, stat.S_IREAD)
+    _apply_icacls(path, "R")
 
 
 def set_writable_for_replace(path: Path) -> None:
@@ -66,8 +67,9 @@ def set_writable_for_replace(path: Path) -> None:
     if not path.exists() and not path.is_symlink():
         return
     reject_symlink_or_foreign_owner(path)
-    os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    # Restore Full Control ACL before clearing FILE_ATTRIBUTE_READONLY.
     _apply_icacls(path, "F")
+    os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
 def reject_symlink_or_foreign_owner(path: Path) -> None:

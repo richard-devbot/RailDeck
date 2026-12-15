@@ -22,6 +22,11 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    except OSError as exc:
+        # Windows raises WinError 87 (ERROR_INVALID_PARAMETER) for exited PIDs.
+        if os.name == "nt" and getattr(exc, "winerror", None) == 87:
+            return False
+        raise
     return True
 
 

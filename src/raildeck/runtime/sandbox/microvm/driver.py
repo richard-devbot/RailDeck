@@ -22,6 +22,13 @@ from raildeck.runtime.sandbox.microvm.detect import (
 )
 
 _NESTED_SEATBELT_MARKER = "sandbox_apply: Operation not permitted"
+_BWRAP_USERNS_MARKERS: tuple[str, ...] = (
+    "setting up uid map",
+    "Creating new namespace failed",
+    "No permissions to create a new namespace",
+    "bwrap: Operation not permitted",
+    "bwrap: Permission denied",
+)
 
 _DOWNGRADE_LADDER: dict[IsolationTier, tuple[IsolationTier, ...]] = {
     IsolationTier.TIER_2_CONTAINER: (
@@ -179,7 +186,7 @@ class LocalWorktreeSandboxDriver:
         if caps.is_macos and caps.sandbox_exec_path is not None:
             return await self._execute_macos(caps, request, allow_fallback)
         if caps.is_linux and caps.bwrap_path is not None:
-            return await self._execute_linux_bwrap(caps, request)
+            return await self._execute_linux_bwrap(caps, request, allow_fallback)
         if not allow_fallback:
             raise SandboxUnavailableError(
                 self.isolation_tier,
@@ -235,11 +242,32 @@ class LocalWorktreeSandboxDriver:
         self,
         caps: HostSandboxCapabilities,
         request: SandboxRequest,
+        allow_fallback: bool,
     ) -> SandboxResult:
         assert caps.bwrap_path is not None
         argv = build_bwrap_command(request, bwrap_binary=caps.bwrap_path)
         run = await run_scrubbed_argv(argv, request, self._redactor)
-        return make_sandbox_result(self.name, self.isolation_tier, run, os_sandbox_applied=True)
+        userns_blocked = run.proc.returncode != 0 and any(
+            marker in run.stderr for marker in _BWRAP_USERNS_MARKERS
+        )
+        if not userns_blocked:
+            return make_sandbox_result(self.name, self.isolation_tier, run, os_sandbox_applied=True)
+        if not allow_fallback:
+            raise SandboxUnavailableError(
+                self.isolation_tier,
+                (
+                    "Linux bwrap was refused by host namespace/AppArmor policy "
+                    "(Operation not permitted); refusing silent unsandboxed run."
+                ),
+                available_tiers=caps.available_tiers(),
+            )
+        return await self._execute_process_tree_fallback(
+            request,
+            limitations=(
+                "linux_bwrap_blocked_by_host_sandbox",
+                "tier_0_unsandboxed_process_tree_fallback",
+            ),
+        )
 
     async def _execute_process_tree_fallback(
         self,
