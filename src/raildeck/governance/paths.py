@@ -57,6 +57,7 @@ HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".git/config",
     ".raildeck/a2a_node_key.json",
     ".raildeck/keys",
+    "keys/operator.json",
     ".env",
     ".env.*",
 )

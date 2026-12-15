@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 
 _TIER_TAG = "[tier_2_host_hook]"
 _ALLOW_REASON = f"Read/non-mutating action 'read' permitted. {_TIER_TAG}"
@@ -42,12 +41,13 @@ _SAFE_PATH_KEYS = frozenset({
 })
 _SAFE_SCALAR_KEYS = frozenset({
     "StartLine", "EndLine", "ByteOffset", "start_line", "end_line", "offset", "limit",
-    "since", "max_results", "Query", "query", "Pattern", "pattern", "IsRegex", "CaseInsensitive",
+    "since", "max_results", "Query", "query", "IsRegex", "CaseInsensitive",
 })
 _PROTECTED_SUBSTRS = (
     ".env", ".git", ".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc",
     ".raildeck", ".claude", ".cursor", ".codex", ".gemini", ".opencode", ".mcp.json",
     "id_rsa", "id_ed25519", "credentials", "secrets", ".pem", ".key",
+    "operator.json", "trusted_workspaces.json", "rdk_home",
 )
 
 
@@ -115,6 +115,7 @@ def _is_safe_read_path(raw: str, ws_real: str) -> bool:
         or "file://" in cleaned.lower()
         or ".." in cleaned
         or "\\" in cleaned
+        or any(ch in cleaned for ch in "*?[")
     ):
         return False
     lowered = cleaned.lower()
@@ -294,11 +295,6 @@ def fast_fail_closed(harness: str, reason: str) -> tuple[int, dict[str, object]]
     return _format_pre_tool_decision(key, "deny", tagged)
 
 
-def _broker_is_spied() -> bool:
-    broker_mod = sys.modules.get("raildeck.governance.broker")
-    return broker_mod is not None and broker_mod.decide is not broker_mod._DEFAULT_DECIDE
-
-
 def _has_kernel_db(ws_real: str) -> bool:
     rd = os.path.join(ws_real, ".raildeck")
     return os.path.islink(rd) or (
@@ -327,12 +323,7 @@ def try_fast_evaluate(
     """Evaluate fast-path hook events in zero-typing pure stdlib (including verified OKF reads)."""
     key = harness.strip().lower()
     if key not in _SUPPORTED_HARNESSES:
-        supported = ", ".join(sorted(_SUPPORTED_HARNESSES))
-        return fast_fail_closed(
-            harness,
-            f"Fail-closed hook bridge error (ValueError): "
-            f"Unsupported hook harness {harness!r} (expected one of: {supported}).",
-        )
+        return None
     try:
         raw_event, tool_name, args = _extract_event_fields(key, payload)
     except Exception as exc:  # noqa: BLE001
@@ -355,7 +346,7 @@ def try_fast_evaluate(
         return _try_fast_lifecycle(key, phase, tool_name, payload)
 
     if (
-        tool_name not in _FAST_READ_TOOLS or _broker_is_spied()
+        tool_name not in _FAST_READ_TOOLS
         or (state_dir is not None and tool_name not in _ZERO_STATE_FAST_READ_TOOLS)
         or os.environ.get("RDK_AUTONOMY_LEVEL", "").strip().lower() not in _VALID_AUTONOMY
         or not _args_safe_for_fast_read(args, ws_real)

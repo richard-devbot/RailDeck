@@ -207,15 +207,15 @@ def test_duplicate_tool_call_id_triggers_exactly_one_broker_evaluation_across_pr
     wrapper = (
         "import sys\n"
         "from pathlib import Path\n"
-        "from raildeck.governance import broker as b\n"
+        "from raildeck.governance import policy_core as pc\n"
         "from raildeck.surfaces.hooks.cli import main\n"
-        "orig = b.decide\n"
+        "orig = pc.decide_core\n"
         "log = Path(sys.argv.pop(1))\n"
-        "def counted(a, c):\n"
+        "def counted(a, c, **kw):\n"
         "    with log.open('a', encoding='utf-8') as f:\n"
         "        f.write('1\\n')\n"
-        "    return orig(a, c)\n"
-        "b.decide = counted\n"
+        "    return orig(a, c, **kw)\n"
+        "pc.decide_core = counted\n"
         "raise SystemExit(main(sys.argv[1:]))\n"
     )
     payload = json.dumps(

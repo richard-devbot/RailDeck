@@ -44,11 +44,11 @@ Always preview client configuration changes before writing:
 # 1. Read-only dry-run preview (zero writes)
 rdk setup --all-detected --dry-run --json
 
-# 2. Apply comment-preserving transactional setup for one or all detected hosts
-rdk setup --client antigravity
-rdk setup --all-detected
+# 2. Apply comment-preserving transactional MCP + hook setup (use --remove to cleanly uninstall)
+rdk setup --client antigravity --with-hooks
+rdk setup --all-detected --with-hooks
 
-# 3. Verify wired configs AND run a live deny-canary against PolicyBroker
+# 3. Verify wired configs, installed hooks, and in-process deny-canary against PolicyBroker
 rdk doctor --deep --json
 ```
 
@@ -60,7 +60,7 @@ rdk doctor --deep --json
 `rdk-hook --harness <antigravity|claude-code|gemini-cli|codex|cursor|opencode>` enforces **Tier 2 (Host-Hook-Intercepted)** pre-tool checks:
 - **Closed-world Rule R6**: Unregistered tool names fail closed (`DENY`); never guess or alias unregistered tools.
 - **Call-ID Deduplication**: Repeated hook firings with the same `(session_id, tool_call_id)` evaluate the broker exactly once.
-- **Fail-Closed Errors**: Malformed payloads or hook timeouts unconditionally deny execution.
+- **Fail-Closed Errors**: Malformed payloads or internal errors unconditionally deny execution inside `rdk-hook`; hook timeout behavior depends on the host harness's timeout policy.
 
 ## 4. Strict Human-Only Gates (Non-Negotiable)
 

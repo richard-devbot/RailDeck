@@ -475,7 +475,19 @@ class SpeculativeArenaRunner:
         built = spec.builder(worktree.path)
         resolved = await built if inspect.isawaitable(built) else built
         summary_msg = resolved or f"Built {spec.label}"
-        patch = await manager.extract_patch(worktree)
+        try:
+            patch = await manager.extract_patch(worktree)
+        except (ValueError, PermissionError) as exc:
+            empty = ArenaPatch("", sha256_hex(b""), 0, 0, ())
+            res = ContenderResult(
+                spec.contender_id, spec.label, spec.model, "rejected_policy",
+                ValidationVerdict.FAIL,
+                _empty_mutation_score(config.mutation_threshold, "unsafe_patch"),
+                0, empty.diff_sha256, (), "", (),
+                max(0, int((time.monotonic() - started) * 1000)),
+                f"Rejected unsafe contender workspace: {exc}", "UNSAFE_CONTENDER_PATH",
+            )
+            return _ContenderRunData(res, worktree, empty)
         verdict, mutation, val_eids = await self._evaluate_patch(handles, config, worktree, patch)
         status, rejection = _classify_contender(verdict, mutation)
         ev_rec = EvidenceRecord(

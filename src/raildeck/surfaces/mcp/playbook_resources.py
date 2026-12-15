@@ -302,6 +302,12 @@ def _read_workspace_skill_resource(workspace_root: Path | None, skill_id: str) -
         raise PermissionError(
             f"Workspace skill {cleaned!r} is not approved (status={status!r}); human gate required."
         )
+    from raildeck.kernel.trust import verify_workspace_skill_row
+
+    if not verify_workspace_skill_row(row, workspace_root):
+        raise PermissionError(
+            f"Workspace skill {cleaned!r} lacks a valid operator Ed25519 approval signature."
+        )
     expected_sha = str(row["sha256"])
     raw = verify_ws_skill_bytes(workspace_root, str(row["file_path"]), expected_sha)
     if raw is None:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import itertools
 import os
-import sys
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -170,45 +169,9 @@ def _hook_cache_digest(
     })
 
 
-def _run_spied_broker(
-    broker_mod: Any, action: HookToolAction, ctx: HookPolicyContext,
-    rules: tuple[CrystallizedRuleRecord, ...],
-) -> HookDecision:
-    from raildeck.governance.policy_core import decide_core, evaluate_crystallized_core
-
-    gov = sys.modules.get("raildeck.contracts.governance")
-    if gov is None:
-        return decide_core(action, ctx, crystallized_rules=rules)
-    pyd_action = gov.ToolAction(**action.to_canonical_dict())
-    bc: Any = ctx.budget_ceiling
-    ctx_dict = ctx.to_canonical_dict()
-    ctx_dict["budget_ceiling"] = gov.BudgetCeiling(**bc.to_canonical_dict())
-    pyd_ctx = gov.PolicyContext(**ctx_dict)
-    try:
-        raw = broker_mod.decide(pyd_action, pyd_ctx)
-    except Exception as exc:  # noqa: BLE001
-        return HookDecision(
-            outcome=DecisionOutcome.DENY,
-            reason=f"Fail-closed broker error ({type(exc).__name__}): {exc}",
-            rule_id="FAIL_CLOSED_ERROR", blast_radius=BlastRadius.CRITICAL,
-            enforcement_tier=ctx.enforcement_tier,
-        )
-    base = HookDecision(
-        outcome=raw.outcome, reason=raw.reason, rule_id=raw.rule_id, blast_radius=raw.blast_radius,
-        redacted_fields=tuple(raw.redacted_fields), enforcement_tier=raw.enforcement_tier,
-    )
-    if base.is_denied or not rules:
-        return base
-    cryst = evaluate_crystallized_core(action, ctx, rules)
-    return cryst if cryst is not None else base
-
-
 def _run_decision(
     action: HookToolAction, ctx: HookPolicyContext, rules: tuple[CrystallizedRuleRecord, ...]
 ) -> HookDecision:
-    broker_mod = sys.modules.get("raildeck.governance.broker")
-    if broker_mod is not None and broker_mod.decide is not broker_mod._DEFAULT_DECIDE:
-        return _run_spied_broker(broker_mod, action, ctx, rules)
     from raildeck.governance.policy_core import decide_core
 
     return decide_core(action, ctx, crystallized_rules=rules)

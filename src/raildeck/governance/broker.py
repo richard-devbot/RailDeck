@@ -9,11 +9,11 @@ from raildeck.contracts._canonical import canonical_sha256
 from raildeck.contracts._enums import BlastRadius, DecisionOutcome, EnforcementTier
 from raildeck.contracts._policy_types import CrystallizedRuleLike
 from raildeck.contracts.governance import Decision, PolicyContext, ToolAction
-from raildeck.governance.policy import evaluate_policy, to_pydantic_decision
+from raildeck.governance.policy import to_pydantic_decision
 from raildeck.governance.policy_core import (
     BROKER_ENFORCED_RULES,
     action_digest,
-    check_pre_policy_core,
+    decide_core,
     evaluate_crystallized_core,
 )
 
@@ -33,14 +33,7 @@ def _decide_checked(
     ctx: PolicyContext,
     crystallized_rules: Sequence[CrystallizedRuleLike] = (),
 ) -> Decision:
-    pre_denial = check_pre_policy_core(action, ctx)
-    if pre_denial is not None:
-        return to_pydantic_decision(pre_denial)
-    base = evaluate_policy(action, ctx)
-    if base.is_denied or not crystallized_rules:
-        return base
-    cryst_denial = evaluate_crystallized_guardrails(action, ctx, crystallized_rules)
-    return cryst_denial if cryst_denial is not None else base
+    return to_pydantic_decision(decide_core(action, ctx, crystallized_rules=crystallized_rules))
 
 
 def _extract_tier(ctx: object) -> EnforcementTier:
@@ -85,10 +78,6 @@ def decide(
             blast_radius=BlastRadius.CRITICAL,
             enforcement_tier=tier,
         )
-
-
-# Sentinel for hook bridge test-spy compatibility (`broker.decide is not _DEFAULT_DECIDE`).
-_DEFAULT_DECIDE = decide
 
 
 class CallDeduplicator:

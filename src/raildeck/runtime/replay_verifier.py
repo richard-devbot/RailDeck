@@ -31,6 +31,7 @@ from raildeck.contracts import (
 from raildeck.governance.broker import decide
 from raildeck.governance.crystallizer import CrystallizedRule
 from raildeck.governance.policy import action_digest, compute_policy_digest
+from raildeck.kernel._approval_queries import canonical_principal_id
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.attestation import compute_run_verdict, verify_flight_recorder_bundle
 from raildeck.kernel.budgets import BudgetLedger
@@ -220,7 +221,13 @@ def _verify_checkpoints_pillar(
     return verified, errors
 
 
-def _replay_one_tool_call(eid: str, rec: EvidenceRecord) -> str | None:
+def _replay_one_tool_call(
+    eid: str,
+    rec: EvidenceRecord,
+    *,
+    run_autonomy: str | None = None,
+    verified_digests: frozenset[str] = frozenset(),
+) -> str | None:
     params, norm = rec.parameters, rec.normalized_result
     for req_key in ("tool_action", "policy_context", "policy_digest"):
         if req_key not in params:
@@ -256,10 +263,27 @@ def _replay_one_tool_call(eid: str, rec: EvidenceRecord) -> str | None:
             f"replayed=({replayed.outcome.value},{replayed.rule_id},{replayed.blast_radius.value}) "
             f"recorded=({recorded.outcome.value},{recorded.rule_id},{recorded.blast_radius.value})"
         )
+    _rank = {"read_only_recon": 0, "supervised_writes": 1, "auto_pilot": 2}
+    if run_autonomy in _rank and _rank.get(ctx.autonomy_level.value, 99) > _rank[run_autonomy]:
+        return (
+            f"tool_call {eid} policy_context autonomy '{ctx.autonomy_level.value}' "
+            f"exceeds persisted run autonomy '{run_autonomy}'"
+        )
+    if (
+        ctx.approved_digests
+        and verified_digests
+        and not ctx.approved_digests.issubset(verified_digests)
+    ):
+        return f"tool_call {eid} policy_context cites unverified approved_digests"
     return None
 
 
-def _verify_policy_replay_pillar(blobs: list[tuple[str, bytes]]) -> tuple[int, list[str]]:
+def _verify_policy_replay_pillar(
+    blobs: list[tuple[str, bytes]],
+    *,
+    run_autonomy: str | None = None,
+    verified_digests: frozenset[str] = frozenset(),
+) -> tuple[int, list[str]]:
     replayed_count, errors = 0, []
     for eid, raw in blobs:
         try:
@@ -273,7 +297,10 @@ def _verify_policy_replay_pillar(blobs: list[tuple[str, bytes]]) -> tuple[int, l
         except ValidationError as exc:
             errors.append(f"tool_call {eid} invalid EvidenceRecord: {exc.errors()[0]['msg']}")
             continue
-        if (err := _replay_one_tool_call(eid, rec)) is not None:
+        err = _replay_one_tool_call(
+            eid, rec, run_autonomy=run_autonomy, verified_digests=verified_digests
+        )
+        if err is not None:
             errors.append(err)
         else:
             replayed_count += 1
@@ -408,7 +435,8 @@ def _check_sod_invariants(
     tasks: list[Task],
     outbox_rows: list[sqlite3.Row],
 ) -> tuple[list[str], Approval | None, Approval | None]:
-    errors, builders = [], _collect_run_builders(db, run_id, tasks, outbox_rows)
+    errors, raw_builders = [], _collect_run_builders(db, run_id, tasks, outbox_rows)
+    builders = {canonical_principal_id(b) for b in raw_builders if b.strip()}
     approval_store = ApprovalStore(db)
     g2_p, g3_p, latest_g2, latest_g3 = set[str](), set[str](), None, None
     for apr in approval_store.list_approvals(run_id):
@@ -418,12 +446,13 @@ def _check_sod_invariants(
         latest_g3 = apr if gate == "G3" else latest_g3
         if apr.decision != "approved":
             continue
-        if apr.principal_id in builders:
+        canon_p = canonical_principal_id(apr.principal_id)
+        if canon_p in builders:
             errors.append(f"SoD: builder {apr.principal_id!r} self-approved {apr.gate_id}")
         if gate == "G2":
-            g2_p.add(apr.principal_id)
+            g2_p.add(canon_p)
         elif gate == "G3":
-            g3_p.add(apr.principal_id)
+            g3_p.add(canon_p)
     if overlap := sorted(g2_p & g3_p):
         errors.append(f"SoD violation: G2/G3 principal overlap: {overlap}")
     return errors, latest_g2, latest_g3
@@ -527,11 +556,27 @@ def replay_verify_bundle(
         outbox_rows, outbox_errs = _verify_outbox_pillar(db, dsse.run_id, pred_outbox)
         blobs, ev_errs = _verify_evidence_pillar(db, evidence, dsse.run_id, stmt)
         cp_count, cp_errs = _verify_checkpoints_pillar(state_dir, dsse.run_id, stmt, outbox_rows)
-        tool_count, policy_errs = _verify_policy_replay_pillar(blobs)
-        dag_sod_errs = _verify_dag_verdict_sod_pillar(db, dsse.run_id, stmt, outbox_rows)
-        for aid, gid in ApprovalStore(db).find_invalid_signatures(
-            dsse.run_id, extra_public_keys=_extra_pub_keys(options.get("public_key_hex"))
-        ):
+        run_row = db.query_one(
+            "SELECT autonomy_level FROM runs WHERE run_id = ?", (dsse.run_id,)
+        )
+        run_autonomy = str(run_row["autonomy_level"]) if run_row is not None else None
+        apr_store = ApprovalStore(db)
+        extra_keys = _extra_pub_keys(options.get("public_key_hex"))
+        bad_sigs = apr_store.find_invalid_signatures(dsse.run_id, extra_public_keys=extra_keys)
+        bad_aids = {aid for aid, _ in bad_sigs}
+        verified_digests = frozenset(
+            a.artifact_digest
+            for a in apr_store.list_approvals(dsse.run_id)
+            if a.decision == "approved" and a.approval_id not in bad_aids
+        )
+        tool_count, policy_errs = _verify_policy_replay_pillar(
+            blobs, run_autonomy=run_autonomy, verified_digests=verified_digests
+        )
+        try:
+            dag_sod_errs = _verify_dag_verdict_sod_pillar(db, dsse.run_id, stmt, outbox_rows)
+        except (KeyError, ValueError, sqlite3.Error) as exc:
+            dag_sod_errs = [f"DAG/SoD state error: {exc}"]
+        for aid, gid in bad_sigs:
             dag_sod_errs.append(
                 f"Approval {aid!r} ({gid}) missing or invalid Ed25519 operator signature"
             )

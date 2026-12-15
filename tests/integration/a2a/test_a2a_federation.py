@@ -191,6 +191,7 @@ async def test_a2a_agent_card_discovery_and_fail_closed_rpc_auth(tmp_path: Path)
             url="http://127.0.0.1:8770",
             signing_key=key,
             workspace_root=str(hub.workspace_root),
+            autonomy_level=AutonomyLevel.AUTO_PILOT,
             enforcement_tier=EnforcementTier.TIER_2_HOST_HOOK,
         )
         dispatcher = A2ARpcDispatcher(hub.stores.tasks, cfg)
@@ -714,6 +715,8 @@ async def test_a2a_rpc_forwards_to_peer_and_rejects_tampered_child_fail_dominant
                 url="http://127.0.0.1:8781",
                 signing_key=coordinator.signing_key,
                 workspace_root=str(api_hub.workspace_root),
+                autonomy_level=AutonomyLevel.AUTO_PILOT,
+                node_ceiling=parent_ceiling,
             ),
             coordinator=coordinator,
         )

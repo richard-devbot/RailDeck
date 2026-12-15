@@ -16,6 +16,7 @@ from raildeck.contracts import (
     sha256_hex,
     utc_now,
 )
+from raildeck.kernel._approval_queries import canonical_principal_id
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc, json_loads_dict
 from raildeck.kernel.decisions import DecisionQueueStore
@@ -139,12 +140,15 @@ def _check_sod_conflicts(
     run_id: str, approvals: list[Approval], builders: frozenset[str]
 ) -> list[DriftFinding]:
     approved_by_p: dict[str, set[str]] = {}
+    canon_builders = {canonical_principal_id(b) for b in builders if b.strip()}
     for item in approvals:
         if item.decision == "approved":
-            approved_by_p.setdefault(item.principal_id, set()).add(item.gate_id)
+            approved_by_p.setdefault(canonical_principal_id(item.principal_id), set()).add(
+                item.gate_id
+            )
     findings: list[DriftFinding] = []
     for principal_id, gates in sorted(approved_by_p.items()):
-        if principal_id in builders:
+        if principal_id in canon_builders:
             gate_list = ", ".join(sorted(gates))
             findings.append(_finding(
                 run_id, ("approval_integrity", "critical"), (f"builder_sod:{principal_id}", None),

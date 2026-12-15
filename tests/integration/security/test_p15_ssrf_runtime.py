@@ -632,6 +632,7 @@ async def test_external_harness_deterministic_assignment_and_resume_inherits_mod
                     "assignment_id": aid1,
                     "harness_id": "antigravity",
                     "summary": "Verified clean workspace environment",
+                    "artifacts": {"environment": "clean"},
                     "succeeded": True,
                 },
             )
@@ -660,11 +661,14 @@ async def test_pipeline_driver_openai_default_url_compact_retry_and_command_chec
     ws = tmp_path / "ws-llm"
     ws.mkdir()
 
-    # 1. OPENAI_API_KEY without OPENAI_BASE_URL defaults to https://api.openai.com/v1.
+    # 1. OPENAI_API_KEY without an explicit base URL refuses instead of silently exfiltrating.
     monkeypatch.delenv("RDK_LLM_BASE_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-default")
     with PipelineDriver(tmp_path / "llm-url.sqlite3") as driver:
+        with pytest.raises(ValueError, match="OPENAI_BASE_URL"):
+            driver._select_executor(ResumeRunOptions(mode="llm"), ws, ())
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         exe = driver._select_executor(ResumeRunOptions(mode="llm"), ws, ())
         inner: Any = exe._inner
         assert inner._transport._url == "https://api.openai.com/v1/chat/completions"

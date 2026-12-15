@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from raildeck.contracts import Decision, DecisionOutcome, EnforcementTier, ToolEffect
-from raildeck.governance import broker as broker_mod
 from raildeck.surfaces.hooks import (
     HARNESS_ADAPTERS,
     HookDedupStore,
@@ -194,7 +193,8 @@ def test_gemini_cli_before_after_and_fail_closed_ask(
     )
     assert ask_resp.exit_code == 0
     assert ask_resp.stdout_payload["decision"] == "ask"
-    assert "RDK_AUTONOMY_LEVEL=auto_pilot" in ask_resp.stdout_payload["reason"]
+    assert "Approve via Hub or 'rdk trust'." in ask_resp.stdout_payload["reason"]
+    assert "auto_pilot" not in ask_resp.stdout_payload["reason"]
     deny_resp = evaluate_hook_payload(
         "gemini-cli",
         {
@@ -488,15 +488,17 @@ def test_duplicate_call_id_invokes_broker_exactly_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls = 0
-    real_decide = broker_mod.decide
+    from raildeck.governance import policy_core as policy_core_mod
 
-    def spy_decide(action: Any, ctx: Any) -> Decision:
+    calls = 0
+    real_decide = policy_core_mod.decide_core
+
+    def spy_decide(action: Any, ctx: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
-        return real_decide(action, ctx)
+        return real_decide(action, ctx, **kwargs)
 
-    monkeypatch.setattr(broker_mod, "decide", spy_decide)
+    monkeypatch.setattr(policy_core_mod, "decide_core", spy_decide)
     state = tmp_path / "state"
     payload = _antigravity_payload(
         "run_command",
@@ -567,10 +569,12 @@ def test_fail_closed_on_unknown_harness_and_broker_exception(
     assert bad_harness.decision.is_denied
     assert bad_harness.decision.rule_id == "FAIL_CLOSED_ERROR"
 
-    def boom(_action: Any, _ctx: Any) -> Decision:
+    from raildeck.governance import policy_core as policy_core_mod
+
+    def boom(_action: Any, _ctx: Any, **_kwargs: Any) -> Any:
         raise RuntimeError("simulated broker fault")
 
-    monkeypatch.setattr(broker_mod, "decide", boom)
+    monkeypatch.setattr(policy_core_mod, "decide_core", boom)
     fault = evaluate_hook_payload(
         "claude-code",
         {

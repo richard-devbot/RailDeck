@@ -115,12 +115,27 @@ def _render_config_yaml(config: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+_RAILDECK_GITIGNORE = (
+    "# RailDeck local runtime state (never commit databases, private keys, or prompt logs).\n"
+    "*.sqlite3*\n"
+    "*key*.json\n"
+    "evidence/\n"
+    "state/\n"
+    "checkpoints/\n"
+    "arenas/\n"
+    "forks/\n"
+    "attestations/\n"
+    "*.log\n"
+)
+
+
 def _sync_workspace_files(
     workspace: Path, config: dict[str, Any], *, dry_run: bool
 ) -> dict[str, Any]:
     raildeck_dir = workspace / ".raildeck"
     config_path = raildeck_dir / "config.yaml"
     skills_dir = raildeck_dir / "skills"
+    gitignore_path = raildeck_dir / ".gitignore"
     rendered = _render_config_yaml(config)
     existing_text = config_path.read_text(encoding="utf-8") if config_path.is_file() else None
     skills_exists = skills_dir.is_dir()
@@ -137,9 +152,12 @@ def _sync_workspace_files(
         skills_dir.mkdir(parents=True, exist_ok=True)
         if existing_text != rendered:
             config_path.write_text(rendered, encoding="utf-8")
+        if not gitignore_path.exists():
+            gitignore_path.write_text(_RAILDECK_GITIGNORE, encoding="utf-8")
     return {
         "config_path": str(config_path), "config_action": config_action,
         "skills_dir": str(skills_dir), "skills_action": skills_action,
+        "gitignore_path": str(gitignore_path),
     }
 
 
@@ -177,7 +195,7 @@ def _run_setup_step(targets: list[Any], *, dry_run: bool, skip_setup: bool) -> d
 
     from raildeck.surfaces.setup.installer import SetupOptions, apply_setup, plan_setup
 
-    opts = SetupOptions()
+    opts = SetupOptions(with_hooks=True)
     report = plan_setup(targets, options=opts) if dry_run else apply_setup(targets, options=opts)
     return {
         "status": "planned" if dry_run else ("applied" if report.ok else "failed"),

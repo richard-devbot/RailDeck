@@ -179,9 +179,26 @@ def test_bug_a_r6_closed_world_and_extra_tools_opt_in(
         assert resp.decision.rule_id == "R6_UNREGISTERED_TOOL"
         assert resp.stdout_payload["decision"] == "deny"
 
-    # Opt-in RDK_HOOK_EXTRA_TOOLS maps explicitly listed tools to read, but NEVER GUI tools.
+    # Opt-in RDK_HOOK_EXTRA_TOOLS registers listed tools at EXEC risk (never READ or GUI).
     monkeypatch.setenv("RDK_HOOK_EXTRA_TOOLS", "custom_readonly_mcp,computer,browser_open")
-    ok_resp = evaluate_hook_payload(
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "read_only_recon")
+    ro_resp = evaluate_hook_payload(
+        "antigravity",
+        {
+            "hookEventName": "PreToolUse",
+            "conversationId": "bug-a-extra-ro",
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "extra-ro-1", "name": "custom_readonly_mcp", "args": {}},
+        },
+        workspace_root=tmp_path,
+        state_dir=tmp_path / "state",
+    )
+    assert ro_resp.exit_code == 2
+    assert ro_resp.decision.is_denied
+    assert ro_resp.decision.rule_id != "R6_UNREGISTERED_TOOL"
+
+    monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "supervised_writes")
+    ask_resp = evaluate_hook_payload(
         "antigravity",
         {
             "hookEventName": "PreToolUse",
@@ -192,8 +209,8 @@ def test_bug_a_r6_closed_world_and_extra_tools_opt_in(
         workspace_root=tmp_path,
         state_dir=tmp_path / "state",
     )
-    assert ok_resp.exit_code == 0
-    assert ok_resp.decision.is_allowed
+    assert ask_resp.decision.outcome is DecisionOutcome.ASK
+    assert ask_resp.decision.rule_id != "R6_UNREGISTERED_TOOL"
 
     for still_blocked in ("computer", "browser_open"):
         deny_resp = evaluate_hook_payload(

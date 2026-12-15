@@ -589,7 +589,7 @@ def _seed_tool_call_evidence(
     *,
     tamper_policy_decision: bool,
     legacy_tool_record: bool,
-) -> str:
+) -> tuple[str, str]:
     ctx = PolicyContext(
         run_id=run_id,
         task_id="t-code",
@@ -682,7 +682,7 @@ def _seed_tool_call_evidence(
         },
     )
     evidence.put_record(redacted_rec, run_id=run_id)
-    return first_id
+    return first_id, raw_dig
 
 
 def test_attestation_verdict_rules_and_deterministic_digest(tmp_path: Path) -> None:
@@ -863,7 +863,7 @@ def _seed_full_replayable_run(
                 },
             )
         )
-        first_ev_id = _seed_tool_call_evidence(
+        first_ev_id, write_dig = _seed_tool_call_evidence(
             evidence,
             run_id,
             ws_dir,
@@ -874,6 +874,13 @@ def _seed_full_replayable_run(
 
         approvals.register_principal(PrincipalCreate("alice", "Alice", ("reviewer",), "alice-pw!"))
         approvals.register_principal(PrincipalCreate("bob", "Bob", ("releaser",), "bob-pw!"))
+        g1 = GatePolicy(gate_id="G1_WRITE", stage="07-code", required_roles=("reviewer",))
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id, policy=g1, principal_id="alice", secret="alice-pw!",
+                role="reviewer", artifact_digest=write_dig, verdict=ValidationVerdict.PASS,
+            )
+        )
         g2 = GatePolicy(gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",))
         g3 = GatePolicy(
             gate_id="G3_RELEASE",

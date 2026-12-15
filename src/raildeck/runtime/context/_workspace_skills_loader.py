@@ -10,6 +10,7 @@ from pathlib import Path
 from raildeck.contracts import SkillStatus, SkillTrustTier, WorkspaceSkillRecord, sha256_hex
 from raildeck.kernel.db import iso_to_dt, json_loads_dict
 from raildeck.kernel.os_compat import SecurityPathError
+from raildeck.kernel.trust import verify_workspace_skill_row
 from raildeck.kernel.workspace_skills import (
     WorkspaceSkillStore,
     WorkspaceSkillTamperError,
@@ -43,7 +44,15 @@ def load_approved_workspace_skills(
 ) -> list[WorkspaceSkillRecord]:
     """Load approved workspace skill records without creating SQLite when absent."""
     if store is not None:
-        return store.list_skills(status=SkillStatus.APPROVED, practice=practice)
+        rows = store.db.query_all(
+            "SELECT * FROM workspace_skills WHERE status = ?"
+            + (" AND practice = ?" if practice is not None else "")
+            + " ORDER BY skill_id",
+            (SkillStatus.APPROVED.value, practice)
+            if practice is not None
+            else (SkillStatus.APPROVED.value,),
+        )
+        return [_row_to_ws_record(r) for r in rows if verify_workspace_skill_row(r, ws_root)]
     db_path = ws_root / ".raildeck" / "kernel.sqlite3"
     if not db_path.is_file() or db_path.is_symlink():
         return []
@@ -55,7 +64,11 @@ def load_approved_workspace_skills(
         params: tuple[object, ...] = (SkillStatus.APPROVED.value,)
         if practice is not None:
             sql, params = sql + " AND practice = ?", (SkillStatus.APPROVED.value, practice)
-        return [_row_to_ws_record(r) for r in conn.execute(sql + " ORDER BY skill_id", params)]
+        return [
+            _row_to_ws_record(r)
+            for r in conn.execute(sql + " ORDER BY skill_id", params)
+            if verify_workspace_skill_row(r, ws_root)
+        ]
     except sqlite3.Error:
         return []
     finally:

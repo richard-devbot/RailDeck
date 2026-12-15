@@ -12,13 +12,13 @@ This guide provides copy-paste setup snippets for all 6 primary Raildeck harness
 # 1. Install Raildeck (Python >= 3.12)
 pip install raildeck
 
-# 2. Preview planned MCP config edits without writing to disk
+# 2. Preview planned MCP & hook config edits without writing to disk
 rdk setup --all-detected --dry-run
 
-# 3. Apply MCP wiring to detected clients
-rdk setup --all-detected
+# 3. Apply MCP + lifecycle hook wiring to detected clients (use --remove to cleanly uninstall)
+rdk setup --all-detected --with-hooks
 
-# 4. Run read-only config audit + live broker deny-canary (R6 unknown tool + HOST_PROTECTED)
+# 4. Run read-only config + hook audit and in-process broker deny-canary (R6 + HOST_PROTECTED)
 rdk doctor --deep
 ```
 

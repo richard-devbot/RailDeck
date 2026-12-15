@@ -71,6 +71,14 @@ def create_run_safe(
     task_store.create_tasks(tasks)
 
 
+def _is_host_tests_allowed(ws: Path, options: CommandCheckOptions) -> bool:
+    if options.docker_configured:
+        return True
+    if not rk.trust.get_trusted_workspace(ws):
+        return False
+    return options.mode != "llm" or options.allow_host_test_commands
+
+
 def _detect_stage_command_checks(
     ws: Path, options: CommandCheckOptions
 ) -> dict[str, dict[str, tuple[str, ...]]]:
@@ -78,9 +86,7 @@ def _detect_stage_command_checks(
         return {s: {n: tuple(a) for n, a in c.items()} for s, c in options.command_checks.items()}
     if options.mode == "dry-run" or not ws.is_dir():
         return {}
-    if options.mode == "llm" and not (
-        options.allow_host_test_commands or options.docker_configured
-    ):
+    if not _is_host_tests_allowed(ws, options):
         return {}
     detected: dict[str, tuple[str, ...]] = {}
     for idx, raw_cmd in enumerate(rea.probe_environment(ws).test_commands, 1):
@@ -88,6 +94,67 @@ def _detect_stage_command_checks(
         if argv and (options.docker_configured or shutil.which(argv[0]) is not None):
             detected[f"detected_test_{idx}"] = argv
     return {"08-testing": detected} if detected else {}
+
+
+def _detect_skipped_test_reason(ws: Path, options: CommandCheckOptions) -> str | None:
+    if options.command_checks is not None or options.mode == "dry-run" or not ws.is_dir():
+        return None
+    if _is_host_tests_allowed(ws, options) or not rea.probe_environment(ws).test_commands:
+        return None
+    if not rk.trust.get_trusted_workspace(ws):
+        return (
+            "Untrusted workspace: host test commands skipped; run 'rdk trust' or pass "
+            "--docker-image."
+        )
+    return (
+        "Host test commands disabled in --mode llm; pass --docker-image or --allow-host-tests "
+        "on a trusted workspace."
+    )
+
+
+def _snapshot_test_files(ws: Path) -> dict[str, tuple[str, int]]:
+    snap: dict[str, tuple[str, int]] = {}
+    if not ws.is_dir():
+        return snap
+    for p in sorted(ws.rglob("*.py")):
+        rel = p.relative_to(ws).as_posix()
+        parts = rel.split("/")
+        skip_dirs = {"node_modules", "__pycache__", "venv"}
+        if any(part.startswith(".") or part in skip_dirs for part in parts):
+            continue
+        name = p.name.lower()
+        if not (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"):
+            continue
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        text = raw.decode("utf-8", errors="ignore")
+        asserts = sum(1 for ln in text.splitlines() if ln.lstrip().startswith("assert "))
+        snap[rel] = (rc.sha256_hex(raw), asserts)
+    return snap
+
+
+def _check_test_tampering(
+    ws: Path, baseline: Mapping[str, tuple[str, int]]
+) -> tuple[str, ...] | None:
+    if not baseline:
+        return None
+    issues: list[str] = []
+    for rel, (_sha, base_asserts) in baseline.items():
+        p = ws / rel
+        if not p.is_file():
+            issues.append(f"deleted_test_file:{rel}")
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            issues.append(f"unreadable_test_file:{rel}")
+            continue
+        cur_asserts = sum(1 for ln in text.splitlines() if ln.lstrip().startswith("assert "))
+        if cur_asserts < base_asserts:
+            issues.append(f"weakened_test_file:{rel}:{base_asserts}->{cur_asserts}")
+    return tuple(issues) if issues else None
 
 
 def _reject_symlink_ancestors(candidate: Path, stop_root: Path) -> None:
@@ -148,9 +215,12 @@ class _StageValidatorBackend:
         self, runner: rl.StageValidatorRunner,
         command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
         *, docker_backend: rr.DockerValidatorBackend | None = None,
+        test_guard: tuple[str | None, Mapping[str, tuple[str, int]]] | None = None,
     ) -> None:
         self._runner, self._command_checks = runner, command_checks or {}
         self._docker_backend = docker_backend
+        self._skipped_test_reason = None if test_guard is None else test_guard[0]
+        self._test_baseline = {} if test_guard is None else dict(test_guard[1])
 
     async def validate(self, req: rr.ValidationRequest) -> rr.ValidationOutcome:
         args = req.action.arguments if req.action else {}
@@ -162,9 +232,17 @@ class _StageValidatorBackend:
         stg = str(args.get("stage_id") or req.policy_ctx.stage)
         stage_cmds = dict(self._command_checks.get(stg, {}))
         host_cmds = {} if self._docker_backend is not None else stage_cmds
+        unrun: dict[str, str] = {}
+        if stg == "08-testing" and not stage_cmds and self._skipped_test_reason:
+            unrun["detected_tests_skipped"] = self._skipped_test_reason
         res = await self._runner.validate(rl.StageValidationInput(
-            req.run_id, req.task_id, stg, body, req.workspace_dir, host_cmds, req.timeout_seconds
+            req.run_id, req.task_id, stg, body, req.workspace_dir, host_cmds, req.timeout_seconds,
+            policy_ctx=req.policy_ctx, unrun_checks=unrun,
         ))
+        tamper_issues = (
+            _check_test_tampering(req.workspace_dir, self._test_baseline)
+            if stg == "08-testing" and stage_cmds else None
+        )
         dout: list[rr.ValidationOutcome] = []
         if self._docker_backend is not None and stage_cmds:
             for cname, argv in stage_cmds.items():
@@ -173,8 +251,11 @@ class _StageValidatorBackend:
                     req.policy_ctx, timeout_seconds=req.timeout_seconds,
                 )
                 dout.append(await self._docker_backend.validate(dreq))
-        verdict = rc.reduce_verdicts([res.verdict, *(o.verdict for o in dout)])
-        issues = [*res.issues, *(o.stderr or o.summary for o in dout
+        verdicts = [res.verdict, *(o.verdict for o in dout)]
+        if tamper_issues:
+            verdicts.append(rc.ValidationVerdict.FAIL)
+        verdict = rc.reduce_verdicts(verdicts)
+        issues = [*res.issues, *(tamper_issues or ()), *(o.stderr or o.summary for o in dout
                                  if o.verdict is not rc.ValidationVerdict.PASS)]
         tier = rc.IsolationTier.TIER_2_CONTAINER if dout else self.isolation_tier
         elapsed = sum(c.elapsed_ms for c in res.checks) + sum(o.elapsed_ms for o in dout)
@@ -228,12 +309,29 @@ class _MeteredRetryExecutor:
                 res.output.setdefault("playbook_uris", list(sc.compiled_pack.playbook_uris))
             if res.succeeded or res.requires_input:
                 return res
-            dec = self._pol.decide(
-                err or res.error or res.summary, attempt=attempt, jitter_seed=ctx.attempt_id
-            )
+            if int(res.output.get("infra_retries") or 0) > 0:
+                return replace(res, succeeded=False, is_infra_failure=False)
+            outcome_in: Any = err or res.error or res.summary
+            if err is None and (err_cls_raw := res.output.get("error_class")):
+                try:
+                    ec = rx.ErrorClass(str(err_cls_raw))
+                    ra_raw = res.output.get("retry_after_ms")
+                    ra_ms = int(ra_raw) if isinstance(ra_raw, (int, float)) else None
+                    outcome_in = rx.ClassifiedError(
+                        error_class=ec,
+                        retryable_infra=res.is_infra_failure,
+                        requires_compaction=ec is rx.ErrorClass.CONTEXT_OVERFLOW,
+                        retry_after_ms=ra_ms,
+                        message=str(res.error or res.summary),
+                    )
+                except ValueError:
+                    pass
+            dec = self._pol.decide(outcome_in, attempt=attempt, jitter_seed=ctx.attempt_id)
             if dec.action is rrs.RetryAction.COMPACT_AND_RETRY:
                 if compactions >= max_compactions:
-                    return replace(res, succeeded=False, requires_input=True)
+                    return replace(
+                        res, succeeded=False, requires_input=True, is_infra_failure=False
+                    )
                 compactions += 1
                 if len(ctx.unread_messages) > 2:
                     ctx.unread_messages = ctx.unread_messages[-2:]
@@ -243,7 +341,7 @@ class _MeteredRetryExecutor:
                 continue
             if not (dec.should_retry and dec.action is rrs.RetryAction.RETRY):
                 esc = dec.action is rrs.RetryAction.ESCALATE_HUMAN
-                return replace(res, succeeded=False, requires_input=esc)
+                return replace(res, succeeded=False, requires_input=esc, is_infra_failure=False)
             await asyncio.sleep(dec.delay_seconds)
             attempt = dec.attempt_next
 

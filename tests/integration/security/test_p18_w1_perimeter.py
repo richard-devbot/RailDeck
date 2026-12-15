@@ -516,10 +516,8 @@ def test_issue_2_gemini_cli_and_opencode_ask_vs_deny_formatting(
     )
     assert gem_ask.exit_code == 0
     assert gem_ask.stdout_payload["decision"] == "ask"
-    assert (
-        "Approve via Hub or set RDK_AUTONOMY_LEVEL=auto_pilot."
-        in gem_ask.stdout_payload["reason"]
-    )
+    assert "Approve via Hub or 'rdk trust'." in gem_ask.stdout_payload["reason"]
+    assert "auto_pilot" not in gem_ask.stdout_payload["reason"]
 
     gem_deny = evaluate_hook_payload(
         "gemini-cli",

@@ -45,9 +45,29 @@ def _print_text_report(report_dict: dict[str, Any]) -> None:
             print("Run /hooks in Codex CLI to approve newly registered hooks.")
 
 
-def _handle_setup(args: argparse.Namespace) -> int:
+def _select_setup_clients(args: argparse.Namespace, overrides: dict[str, Path]) -> list[Any]:
     from raildeck.surfaces.setup.clients import detect_installed_clients
-    from raildeck.surfaces.setup.installer import SetupOptions, apply_setup, plan_setup
+
+    if args.client:
+        return list(args.client)
+    if args.all_detected:
+        return list(detect_installed_clients())
+    return list(overrides) if overrides else list(detect_installed_clients())
+
+
+def _resolve_with_hooks(args: argparse.Namespace, overrides: dict[str, Path]) -> bool:
+    if args.no_hooks:
+        return False
+    return True if args.with_hooks else not bool(overrides)
+
+
+def _handle_setup(args: argparse.Namespace) -> int:
+    from raildeck.surfaces.setup.installer import (
+        SetupOptions,
+        apply_setup,
+        plan_setup,
+        remove_setup,
+    )
 
     try:
         overrides = _parse_overrides(args.config_override)
@@ -55,15 +75,7 @@ def _handle_setup(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    if args.client:
-        target_clients: list[Any] = list(args.client)
-    elif args.all_detected:
-        target_clients = list(detect_installed_clients())
-    elif overrides:
-        target_clients = list(overrides)
-    else:
-        target_clients = list(detect_installed_clients())
-
+    target_clients = _select_setup_clients(args, overrides)
     if not target_clients:
         payload = {
             "ok": False,
@@ -81,14 +93,21 @@ def _handle_setup(args: argparse.Namespace) -> int:
         profile=args.profile,
         families=args.families,
         force=bool(args.force),
-        with_hooks=bool(args.with_hooks),
+        with_hooks=_resolve_with_hooks(args, overrides),
     )
     try:
-        report = (
-            plan_setup(target_clients, options=options, config_overrides=overrides or None)
-            if args.dry_run
-            else apply_setup(target_clients, options=options, config_overrides=overrides or None)
-        )
+        if getattr(args, "remove", False):
+            report = remove_setup(
+                target_clients, options=options, config_overrides=overrides or None
+            )
+        elif args.dry_run:
+            report = plan_setup(
+                target_clients, options=options, config_overrides=overrides or None
+            )
+        else:
+            report = apply_setup(
+                target_clients, options=options, config_overrides=overrides or None
+            )
     except (KeyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -150,6 +169,16 @@ def register(subparsers: Any) -> None:
     parser.add_argument(
         "--with-hooks",
         action="store_true",
-        help="Also install native global Raildeck hooks for supported clients.",
+        help="Install native global Raildeck hooks for supported clients (default on).",
+    )
+    parser.add_argument(
+        "--no-hooks",
+        action="store_true",
+        help="Skip installing native global Raildeck hooks (MCP registration only).",
+    )
+    parser.add_argument(
+        "--remove",
+        action="store_true",
+        help="Remove Raildeck MCP entries and global hooks for the targeted clients.",
     )
     parser.set_defaults(handler=_handle_setup)

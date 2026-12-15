@@ -25,6 +25,7 @@ from raildeck.kernel.db import (
     json_loads_dict,
 )
 from raildeck.kernel.os_compat import SecurityPathError, reject_symlink_or_foreign_owner
+from raildeck.kernel.trust import sign_workspace_skill_approval
 
 _ACTIVE_STATUSES = (SkillStatus.PROPOSED.value, SkillStatus.APPROVED.value)
 _APPROVED_TIERS = frozenset({
@@ -132,8 +133,18 @@ def _row_to_record(row: sqlite3.Row) -> WorkspaceSkillRecord:
 class WorkspaceSkillStore:
     """SHA-256-pinned SQLite STRICT ledger for dynamically synthesized workspace skills."""
 
-    def __init__(self, db: KernelDatabase) -> None:
+    def __init__(self, db: KernelDatabase, *, workspace_root: Path | None = None) -> None:
         self._db = db
+        self.workspace_root: Path | None = workspace_root
+
+    def _effective_workspace_root(self) -> Path:
+        if self.workspace_root is not None:
+            return self.workspace_root
+        return (
+            self._db.path.parent.parent
+            if self._db.path.parent.name == ".raildeck"
+            else self._db.path.parent
+        )
 
     @property
     def db(self) -> KernelDatabase:
@@ -254,7 +265,8 @@ class WorkspaceSkillStore:
         now_iso = dt_to_iso(now)
         with self._db.transaction() as conn:
             row = conn.execute(
-                "SELECT status, trust_tier, sha256 FROM workspace_skills WHERE skill_id = ?",
+                "SELECT status, trust_tier, sha256, metadata_json "
+                "FROM workspace_skills WHERE skill_id = ?",
                 (skill_id,),
             ).fetchone()
             if row is None:
@@ -270,11 +282,18 @@ class WorkspaceSkillStore:
                 raise WorkspaceSkillTamperError(
                     f"SHA-256 mismatch for {skill_id!r}: possible TOCTOU tampering"
                 )
+            meta = json_loads_dict(str(row["metadata_json"]))
+            op_kid, op_sig = sign_workspace_skill_approval(
+                skill_id, stored_sha, self._effective_workspace_root(), approver
+            )
+            meta["operator_key_id"] = op_kid
+            meta["operator_sig_hex"] = op_sig
             conn.execute(
                 "UPDATE workspace_skills SET status = ?, trust_tier = ?, approved_by = ?, "
-                "approved_at = ?, rejection_reason = '', updated_at = ? WHERE skill_id = ?",
+                "approved_at = ?, rejection_reason = '', metadata_json = ?, updated_at = ? "
+                "WHERE skill_id = ?",
                 (SkillStatus.APPROVED.value, trust_tier.value, approver,
-                 now_iso, now_iso, skill_id),
+                 now_iso, json_dumps_canonical(meta), now_iso, skill_id),
             )
         return SkillPromotionReceipt(
             receipt_id=f"rcpt_{secrets.token_hex(10)}", skill_id=skill_id,
@@ -295,7 +314,8 @@ class WorkspaceSkillStore:
         now_iso = dt_to_iso(utc_now())
         with self._db.transaction() as conn:
             row = conn.execute(
-                "SELECT sha256, metadata_json FROM workspace_skills WHERE skill_id = ?",
+                "SELECT status, approved_by, sha256, metadata_json "
+                "FROM workspace_skills WHERE skill_id = ?",
                 (skill_id,),
             ).fetchone()
             if row is None:
@@ -304,6 +324,12 @@ class WorkspaceSkillStore:
                 raise WorkspaceSkillTamperError(f"Expected SHA-256 mismatch pinning {skill_id!r}")
             meta = json_loads_dict(str(row["metadata_json"]))
             meta["bytes_len"] = bytes_len
+            if str(row["status"]) == SkillStatus.APPROVED.value:
+                op_kid, op_sig = sign_workspace_skill_approval(
+                    skill_id, new_sha256, self._effective_workspace_root(), str(row["approved_by"])
+                )
+                meta["operator_key_id"] = op_kid
+                meta["operator_sig_hex"] = op_sig
             conn.execute(
                 "UPDATE workspace_skills SET sha256 = ?, metadata_json = ?, updated_at = ? "
                 "WHERE skill_id = ?",

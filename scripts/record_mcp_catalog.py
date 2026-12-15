@@ -46,13 +46,34 @@ def _serialize_tool(spec: McpToolSpec) -> dict[str, Any]:
     }
 
 
+def _wire_tool(spec: McpToolSpec) -> dict[str, Any]:
+    return {
+        "name": spec.name,
+        "description": spec.description,
+        "inputSchema": spec.input_schema,
+    }
+
+
 def build_catalog_document() -> dict[str, Any]:
     """Compile the deterministic catalog JSON document with embedded canonical SHA-256."""
+    hot_wire = [_wire_tool(spec) for spec in TOOL_SPECS if spec.hot]
+    full_wire = [_wire_tool(spec) for spec in TOOL_SPECS]
+    hot_bytes = len(json.dumps(hot_wire, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    full_bytes = len(
+        json.dumps(full_wire, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
+    reduction = round(1.0 - (hot_bytes / full_bytes), 4) if full_bytes else 0.0
     body: dict[str, Any] = {
         "catalog_version": "1.0",
         "families": list(TOOL_FAMILIES),
         "hot_tools": list(HOT_TOOL_NAMES),
         "tool_count": len(TOOL_SPECS),
+        "metrics": {
+            "unit": "bytes",
+            "hot_wire_bytes": hot_bytes,
+            "full_wire_bytes": full_bytes,
+            "byte_reduction_ratio": reduction,
+        },
         "tools": [_serialize_tool(spec) for spec in TOOL_SPECS],
     }
     digest = hashlib.sha256(_canonical_bytes(body)).hexdigest()

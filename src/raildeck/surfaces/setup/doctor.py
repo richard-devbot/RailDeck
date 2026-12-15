@@ -32,6 +32,7 @@ ClientHealthStatus = Literal[
     "disabled",
     "broken_binary",
     "ownership_mismatch",
+    "hooks_missing",
 ]
 
 
@@ -282,6 +283,34 @@ def run_doctor(
         check = _check_client_with_fallback(
             client, target, allow_plugin_fallback=not has_override
         )
+        hooks_info = check.hooks or {}
+        if (
+            deep
+            and not has_override
+            and check.ok
+            and client.enforcement_tier == "tier_2_host_hook"
+            and hooks_info.get("supported")
+            and not hooks_info.get("configured")
+        ):
+            missing_ev = ", ".join(hooks_info.get("missing_events") or ())
+            msg = (
+                f"Native host hooks not installed ({missing_ev or 'all events'}). "
+                f"Run: rdk setup --client {client.name} --with-hooks"
+            )
+            check = ClientDoctorCheck(
+                client=check.client,
+                display_name=check.display_name,
+                config_path=check.config_path,
+                config_format=check.config_format,
+                server_key=check.server_key,
+                ok=False,
+                status="hooks_missing",
+                enforcement_tier=check.enforcement_tier,
+                catalog_profile=check.catalog_profile,
+                command=check.command,
+                issues=(*check.issues, msg),
+                hooks=check.hooks,
+            )
         checks.append(check)
         if not check.ok:
             issues.append(f"{client.name}: {check.status}")

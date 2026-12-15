@@ -206,6 +206,15 @@ class LocalFederatedPeer:
         return await res if inspect.isawaitable(res) else res
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block 3xx HTTP redirects so SSRF/host checks cannot be bypassed via redirect."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        code = _args[2] if len(_args) > 2 else "3xx"
+        newurl = _args[5] if len(_args) > 5 else ""
+        raise FederationError(f"Remote A2A peer redirect blocked (HTTP {code}): {newurl!r}")
+
+
 def _post_json_rpc_sync(
     url: str,
     body: bytes,
@@ -215,7 +224,8 @@ def _post_json_rpc_sync(
     if urlsplit(url).scheme.lower() not in {"http", "https"}:
         raise FederationError(f"Unsupported remote A2A URL scheme (must be http/https): {url!r}")
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:  # noqa: S310
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    with opener.open(req, timeout=timeout_seconds) as resp:  # noqa: S310
         raw = resp.read().decode("utf-8")
     loaded = json.loads(raw)
     if not isinstance(loaded, dict):

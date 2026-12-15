@@ -403,9 +403,11 @@ class SkillSynthesizer:
         final_sha = sha256_hex(final_bytes)
 
         def _commit_approval() -> SkillPromotionReceipt:
+            self._store.workspace_root = self._ws_root
             with self._store.db.transaction():
                 rcpt = self._store.approve(
-                    skill_id, expected_sha256=live_sha, approved_by=approver, trust_tier=trust_tier
+                    skill_id, expected_sha256=live_sha, approved_by=approver,
+                    trust_tier=trust_tier,
                 )
                 self._store.pin_digest(
                     skill_id, expected_sha256=live_sha, new_sha256=final_sha,

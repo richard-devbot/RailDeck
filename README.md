@@ -12,11 +12,11 @@ Measured on the `2.2.0` release wheel and live repository CI:
 
 | Metric | Verified Value |
 | :--- | :--- |
-| **Core Python wheel** | **~873 KiB** (`< 900 KiB` budget; `0 B` of bundled GLBs or JS bundlers) |
-| **Runtime dependencies** | **2** (`pydantic`, `filelock`) · **0** Node runtime · **~58 ms** CLI cold start |
-| **Upfront MCP token cut** | **98.39%** (**5** hot tools + **24** cold tools + JIT `raildeck://playbook/...`, `raildeck://skill/...` & `raildeck://skill/workspace/{id}` resources) |
+| **Core Python wheel** | `< 950 KiB` CI budget (`0 B` of bundled GLBs or JS bundlers) |
+| **Runtime dependencies** | **2** (`pydantic`, `filelock`) · **0** Node runtime · `< 150 ms` CLI cold-start CI budget |
+| **Upfront MCP byte cut** | **95.10%** (`1,283 B` hot vs `26,183 B` full, build-recorded in `mcp_catalog.json`; **5** hot tools + **24** cold tools + JIT `raildeck://playbook/...`, `raildeck://skill/...` & `raildeck://skill/workspace/{id}` resources) |
 | **SDLC & enterprise depth** | **15** canonical SDLC stages · **15** `#483`-isolated validator rubrics · **7** `gstack`/`ECC` Cognitive Lenses · **6** core workflow skills · **8** enterprise practices / **54** canonical pack playbooks · governed `SkillSynthesizer` & `DomainSkillRouter` |
-| **Static & test verification** | **11/11** CI Iron-Law gates (`PB-001`..`PB-014` + CSO Phase-8 across **101** MDs) · **850+** passing tests (unit, integration, live) |
+| **Static & test verification** | **11/11** CI Iron-Law gates (`PB-001`..`PB-014` + CSO Phase-8 across **101** MDs) · deterministic unit & integration suites (agent-task eval benchmarks tracked separately) · **0** vendor telemetry (local-only unless you explicitly configure OTel or a remote LLM/A2A endpoint) |
 
 ---
 
@@ -56,7 +56,9 @@ flowchart LR
 
 ### Enforcement Boundaries
 
-- **Static hook inspection vs. hard isolation:** `rdk-hook` shell, path, and URL inspection provides a fast defense-in-depth perimeter on the host, while **Tier-2 container/sandbox isolation** is the hard security boundary against adversarial Turing-complete shell execution.
+- **Policy decision gate vs. OS containment:** `rdk-hook` shell, path, and URL inspection is a **policy decision gate**, not OS-level containment (especially under `auto_pilot`). For adversarial or untrusted repositories, **Tier-2 container/sandbox isolation** (a container/VM or `rdk run start --docker-image <image>`) is the hard security boundary.
+- **Host test execution gating:** `rdk run` skips host-executed test commands on untrusted workspaces and in `--mode llm` (marking `08-testing` `UNAVAILABLE`) unless Docker validation is configured or the workspace is explicitly trusted (and `--allow-host-tests` is passed for `--mode llm`).
+- **Telemetry:** Zero vendor telemetry by default; outbound network calls occur only when you explicitly configure OpenTelemetry (`raildeck[otel]`), a remote LLM base URL (`RDK_LLM_BASE_URL` / `OPENAI_BASE_URL`), or a remote A2A peer.
 
 ---
 
@@ -64,7 +66,7 @@ flowchart LR
 
 | Capability | How Raildeck Implements It |
 | :--- | :--- |
-| **Responsible Default-Deny (`R6`/`R8`) & Cedar Crystallizer** | Every side effect passes through `broker.decide()`. Unknown tools deny fail-closed (`R6`), scopes never widen (`R8`), host-critical paths stay blocked (`HOST_PROTECTED`), approved operator patterns crystallize into Cedar policies, and third-party code runs out-of-process (`python -I`). |
+| **Responsible Default-Deny (`R6`/`R8`) & Cedar Crystallizer** | Every side effect passes through `broker.decide()`. Unknown tools deny fail-closed (`R6`), scopes never widen (`R8`), host-critical paths stay blocked (`HOST_PROTECTED`), approved operator patterns crystallize into Cedar policies, and `governance.extensions` provides a `python -I` subprocess helper for future out-of-process extensions. |
 | **Cryptographic Ed25519 DSSE Flight Recorder** | Runs emit RFC 8032 Ed25519-signed DSSE / in-toto attestations (`rdk attest export` / `verify`) backed by an append-only `0400` SHA-256 `EvidenceStore` with `fsync` before SQLite commit. |
 | **Context Management & Progressive Compaction** | `ContextCompiler` routes playbooks and `DomainSkillRouter` skills in Tier-2/Tier-1/URI stages, enforces a 32 KiB delivery budget with `0400` `EvidenceRef` pointers, and isolates `#483` validator rubrics from builder sessions. |
 | **Self-Hardening `/goal` Loop** | `rdk goal verify` evaluates deterministic outer-loop predicates and emits sealed receipts; `SelfHardeningLoop` records lessons and policy proposals with `auto_enforced=False` so humans approve every policy change. |
@@ -102,7 +104,7 @@ rdk packs list --practice security-appsec-redteam
 
 # Governed dynamic workspace skills (PB-001..PB-014 + CSO Phase-8 + human-only Gate 4 promotion)
 rdk skill propose org-strangler-rules --title "Org Strangler Rules" --practice architecture-design
-rdk skill approve org-strangler-rules --approved-by alice
+rdk skill approve org-strangler-rules --approved-by alice --expected-sha256 <sha256-from-propose>
 rdk skill export org-strangler-rules --format agentskills --output-dir .claude/skills
 ```
 
@@ -114,13 +116,13 @@ rdk skill export org-strangler-rules --format agentskills --output-dir .claude/s
 ### 3. Wire Your Coding-Agent Harnesses & Verify the Live Broker
 
 ```bash
-# Preview comment-preserving MCP edits across all detected clients (read-only)
+# Preview comment-preserving MCP & lifecycle hook edits across all detected clients (read-only)
 rdk setup --all-detected --dry-run
 
-# Apply MCP wiring
-rdk setup --all-detected
+# Apply MCP + lifecycle hook wiring (use --no-hooks to skip hooks; --remove to cleanly uninstall)
+rdk setup --all-detected --with-hooks
 
-# Verify config wiring + live default-deny canary (unknown tool & HOST_PROTECTED)
+# Verify MCP wiring, installed hooks, and in-process default-deny canary (R6 & HOST_PROTECTED)
 rdk doctor --deep
 ```
 

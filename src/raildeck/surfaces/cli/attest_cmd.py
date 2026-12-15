@@ -65,34 +65,34 @@ def _read_pubkey_file(path: Path) -> str:
     return text.lower()
 
 
-def _resolve_verify_pubkey(args: argparse.Namespace) -> tuple[str | None, str | None]:
+def _resolve_verify_pubkey(args: argparse.Namespace) -> tuple[str | None, str | None, bool]:
     if args.public_key and args.pubkey_file is not None:
-        return None, "Specify either --pubkey/--public-key or --pubkey-file, not both"
+        return None, "Specify either --pubkey/--public-key or --pubkey-file, not both", False
     if args.pubkey_file is not None:
         try:
-            return _read_pubkey_file(args.pubkey_file), None
+            return _read_pubkey_file(args.pubkey_file), None, False
         except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
-            return None, f"Failed to read public key file {args.pubkey_file}: {exc}"
+            return None, f"Failed to read public key file {args.pubkey_file}: {exc}", False
     if args.public_key is not None:
-        return str(args.public_key).strip(), None
+        return str(args.public_key).strip(), None, False
     if bool(args.allow_self_signed):
-        return None, None
+        return None, None, False
     from raildeck.kernel.ed25519 import default_operator_key_path
 
     default_key = default_operator_key_path()
     if default_key.exists():
         try:
-            return _read_pubkey_file(default_key), None
+            return _read_pubkey_file(default_key), None, True
         except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
-            return None, f"Failed to read default operator key {default_key}: {exc}"
-    return None, None
+            return None, f"Failed to read default operator key {default_key}: {exc}", False
+    return None, None, False
 
 
 def _handle_verify(args: argparse.Namespace) -> int:
     from raildeck.kernel.attestation import AttestationVerifyResult, verify_flight_recorder_bundle
 
     bundle_path: Path = args.bundle
-    resolved_pub, pub_err = _resolve_verify_pubkey(args)
+    resolved_pub, pub_err, is_local_key = _resolve_verify_pubkey(args)
     if pub_err is not None:
         result = AttestationVerifyResult(False, "", "", "", (pub_err,))
     else:
@@ -116,7 +116,12 @@ def _handle_verify(args: argparse.Namespace) -> int:
     if args.as_json:
         print(json.dumps(result.to_dict(), indent=2))
     elif result.ok:
-        mode_note = " (self-signed, UNTRUSTED key)" if resolved_pub is None else ""
+        if resolved_pub is None:
+            mode_note = " (self-signed, UNTRUSTED key)"
+        elif is_local_key:
+            mode_note = " (local operator key; pass --pubkey for independent verification)"
+        else:
+            mode_note = ""
         print(
             f"[OK] verified{mode_note} run={result.run_id} key={result.key_id} "
             f"digest=sha256:{result.statement_digest}"
@@ -132,7 +137,7 @@ def _handle_replay_verify(args: argparse.Namespace) -> int:
     from raildeck.runtime.replay_verifier import ReplayVerifyResult, replay_verify_bundle
 
     bundle_path: Path = args.bundle
-    resolved_pub, pub_err = _resolve_verify_pubkey(args)
+    resolved_pub, pub_err, is_local_key = _resolve_verify_pubkey(args)
     if pub_err is not None:
         result = ReplayVerifyResult(False, "", "", {}, 0, 0, 0, 0, (pub_err,))
     else:
@@ -158,8 +163,13 @@ def _handle_replay_verify(args: argparse.Namespace) -> int:
     if args.as_json:
         print(json.dumps(result.to_dict(), indent=2))
     elif result.ok:
+        mode_note = (
+            " (local operator key; pass --pubkey for independent verification)"
+            if is_local_key
+            else ""
+        )
         print(
-            f"[OK] replay-verified run={result.run_id} "
+            f"[OK] replay-verified{mode_note} run={result.run_id} "
             f"outbox={result.outbox_events_verified} "
             f"evidence={result.evidence_blobs_verified} "
             f"checkpoints={result.checkpoints_verified} "

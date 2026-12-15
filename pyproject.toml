@@ -77,6 +77,10 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/raildeck"]
 
+[tool.uv.sources]
+raildeck-packs = { path = "packages/packs", editable = true }
+raildeck-studio3d = { path = "packages/studio3d", editable = true }
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100

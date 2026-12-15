@@ -449,8 +449,8 @@ def test_tools_list_wire_pagination_and_output_schema_profile() -> None:
     cursor: str | None = None
     pages = 0
     while True:
-        page = catalog.list_tools_page(cursor=cursor, wire_max_bytes=12_000)
-        assert _wire_bytes(page) <= 12_000
+        page = catalog.list_tools_page(cursor=cursor, wire_max_bytes=8_000)
+        assert _wire_bytes(page) <= 8_000
         assert all("outputSchema" in t for t in page["tools"])
         seen.extend(t["name"] for t in page["tools"])
         pages += 1

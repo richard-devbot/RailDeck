@@ -412,6 +412,9 @@ def test_doctor_deep_passes_with_antigravity_global_plugin_and_no_false_positive
         ),
         encoding="utf-8",
     )
+    from raildeck.surfaces.setup.hook_installer import apply_hook_setup
+
+    apply_hook_setup(get_client("antigravity"), home=fake_home, hook_binary="rdk-hook")
 
     detected_names = [c.name for c in detect_installed_clients(home=fake_home)]
     assert detected_names == ["antigravity"]

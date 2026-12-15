@@ -25,9 +25,11 @@ from raildeck.kernel.okf_fts5 import OkfKnowledgeStore
 from raildeck.runtime.checkpoints.graph import CheckpointGraph
 from raildeck.runtime.loop._pipeline_helpers import (
     CommandCheckOptions,
+    _detect_skipped_test_reason,
     _detect_stage_command_checks,
     _DryRunStepExecutor,
     _MeteredRetryExecutor,
+    _snapshot_test_files,
     _stage_val_req,
     _StageValidatorBackend,
     _workspace_read_tool,
@@ -203,20 +205,26 @@ class PipelineDriver:
             registered_tools=reg_tools, okf_db_path=self._okf_db_path,
         ))
         svr = rl.StageValidatorRunner(
-            rl.ValidatorRegistry.from_workspace(ws), evidence_store=ev, checker=cfg.stage_checker
-        )
+            rl.ValidatorRegistry.from_workspace(ws), evidence_store=ev, checker=cfg.stage_checker,
+        ).configure_policy(self._broker, self._okf_db_path)
         docker_be = (
             rr.DockerValidatorBackend(
                 cfg.docker_validator_config, broker=self._broker, evidence_store=ev
             )
             if cfg.docker_validator_config is not None else None
         )
-        cmd_checks = _detect_stage_command_checks(ws, CommandCheckOptions(
+        cmd_opts = CommandCheckOptions(
             mode=cfg.mode or "external", command_checks=cfg.command_checks,
             allow_host_test_commands=cfg.allow_host_test_commands,
             docker_configured=docker_be is not None,
-        ))
-        val_be = _StageValidatorBackend(svr, cmd_checks, docker_backend=docker_be)
+        )
+        cmd_checks = _detect_stage_command_checks(ws, cmd_opts)
+        skipped_reason = _detect_skipped_test_reason(ws, cmd_opts)
+        baseline = _snapshot_test_files(ws) if cmd_checks.get("08-testing") else {}
+        val_be = _StageValidatorBackend(
+            svr, cmd_checks, docker_backend=docker_be,
+            test_guard=(skipped_reason, baseline),
+        )
         sch = rr.DagScheduler(
             rr.SchedulerDeps(ts, wrk, rr.ValidationRunner((val_be,))),
             max_concurrent=cfg.max_concurrent,
@@ -275,7 +283,7 @@ class PipelineDriver:
         self, cfg: ResumeRunOptions, ws: Path, needs: tuple[rea.SetupNeed, ...]
     ) -> _MeteredRetryExecutor:
         mode: ExecutionMode = cfg.mode or "external"
-        pol, env = cfg.retry_policy or rrs.RetryPolicy(3, 0.02, 0.5), os.environ.get
+        pol, env = cfg.retry_policy or rrs.RetryPolicy(), os.environ.get
         if cfg.step_executor is not None:
             return _MeteredRetryExecutor(cfg.step_executor, (f"raildeck.{mode}", mode), pol)
         if mode == "dry-run":
@@ -297,16 +305,18 @@ class PipelineDriver:
         if tr is None:
             api_key = env("RDK_LLM_API_KEY") or env("OPENAI_API_KEY") or ""
             url = env("RDK_LLM_BASE_URL") or env("OPENAI_BASE_URL")
-            if not url and env("OPENAI_API_KEY"):
-                url = "https://api.openai.com/v1"
             if not url:
                 raise ValueError(
-                    "Mode 'llm' requires llm_transport, RDK_LLM_BASE_URL, or OPENAI_API_KEY"
+                    "Mode 'llm' requires llm_transport, RDK_LLM_BASE_URL, or OPENAI_BASE_URL"
                 )
             tr = rx.OpenAICompatibleTransport(rx.OpenAIConfig(base_url=url, api_key=api_key))
         base = cfg.llm_config or rx.LlmExecutorConfig(model=env("RDK_LLM_MODEL") or "gpt-4o-mini")
         comp = make_context_compiler(self.db, self.evidence_store, self.okf_store)
-        lc = base if base.context_compiler else replace(base, context_compiler=comp)
+        lc = replace(
+            base,
+            context_compiler=base.context_compiler or comp,
+            max_infra_retries=0,
+        )
         tools = (_workspace_read_tool(ws),) if ws.is_dir() else ()
         return _MeteredRetryExecutor(
             rx.LlmStepExecutor(tr, lc, tools=tools), ("raildeck.llm", lc.model), pol

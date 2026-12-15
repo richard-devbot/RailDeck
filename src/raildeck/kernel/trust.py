@@ -234,7 +234,8 @@ def trust_workspace(
     """Grant operator trust to `workspace_root` atomically and ensure operator key exists."""
     home = resolve_raildeck_home()
     canonical_ws = normalize_path(str(workspace_root))
-    ensure_operator_key()
+    if not os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip():
+        ensure_operator_key()
     _check_home_chain(home, trusted_workspaces_path(home))
     existing = _load_trust_registry_raw(home)
     workspaces: dict[str, dict[str, Any]] = {} if existing is None else dict(existing)
@@ -302,8 +303,11 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
     trusted = get_trusted_workspace(workspace_root) if workspace_root is not None else None
     raw_env = os.environ.get("RDK_AUTONOMY_LEVEL")
     if raw_env is not None and raw_env.strip():
+        env_level = AutonomyLevel(raw_env.strip().lower())
+        if trusted is not None and _AUTONOMY_RANK[env_level] > _AUTONOMY_RANK[trusted.autonomy]:
+            return AutonomyResolution(trusted.autonomy, "env_clamped", trusted, repo_cfg)
         return AutonomyResolution(
-            AutonomyLevel(raw_env.strip().lower()), "env", trusted,
+            env_level, "env", trusted,
             repo_cfg if trusted is None else None,
         )
     if trusted is not None:
@@ -349,11 +353,46 @@ def ensure_operator_key() -> Ed25519KeyPair:
     return kp
 
 
+def _invoke_external_signer(signer_cmd: str, payload: bytes) -> tuple[str, str]:
+    import base64
+    import shlex
+    import subprocess
+
+    argv = shlex.split(signer_cmd, posix=os.name != "nt")
+    if not argv:
+        raise ValueError("RDK_OPERATOR_SIGNER_CMD is empty")
+    proc = subprocess.run(
+        argv,
+        input=base64.b64encode(payload),
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"External operator signer failed (rc={proc.returncode})")
+    parsed = json.loads(proc.stdout.decode("utf-8"))
+    kid, sig = parsed.get("key_id"), parsed.get("sig_hex")
+    if not isinstance(kid, str) or not isinstance(sig, str) or not kid or not sig:
+        raise ValueError("External operator signer returned invalid JSON payload")
+    pub_hex = parsed.get("public_key_hex")
+    if isinstance(pub_hex, str) and len(pub_hex) == 64:
+        home = resolve_raildeck_home()
+        pub_path = home / "keys" / "operator.pub.json"
+        if not pub_path.exists():
+            _atomic_write_json_fast(
+                home, pub_path, {"alg": "ed25519", "key_id": kid, "public_key_hex": pub_hex.lower()}
+            )
+    return kid, sig
+
+
 def load_operator_public_key() -> tuple[str, str] | None:
-    """Pure-stdlib read of `(key_id, public_key_hex)` from `~/.raildeck/keys/operator.json`."""
+    """Pure-stdlib read of `(key_id, public_key_hex)` from operator pub/key file under RDK_HOME."""
     try:
         home = resolve_raildeck_home()
-        loaded = _read_checked_json_dict(home, operator_key_path(home))
+        pub_only = home / "keys" / "operator.pub.json"
+        loaded = _read_checked_json_dict(home, pub_only)
+        if loaded is None:
+            loaded = _read_checked_json_dict(home, operator_key_path(home))
         if loaded is None or loaded.get("alg") != "ed25519":
             return None
         pub_hex, key_id = loaded.get("public_key_hex"), loaded.get("key_id")
@@ -377,8 +416,85 @@ def sign_approval_record(
     record: Mapping[str, str], *, operator_key: Ed25519KeyPair | None = None
 ) -> tuple[str, str]:
     """Sign a canonical approval record and return `(operator_key_id, operator_sig_hex)`."""
+    signing_bytes = canonical_approval_signing_bytes(record)
+    if operator_key is None and (ext_cmd := os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()):
+        return _invoke_external_signer(ext_cmd, signing_bytes)
     kp = ensure_operator_key() if operator_key is None else operator_key
-    return kp.key_id, kp.sign(canonical_approval_signing_bytes(record)).hex()
+    return kp.key_id, kp.sign(signing_bytes).hex()
+
+
+_WS_SKILL_SIG_DOMAIN = b"raildeck.ws_skill.sig.v1\n"
+
+
+def canonical_ws_skill_signing_bytes(
+    skill_id: str, sha256: str, workspace_root: Path | str, approved_by: str
+) -> bytes:
+    """Build domain-separated canonical bytes binding workspace skill approval to workspace."""
+    return _WS_SKILL_SIG_DOMAIN + canonical_json_bytes({
+        "skill_id": skill_id,
+        "sha256": sha256,
+        "workspace_root": normalize_path(str(workspace_root)),
+        "approved_by": approved_by,
+    })
+
+
+def sign_workspace_skill_approval(
+    skill_id: str,
+    sha256: str,
+    workspace_root: Path | str,
+    approved_by: str,
+) -> tuple[str, str]:
+    """Sign an approved workspace skill binding `(skill_id, sha256, workspace, approver)`."""
+    signing_bytes = canonical_ws_skill_signing_bytes(skill_id, sha256, workspace_root, approved_by)
+    if ext_cmd := os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip():
+        return _invoke_external_signer(ext_cmd, signing_bytes)
+    kp = ensure_operator_key()
+    return kp.key_id, kp.sign(signing_bytes).hex()
+
+
+def verify_workspace_skill_row(
+    row: Mapping[str, Any] | sqlite3.Row,
+    workspace_root: Path | str,
+    *,
+    operator_public_keys: tuple[tuple[str, str], ...] | None = None,
+) -> bool:
+    """Verify Ed25519 operator signature in `metadata_json` of an approved workspace skill row."""
+    from raildeck.kernel.ed25519 import verify_signature
+
+    try:
+        meta_raw = row["metadata_json"]
+        meta = json.loads(str(meta_raw)) if isinstance(meta_raw, str) else {}
+        if not isinstance(meta, dict):
+            return False
+        row_key_id = meta.get("operator_key_id")
+        sig_hex = meta.get("operator_sig_hex")
+        skill_id = str(row["skill_id"])
+        sha256 = str(row["sha256"])
+        approved_by = str(row["approved_by"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+    if (
+        not isinstance(row_key_id, str)
+        or not row_key_id
+        or not isinstance(sig_hex, str)
+        or not sig_hex
+    ):
+        return False
+    candidates = operator_public_keys
+    if candidates is None:
+        loaded = load_operator_public_key()
+        candidates = (loaded,) if loaded is not None else ()
+    matched_pub = next(
+        (pub for kid, pub in candidates if hmac.compare_digest(kid, row_key_id)), None
+    )
+    if matched_pub is None:
+        return False
+    try:
+        sig_bytes = bytes.fromhex(sig_hex)
+        payload = canonical_ws_skill_signing_bytes(skill_id, sha256, workspace_root, approved_by)
+    except (ValueError, OSError):
+        return False
+    return verify_signature(matched_pub, payload, sig_bytes)
 
 
 def _is_approval_unexpired(raw_expires: object, now: datetime) -> bool:
