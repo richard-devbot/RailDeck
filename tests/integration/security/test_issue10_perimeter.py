@@ -78,7 +78,11 @@ def test_item1_fast_path_rejects_tilde_and_nul_byte_paths(tmp_path: Path) -> Non
     ws.mkdir()
     (ws / "hello.txt").write_text("hi\n", encoding="utf-8")
 
-    env = dict(os.environ) | {"HOME": str(fake_home), "RDK_HOME": str(tmp_path / "rdk_home")}
+    env = dict(os.environ) | {
+        "HOME": str(fake_home),
+        "USERPROFILE": str(fake_home),
+        "RDK_HOME": str(tmp_path / "rdk_home"),
+    }
 
     # Tilde path Read -> must delegate out of fast_path and DENY with PATH_OUT_OF_SCOPE.
     tilde_payload: dict[str, Any] = {
