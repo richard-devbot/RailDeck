@@ -374,7 +374,7 @@ def test_legacy_rstack_guards_default_path_idempotency_and_special_uri_chars(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Legacy importer blocks kernel.sqlite3/kernel.db, isolates default path, and is idempotent."""
-    repo = tmp_path / "repo#1?q%20test"
+    repo = tmp_path / ("repo#1_q%20test" if os.name == "nt" else "repo#1?q%20test")
     rstack = _make_clean_rstack(repo)
 
     # 1. Refuses BOTH kernel.sqlite3 AND kernel.db!

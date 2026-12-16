@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,7 @@ from raildeck.kernel import (
 )
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.drift import TraceabilityDriftScanner
+from raildeck.kernel.os_compat import set_readonly_file, set_writable_for_replace
 from raildeck.runtime.notifications import (
     DiscordWebhookChannel,
     EmailWebhookChannel,
@@ -178,9 +178,9 @@ async def test_drift_scanner_detects_tamper_dor_approvals_and_clears_dor_via_hub
 
         # 2. Tamper with the 0400 evidence blob on disk -> critical evidence_integrity finding!
         blob = evidence.blob_path(ev_id)
-        os.chmod(blob, 0o600)
+        set_writable_for_replace(blob)
         blob.write_bytes(b"TAMPERED-BYTES")
-        os.chmod(blob, 0o400)
+        set_readonly_file(blob)
 
         # 3. Record a rejected gate and an expired approval -> approval_integrity findings!
         now = utc_now()
@@ -782,9 +782,9 @@ def test_drift_scanner_wave_c2_builder_sod_digest_zero_attempt_and_unscoped_evid
             )
         )
         blob = evidence.blob_path(unscoped_id)
-        os.chmod(blob, 0o600)
+        set_writable_for_replace(blob)
         blob.write_bytes(b"CORRUPTED-UNSCOPED")
-        os.chmod(blob, 0o400)
+        set_readonly_file(blob)
 
         report = TraceabilityDriftScanner(db, evidence).scan(run_id)
         assert report.clean is False

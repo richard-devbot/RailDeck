@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -33,6 +32,7 @@ from raildeck.kernel.db import KernelDatabase, dt_to_iso
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.inbox import InboxStore
+from raildeck.kernel.os_compat import set_writable_for_replace
 from raildeck.kernel.outbox import OutboxStore
 from raildeck.kernel.tasks import LeaseFence, TaskStore, ValidationOutcomeInput
 from raildeck.playbooks.loader import CANONICAL_STAGE_IDS, RubricAccessError, load_stage_rubric
@@ -320,7 +320,7 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
 
         # Tampered sealed blob -> FAIL + block!
         blob = evidence.blob_path(ev_id)
-        os.chmod(blob, 0o600)
+        set_writable_for_replace(blob)
         blob.write_bytes(b"tampered-bytes")
         tampered = await runner.validate(
             StageValidationInput(

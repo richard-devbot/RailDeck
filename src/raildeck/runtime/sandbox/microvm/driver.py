@@ -25,7 +25,10 @@ _NESTED_SEATBELT_MARKER = "sandbox_apply: Operation not permitted"
 _BWRAP_USERNS_MARKERS: tuple[str, ...] = (
     "setting up uid map",
     "Creating new namespace failed",
+    "No permissions to creating new namespace",
     "No permissions to create a new namespace",
+    "new namespace",
+    "user namespaces",
     "loopback:",
     "Failed RTM_NEWADDR",
     "Can't mount",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -240,7 +241,7 @@ def test_outboxless_approval_fallback_respects_timestamps() -> None:
 
 
 def test_workspace_path_with_hash_and_question_mark_opens_read_only_sqlite(tmp_path: Path) -> None:
-    tricky_ws = tmp_path / "proj#hash?query"
+    tricky_ws = tmp_path / ("proj#hash_query" if os.name == "nt" else "proj#hash?query")
     tricky_ws.mkdir()
     db_path = tricky_ws / ".raildeck" / "kernel.sqlite3"
     with KernelDatabase(db_path) as db:

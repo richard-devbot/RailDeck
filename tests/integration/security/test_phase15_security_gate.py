@@ -642,7 +642,7 @@ def test_p0_8_day1_adopt_cow_venv_and_rstack_reimport_safe(
 
     first = import_rstack_directory(rstack)
     second = import_rstack_directory(rstack)
-    assert first.db_path.endswith(".raildeck/legacy/rstack.db")
+    assert Path(first.db_path).as_posix().endswith(".raildeck/legacy/rstack.db")
     assert first.runs_imported == 1
     assert second.runs_imported == 1
 

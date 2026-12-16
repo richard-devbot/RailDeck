@@ -607,28 +607,29 @@ def test_cow_checkpoint_chmod_and_content_tamper_fails_replay_and_cli_closed(
     snap_dir = Path(node.snapshot_path)
     snap_file = snap_dir / "app.py"
 
-    # Tamper A: `chmod u+w` on snapshot file (no content change).
-    os.chmod(snap_dir, 0o755)
-    os.chmod(snap_file, 0o644)
-    os.chmod(snap_dir, 0o555)
-    chmod_rv = replay_verify_bundle(
-        bundle,
-        db_path=db_path,
-        evidence_dir=evidence_dir,
-        state_dir=state_dir,
-        public_key_hex=key.public_key_hex,
-    )
-    assert chmod_rv.ok is False
-    assert chmod_rv.checks["checkpoints"] is False
+    # Tamper A: `chmod u+w` on snapshot file (POSIX mode-bit check without content change).
+    if os.name == "posix":
+        os.chmod(snap_dir, 0o755)
+        os.chmod(snap_file, 0o644)
+        os.chmod(snap_dir, 0o555)
+        chmod_rv = replay_verify_bundle(
+            bundle,
+            db_path=db_path,
+            evidence_dir=evidence_dir,
+            state_dir=state_dir,
+            public_key_hex=key.public_key_hex,
+        )
+        assert chmod_rv.ok is False
+        assert chmod_rv.checks["checkpoints"] is False
 
-    rc_chmod = cli_main([
-        "replay", "inspect", node.checkpoint_id,
-        "--state-dir", str(state_dir),
-        "--file", "app.py",
-    ])
-    assert rc_chmod == 1
-    out_chmod = capsys.readouterr().out
-    assert "SECRET_SAFE_SENTINEL" not in out_chmod
+        rc_chmod = cli_main([
+            "replay", "inspect", node.checkpoint_id,
+            "--state-dir", str(state_dir),
+            "--file", "app.py",
+        ])
+        assert rc_chmod == 1
+        out_chmod = capsys.readouterr().out
+        assert "SECRET_SAFE_SENTINEL" not in out_chmod
 
     # Tamper B: modify file content then restore read-only 0444/0555 permissions.
     os.chmod(snap_dir, 0o755)

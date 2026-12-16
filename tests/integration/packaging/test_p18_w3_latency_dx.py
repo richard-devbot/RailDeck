@@ -145,9 +145,10 @@ def test_rdk_hook_fast_path_cold_start_under_80ms_and_zero_pydantic(tmp_path: Pa
             times_ms.append(elapsed)
         times_ms.sort()
         median_ms = times_ms[3]
-        assert median_ms < 50.0, (
-            f"rdk-hook {label} median {median_ms:.1f} ms exceeded 50 ms CI safety budget "
-            f"(runs={times_ms})"
+        budget_ms = 80.0 if os.name == "nt" else 50.0
+        assert median_ms < budget_ms, (
+            f"rdk-hook {label} median {median_ms:.1f} ms exceeded {budget_ms:.0f} ms CI safety "
+            f"budget (runs={times_ms})"
         )
 
     # Assert ZERO pydantic & filelock imports across ALL hook invocations WITH kernel + okf DBs!
@@ -545,6 +546,7 @@ def test_docker_workspace_mount_windows_short_path_fallback_and_actionable_error
     )
     with (
         patch("raildeck.runtime.validator.os.name", "nt"),
+        patch("raildeck.runtime.validator.ctypes.WinDLL", None, create=True),
         patch("raildeck.runtime.validator.ctypes.windll", fake_windll, create=True),
     ):
         assert _resolve_windows_short_path(win_ws) == short_ws

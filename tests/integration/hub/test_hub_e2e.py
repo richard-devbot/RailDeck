@@ -579,6 +579,10 @@ async def test_hub_optional_studio3d_cutaway_integration(
             sys.modules.pop(mod_name, None)
 
 
+@pytest.mark.skipif(
+    not hasattr(asyncio, "start_unix_server"),
+    reason="Unix domain socket servers are unavailable on Windows",
+)
 async def test_unix_socket_lifecycle_inside_sandbox(tmp_path: Path) -> None:
     """Verify start_unix_server binds, creates 0600 socket, and cleans up on close."""
     hub = HubServer(tmp_path)

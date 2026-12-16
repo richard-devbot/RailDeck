@@ -355,6 +355,7 @@ def test_f7_f22_doctor_requires_hooks_and_remove_preserves_original_bak(
     original_settings = json.dumps({"theme": "dark"}) + "\n"
     hooks_file.write_text(original_settings, encoding="utf-8")
     monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
 
     rep_missing = run_doctor(["claude-code"], deep=True)
     assert not rep_missing.ok

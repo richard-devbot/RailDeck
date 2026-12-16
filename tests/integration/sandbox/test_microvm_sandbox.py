@@ -401,7 +401,7 @@ async def test_live_local_worktree_driver_secret_scrubbing_and_timeout_reap(
         },
     )
     result = await driver.execute(req)
-    assert result.returncode == 0
+    assert result.returncode == 0, f"stderr={result.stderr!r} stdout={result.stdout!r}"
     assert result.timed_out is False
     assert result.effective_tier is IsolationTier.TIER_0_WORKTREE
     assert "ENV_SECRET=MISSING" in result.stdout
@@ -429,8 +429,15 @@ async def test_live_local_worktree_driver_secret_scrubbing_and_timeout_reap(
     assert timeout_res.timed_out is True
     if pid_file.exists():
         grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
-        with pytest.raises(ProcessLookupError):
+        try:
             os.kill(grandchild_pid, 0)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            if os.name != "nt" or getattr(exc, "winerror", None) != 87:
+                raise
+        else:
+            pytest.fail(f"grandchild pid {grandchild_pid} still alive after timeout reap")
 
 
 @pytest.mark.integration
@@ -454,7 +461,7 @@ async def test_live_router_explicit_downgrade_reports_honest_effective_tier(
         req,
         allow_downgrade=True,
     )
-    assert result.returncode == 0
+    assert result.returncode == 0, f"stderr={result.stderr!r} stdout={result.stdout!r}"
     assert "honest-downgrade" in result.stdout
     assert result.requested_tier is IsolationTier.TIER_1_LOCAL_MICROVM
     assert result.effective_tier is IsolationTier.TIER_0_WORKTREE

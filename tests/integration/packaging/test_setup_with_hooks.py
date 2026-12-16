@@ -61,6 +61,10 @@ def _rdk_cmd(*args: str) -> list[str]:
 def _run_rdk(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    if home.drive:
+        env["HOMEDRIVE"] = home.drive
+        env["HOMEPATH"] = str(home)[len(home.drive) :]
     return subprocess.run(_rdk_cmd(*args), capture_output=True, text=True, check=False, env=env)
 
 
