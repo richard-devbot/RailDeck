@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -115,6 +116,22 @@ def build_seatbelt_profile(
     )
 
 
+def _bwrap_bind_root(
+    root: Path, seen: set[str], extras: list[str]
+) -> None:
+    if not root.exists():
+        return
+    resolved = str(root.resolve())
+    logical = os.path.normpath(str(root))
+    for dest in dict.fromkeys((logical, resolved)):
+        if dest == "/" or dest in seen:
+            continue
+        if any(dest.startswith(base + "/") for base in ("/usr", "/bin", "/lib", "/lib64")):
+            continue
+        seen.add(dest)
+        extras.extend(("--ro-bind", resolved, dest))
+
+
 def _extra_bwrap_ro_binds(command: tuple[str, ...], workspace: str) -> list[str]:
     extras: list[str] = []
     if Path("/lib64").exists():
@@ -125,19 +142,22 @@ def _extra_bwrap_ro_binds(command: tuple[str, ...], workspace: str) -> list[str]
     if not cmd0.is_absolute():
         return extras
     seen = {"/usr", "/bin", "/lib", "/lib64", workspace}
-    candidates = [Path(sys.prefix), Path(sys.base_prefix)]
+    candidates: list[Path] = [Path(sys.prefix), Path(sys.base_prefix)]
+    cur = cmd0
+    for _ in range(16):
+        if not cur.exists() and not cur.is_symlink():
+            break
+        candidates.append(cur.parent.parent if cur.parent.name == "bin" else cur.parent)
+        if not cur.is_symlink():
+            break
+        raw_target = os.readlink(cur)
+        target = Path(raw_target)
+        cur = target if target.is_absolute() else (cur.parent / target)
     if cmd0.exists():
-        candidates.append(cmd0.resolve().parent.parent)
+        res = cmd0.resolve()
+        candidates.append(res.parent.parent if res.parent.name == "bin" else res.parent)
     for root in candidates:
-        if not root.exists():
-            continue
-        root_s = str(root.resolve())
-        if root_s == "/" or root_s in seen:
-            continue
-        if any(root_s.startswith(base + "/") for base in ("/usr", "/bin", "/lib", "/lib64")):
-            continue
-        seen.add(root_s)
-        extras.extend(("--ro-bind", root_s, root_s))
+        _bwrap_bind_root(root, seen, extras)
     return extras
 
 
