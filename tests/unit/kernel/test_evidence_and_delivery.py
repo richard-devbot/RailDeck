@@ -25,7 +25,11 @@ from raildeck.kernel.evidence import (
     EvidenceTamperError,
     RetentionCache,
 )
-from raildeck.kernel.os_compat import SecurityPathError
+from raildeck.kernel.os_compat import (
+    SecurityPathError,
+    set_readonly_file,
+    set_writable_for_replace,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -43,11 +47,11 @@ def test_evidence_0400_and_one_byte_tamper_rejection(tmp_path: Path) -> None:
             assert stat.S_IMODE(blob.stat().st_mode) == 0o400
 
         # Flip ONE single byte in the blob -> MUST raise EvidenceTamperError on read!
-        os.chmod(blob, 0o600)
+        set_writable_for_replace(blob)
         corrupted = bytearray(blob.read_bytes())
         corrupted[0] ^= 0x01
         blob.write_bytes(bytes(corrupted))
-        os.chmod(blob, 0o400)
+        set_readonly_file(blob)
 
         with pytest.raises(EvidenceTamperError):
             store.get_bytes(ev_id)

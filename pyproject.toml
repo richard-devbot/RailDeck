@@ -76,6 +76,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/raildeck"]
+exclude = ["src/raildeck/contracts/generated/**"]
 
 [tool.uv.sources]
 raildeck-packs = { path = "packages/packs", editable = true }

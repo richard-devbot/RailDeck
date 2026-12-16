@@ -321,7 +321,8 @@ def test_seatbelt_and_bwrap_builders_are_fail_closed(tmp_path: Path) -> None:
     assert "(deny default)" in ro_profile
     assert "(deny network*)" in ro_profile
     assert '(allow file-write* (literal "/dev/null"))' in ro_profile
-    assert f'(subpath "{tmp_path.resolve()}")' in ro_profile
+    escaped_ws = str(tmp_path.resolve()).replace("\\", "\\\\")
+    assert f'(subpath "{escaped_ws}")' in ro_profile
 
     rw_net_profile = build_seatbelt_profile(
         tmp_path,
@@ -329,7 +330,7 @@ def test_seatbelt_and_bwrap_builders_are_fail_closed(tmp_path: Path) -> None:
         network_enabled=True,
     )
     assert "(allow network*)" in rw_net_profile
-    assert f'(allow file-write* (subpath "{tmp_path.resolve()}")' in rw_net_profile
+    assert f'(allow file-write* (subpath "{escaped_ws}")' in rw_net_profile
 
     req = SandboxRequest(command=("echo", "ok"), workspace_dir=tmp_path, read_only_workspace=True)
     bwrap_argv = build_bwrap_command(req)

@@ -415,8 +415,9 @@ def test_build_bundle_fails_closed_on_tampered_evidence_blob(tmp_path: Path) -> 
     with KernelDatabase(db_path) as db:
         evidence = EvidenceStore(evidence_dir, db=db)
         blob_path = evidence.blob_path(ev_id)
-        if os.name == "posix":
-            os.chmod(blob_path, 0o600)
+        from raildeck.kernel.os_compat import set_writable_for_replace
+
+        set_writable_for_replace(blob_path)
         blob_path.write_bytes(b"corrupted-evidence-bytes")
         with pytest.raises(RuntimeError, match="Tampered evidence"):
             build_flight_recorder_bundle(
@@ -1042,10 +1043,12 @@ def test_six_pillar_replay_verify_detects_all_tamper_modes(tmp_path: Path) -> No
             db=db, evidence=EvidenceStore(ev5, db=db), run_id=rid5, signing_key=kp
         )
 
+    from raildeck.kernel.os_compat import set_writable_for_replace
+
     if os.name == "posix":
         with CheckpointGraph(s5) as g:
             os.chmod(Path(g.get_checkpoint(cp5).snapshot_path) / "app.py", 0o644)
-        os.chmod(blob_path, 0o600)
+    set_writable_for_replace(blob_path)
     blob_path.write_bytes(b"tampered-evidence-bytes")
 
     r5 = replay_verify_bundle(

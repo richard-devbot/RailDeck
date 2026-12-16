@@ -26,8 +26,11 @@ _BWRAP_USERNS_MARKERS: tuple[str, ...] = (
     "setting up uid map",
     "Creating new namespace failed",
     "No permissions to create a new namespace",
-    "bwrap: Operation not permitted",
-    "bwrap: Permission denied",
+    "loopback:",
+    "Failed RTM_NEWADDR",
+    "Can't mount",
+    "Operation not permitted",
+    "Permission denied",
 )
 
 _DOWNGRADE_LADDER: dict[IsolationTier, tuple[IsolationTier, ...]] = {
@@ -109,6 +112,32 @@ def build_seatbelt_profile(
     )
 
 
+def _extra_bwrap_ro_binds(command: tuple[str, ...], workspace: str) -> list[str]:
+    extras: list[str] = []
+    if Path("/lib64").exists():
+        extras.extend(("--ro-bind", "/lib64", "/lib64"))
+    if not command:
+        return extras
+    cmd0 = Path(command[0])
+    if not cmd0.is_absolute():
+        return extras
+    seen = {"/usr", "/bin", "/lib", "/lib64", workspace}
+    candidates = [Path(sys.prefix), Path(sys.base_prefix)]
+    if cmd0.exists():
+        candidates.append(cmd0.resolve().parent.parent)
+    for root in candidates:
+        if not root.exists():
+            continue
+        root_s = str(root.resolve())
+        if root_s == "/" or root_s in seen:
+            continue
+        if any(root_s.startswith(base + "/") for base in ("/usr", "/bin", "/lib", "/lib64")):
+            continue
+        seen.add(root_s)
+        extras.extend(("--ro-bind", root_s, root_s))
+    return extras
+
+
 def build_bwrap_command(
     request: SandboxRequest,
     *,
@@ -118,6 +147,7 @@ def build_bwrap_command(
     workspace = str(Path(request.workspace_dir).resolve())
     bind_flag = "--ro-bind" if request.read_only_workspace else "--bind"
     net_flags = ("--share-net",) if request.network_enabled else ()
+    extra_binds = _extra_bwrap_ro_binds(request.command, workspace)
     return (
         bwrap_binary,
         "--unshare-all",
@@ -133,6 +163,7 @@ def build_bwrap_command(
         "--ro-bind",
         "/lib",
         "/lib",
+        *extra_binds,
         "--proc",
         "/proc",
         "--dev",
@@ -247,8 +278,11 @@ class LocalWorktreeSandboxDriver:
         assert caps.bwrap_path is not None
         argv = build_bwrap_command(request, bwrap_binary=caps.bwrap_path)
         run = await run_scrubbed_argv(argv, request, self._redactor)
-        userns_blocked = run.proc.returncode != 0 and any(
-            marker in run.stderr for marker in _BWRAP_USERNS_MARKERS
+        stderr_lower = run.stderr.lower()
+        userns_blocked = (
+            run.proc.returncode != 0
+            and "bwrap:" in stderr_lower
+            and any(marker.lower() in stderr_lower for marker in _BWRAP_USERNS_MARKERS)
         )
         if not userns_blocked:
             return make_sandbox_result(self.name, self.isolation_tier, run, os_sandbox_applied=True)
