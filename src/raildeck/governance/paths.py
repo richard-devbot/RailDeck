@@ -96,8 +96,7 @@ def _norm_posix_lexical(raw_path: str) -> str:
     """Normalize slashes and collapse dot segments without touching the host filesystem."""
     if not raw_path or "\x00" in raw_path:
         raise ValueError("Path must be non-empty and free of NUL bytes")
-    slash_path = raw_path.replace("\\", "/")
-    expanded = os.path.expanduser(slash_path)
+    expanded = os.path.expanduser(raw_path.replace("\\", "/")).replace("\\", "/").replace("\\", "/")
     drive_match = _WINDOWS_DRIVE_RE.match(expanded)
     if drive_match:
         drive = drive_match.group(1).lower()
@@ -114,6 +113,8 @@ def _resolve_with_symlinks(lexical: str) -> str:
     if _is_windows_drive_path(lexical) and os.name != "nt":
         return lexical
     resolved = os.path.realpath(lexical).replace("\\", "/")
+    if os.name == "nt" and resolved.startswith("//?/"):
+        resolved = "//" + resolved[8:] if resolved[:8].lower() == "//?/unc/" else resolved[4:]
     drive_match = _WINDOWS_DRIVE_RE.match(resolved)
     if drive_match:
         return f"{drive_match.group(1).lower()}:{resolved[2:]}"

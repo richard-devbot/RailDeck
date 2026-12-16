@@ -68,11 +68,31 @@ class SandboxDriver(Protocol):
         """Execute `request` inside the driver's isolation boundary."""
 
 
-def _escape_sbpl_path(path: Path) -> str:
-    raw = str(path.resolve())
+def _runtime_roots_for_executable(cmd0: Path) -> list[Path]:
+    candidates: list[Path] = [Path(sys.prefix), Path(sys.base_prefix)]
+    cur = cmd0
+    for _ in range(16):
+        if not cur.exists() and not cur.is_symlink():
+            break
+        candidates.append(cur.parent.parent if cur.parent.name == "bin" else cur.parent)
+        if not cur.is_symlink():
+            break
+        target = Path(os.readlink(cur))
+        cur = target if target.is_absolute() else (cur.parent / target)
+    if cmd0.exists():
+        res = cmd0.resolve()
+        candidates.append(res.parent.parent if res.parent.name == "bin" else res.parent)
+    return candidates
+
+
+def _escape_sbpl_raw(raw: str) -> str:
     if "\x00" in raw or "\n" in raw or "\r" in raw:
         raise ValueError(f"Unsafe control character in Seatbelt path: {raw!r}")
     return raw.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _escape_sbpl_path(path: Path) -> str:
+    return _escape_sbpl_raw(str(path.resolve()))
 
 
 def build_seatbelt_profile(
@@ -95,9 +115,13 @@ def build_seatbelt_profile(
         ws,
         tmp_root,
     ]
-    py_prefix = _escape_sbpl_path(Path(sys.prefix))
-    if py_prefix not in read_roots:
-        read_roots.append(py_prefix)
+    for py_root in _runtime_roots_for_executable(Path(sys.executable)):
+        if not py_root.exists():
+            continue
+        for raw_p in (os.path.normpath(str(py_root)), str(py_root.resolve())):
+            escaped = _escape_sbpl_raw(raw_p)
+            if escaped not in read_roots:
+                read_roots.append(escaped)
     read_clauses = "\n".join(f'  (subpath "{root}")' for root in read_roots)
     write_clause = (
         '(allow file-write* (literal "/dev/null"))'
@@ -142,21 +166,7 @@ def _extra_bwrap_ro_binds(command: tuple[str, ...], workspace: str) -> list[str]
     if not cmd0.is_absolute():
         return extras
     seen = {"/usr", "/bin", "/lib", "/lib64", workspace}
-    candidates: list[Path] = [Path(sys.prefix), Path(sys.base_prefix)]
-    cur = cmd0
-    for _ in range(16):
-        if not cur.exists() and not cur.is_symlink():
-            break
-        candidates.append(cur.parent.parent if cur.parent.name == "bin" else cur.parent)
-        if not cur.is_symlink():
-            break
-        raw_target = os.readlink(cur)
-        target = Path(raw_target)
-        cur = target if target.is_absolute() else (cur.parent / target)
-    if cmd0.exists():
-        res = cmd0.resolve()
-        candidates.append(res.parent.parent if res.parent.name == "bin" else res.parent)
-    for root in candidates:
+    for root in _runtime_roots_for_executable(cmd0):
         _bwrap_bind_root(root, seen, extras)
     return extras
 

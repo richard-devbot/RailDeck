@@ -434,7 +434,8 @@ async def test_live_local_worktree_driver_secret_scrubbing_and_timeout_reap(
     )
     timeout_res = await driver.execute(timeout_req)
     assert timeout_res.timed_out is True
-    if pid_file.exists():
+    # Linux bwrap uses an isolated PID namespace (--unshare-all), so child PIDs are namespace-local.
+    if pid_file.exists() and not (caps.is_linux and timeout_res.os_sandbox_applied):
         grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
         try:
             os.kill(grandchild_pid, 0)
