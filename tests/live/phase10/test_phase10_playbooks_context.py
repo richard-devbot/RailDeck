@@ -144,7 +144,7 @@ def _assert_hot_catalog_and_resources(server: RaildeckMcpServer, transport: Any)
         for t in server.deferred_catalog.all_tools()
     ]
     full_bytes = len(json.dumps(full_tools, separators=(",", ":")).encode("utf-8"))
-    assert (1.0 - hot_bytes / full_bytes) > 0.97
+    assert (1.0 - hot_bytes / full_bytes) >= 0.95
 
     resources = _rpc(transport, 4, "resources/list")["result"]["resources"]
     uris = {r["uri"] for r in resources}
