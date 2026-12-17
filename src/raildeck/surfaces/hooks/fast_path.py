@@ -48,7 +48,7 @@ _PROTECTED_SUBSTRS = (
     ".raildeck", ".claude", ".cursor", ".codex", ".gemini", ".opencode", ".mcp.json",
     "id_rsa", "id_ed25519", "credentials", "secrets", ".pem", ".key",
     "operator.json", "operator.enc.json", "operator.pub.json",
-    "attestation.json", "trusted_workspaces.json", "rdk_home",
+    "attestation.json", "trusted_workspaces.json", "hook_policy.json", "rdk_home",
 )
 
 
@@ -330,6 +330,17 @@ def _try_fast_lifecycle(
     return _format_passive(key, phase)
 
 
+def _has_custom_hook_policy() -> bool:
+    env_home = os.environ.get("RDK_HOME", "").strip()
+    home = (
+        os.path.expanduser(env_home)
+        if env_home
+        else os.path.join(os.path.expanduser("~"), ".raildeck")
+    )
+    org = os.environ.get("RDK_ORG_POLICY_PATH", "").strip() or "/etc/raildeck/hook_policy.json"
+    return os.path.lexists(os.path.join(home, "hook_policy.json")) or os.path.lexists(org)
+
+
 def try_fast_evaluate(
     harness: str, payload: dict[str, object], *,
     workspace_root: object | None = None, state_dir: object | None = None,
@@ -363,6 +374,7 @@ def try_fast_evaluate(
         tool_name not in _FAST_READ_TOOLS
         or (state_dir is not None and tool_name not in _ZERO_STATE_FAST_READ_TOOLS)
         or os.environ.get("RDK_AUTONOMY_LEVEL", "").strip().lower() not in _VALID_AUTONOMY
+        or _has_custom_hook_policy()
         or not _args_safe_for_fast_read(args, ws_real)
         or not _okf_allows_fast_read(ws_real, tool_name)
     ):

@@ -31,6 +31,8 @@ HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     ".raildeck/config.yaml",
     ".raildeck/trusted_workspaces.json",
     "trusted_workspaces.json",
+    ".raildeck/hook_policy.json",
+    "hook_policy.json",
     ".raildeck/keys",
     ".raildeck/approvals.sqlite3*",
     ".mcp.json",

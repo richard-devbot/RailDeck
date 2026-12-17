@@ -66,7 +66,7 @@ _PROTECTED_SUBSTR_RE = re.compile(
     r"\.config[\\/](?:gh|opencode)(?:[\\/][^\s'\"`<>|;(),]+)?|\.docker[\\/]config\.json|"
     r"\.codeium[\\/]windsurf[\\/]mcp_config\.json|opencode\.jsonc?|\.mcp\.json|"
     r"keys[\\/](?:operator(?:\.(?:enc|pub))?|attestation)\.json|"
-    r"trusted_workspaces\.json|a2a_node_key\.json|"
+    r"trusted_workspaces\.json|hook_policy\.json|a2a_node_key\.json|"
     r"\.claude\.json|\.netrc|\.npmrc|\.pypirc|\.env(?:\.[A-Za-z0-9_.-]+)?)"
     r"(?=$|[\s'\"`<>|;(),:\]}])", re.I,
 )
@@ -75,7 +75,7 @@ _PROTECTED_GLOB_ANCHORS = (
     ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".raildeck", ".claude", ".cursor", ".codex",
     ".gemini", ".opencode", ".claude/settings.json", ".github/workflows",
     ".raildeck/kernel.sqlite3", ".raildeck/trusted_workspaces.json",
-    "trusted_workspaces.json", "opencode.json", "opencode.jsonc",
+    "trusted_workspaces.json", "hook_policy.json", "opencode.json", "opencode.jsonc",
     "keys/operator.json", "keys/operator.enc.json",
     "keys/operator.pub.json", "keys/attestation.json")
 _NETWORK_CLIS = frozenset({
@@ -334,13 +334,20 @@ def _extract_token_paths(tokens: list[str], paths: list[str], seen: set[str]) ->
                 if ("=" in tok and not after_redir) else [tok])
         for c in (_norm_cand(r) for r in raws):
             cf = fold_path_text(c)
-            if c and cf not in {"", ".", "..", "/dev/null"} and not (
+            if not c or cf in {"", ".", "..", "/dev/null"} or (
                 _SCHEME_URL_RE.match(cf) or cf.startswith("file://")
-            ) and (c[0] not in ";&|<>()" if after_redir else (
+            ):
+                continue
+            if (c[0] not in ";&|<>()" if after_redir else (
                 cf.startswith(("~", "/", "./", "../")) or bool(_WIN_DRIVE_RE.match(cf))
                 or "/" in cf or "\\" in cf or (cf.startswith(".") and len(cf) > 1)
             )):
                 _add(paths, seen, c)
+            elif ":" in c and not _WIN_DRIVE_RE.match(cf):
+                rhs = c.split(":", 1)[1]
+                rhs_f = fold_path_text(rhs)
+                if rhs and (rhs_f.startswith(".") or "/" in rhs_f or "\\" in rhs_f):
+                    _add(paths, seen, rhs)
         after_redir = False
 
 
