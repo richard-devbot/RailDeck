@@ -17,14 +17,13 @@ keywords = [
     "mcp-server",
     "governance",
     "policy-broker",
-    "cedar",
     "dsse",
     "in-toto",
     "ai-agents",
     "coding-agents",
 ]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Environment :: Web Environment",
     "Intended Audience :: Developers",

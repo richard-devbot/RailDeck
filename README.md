@@ -16,7 +16,7 @@ Measured on the `2.2.0` release wheel and live repository CI:
 | **Runtime dependencies** | **2** (`pydantic`, `filelock`) · **0** Node runtime · `< 150 ms` CLI cold-start CI budget |
 | **Upfront MCP byte cut** | **95.10%** (`1,283 B` hot vs `26,183 B` full, build-recorded in `mcp_catalog.json`; **5** hot tools + **24** cold tools + JIT `raildeck://playbook/...`, `raildeck://skill/...` & `raildeck://skill/workspace/{id}` resources) |
 | **SDLC & enterprise depth** | **15** canonical SDLC stages · **15** `#483`-isolated validator rubrics · **7** `gstack`/`ECC` Cognitive Lenses · **6** core workflow skills · **8** enterprise practices / **54** canonical pack playbooks · governed `SkillSynthesizer` & `DomainSkillRouter` |
-| **Static & test verification** | **11/11** CI Iron-Law gates (`PB-001`..`PB-014` + CSO Phase-8 across **101** MDs) · deterministic unit & integration suites (agent-task eval benchmarks tracked separately) · **0** vendor telemetry (local-only unless you explicitly configure OTel or a remote LLM/A2A endpoint) |
+| **Static & test verification** | **11/11** CI Iron-Law gates (`PB-001`..`PB-014` + CSO Phase-8 across **101** MDs) · deterministic unit & integration suites (no live-model agent benchmark claimed yet) · **0** vendor telemetry (local-only unless you explicitly configure OTel or a remote LLM/A2A endpoint) |
 
 ---
 
@@ -39,7 +39,7 @@ flowchart LR
         L5["L5 Surfaces: rdk CLI, Hot/Cold MCP, rdk-hook, Zero-Node Hub"]
         L4["L4 Runtime: TaskGroup DAG, Validator, ContextCompiler, Arenas, Sandboxes"]
         L3["L3 Kernel: SQLite STRICT WAL, 0400 EvidenceStore, DSSE Attestations"]
-        L2["L2 Governance: Default-Deny Broker (R6/R8), Cedar, Redactor, python -I"]
+        L2["L2 Governance: Default-Deny Broker (R6/R8), Glob Rules, Redactor, python -I"]
         L1["L1 Contracts: Frozen Pydantic v2 Models, Limits, JSON Schemas"]
         L5 --> L4 --> L3 --> L2 --> L1
     end
@@ -62,12 +62,35 @@ flowchart LR
 
 ---
 
+## Subsystem Maturity
+
+Subsystems marked **Experimental** lack live end-to-end tests against their target runtime and are **excluded from security claims**.
+
+| Subsystem | Maturity | Verification & Scope Notes |
+| :--- | :---: | :--- |
+| **PolicyBroker + Hooks (`rdk-hook`)** | **Beta** | Real E2E hook/broker tests incl. Unicode path firewall, R8 `parent_ceiling`, and read-only/trusted-runner allowlists; policy decision gate (not OS containment under `auto_pilot`). |
+| **DSSE Ledger / Replay (`rdk attest`, `rdk replay`)** | **Beta** | Real Ed25519 DSSE signing, passphrase/`ssh-keygen -Y` user-presence custody, offline 6-pillar `replay-verify`, and CoW checkpoints. |
+| **MCP Hot/Cold Server (`rdk mcp`)** | **Stable** | Real stdio + loopback Streamable HTTP E2E tests with Bearer role tokens, 5 hot / 24 cold tools, 32 KiB budget, and `#483` rubric isolation. |
+| **ContextCompiler** | **Stable** | Real SQLite + `0400` `EvidenceStore` + OKF FTS5 + `#483` anti-leak isolation + progressive compaction E2E tests. |
+| **15 SDLC Stages (`rdk run`)** | **Beta** | Real DAG, DoR, SoD `G2`/`G3`, git-diff & fail-dominant verdict E2E; headless external harness drivers and per-stage executable checks beyond `07-code`/`08-testing` are roadmap items. |
+| **Packs (`raildeck[packs]`)** | **Stable** | SHA-256 verified playbook & catalog package checked by CI `PB-001`..`PB-014` and SPDX gates across 101 MDs. |
+| **SkillSynthesizer (`rdk skill`)** | **Beta** | Real SQLite + disk propose/lint/TOCTOU/human-approve/MCP-route integration tests. |
+| **Arenas (`rdk race`)** | **Beta** | Real git worktree, pytest, AST mutation oracle, and DSSE bundle E2E; contenders are deterministic callables in CI and Tier-1/2 sandbox wiring is pending. |
+| **A2A Federation** | **Beta** | Loopback multi-Hub Ed25519 Agent Card + JSON-RPC 2.0 + merged DSSE E2E; no live multi-host network/TLS federation E2E yet. |
+| **Computer Use** | **Experimental** | Simulated desktop & socketpair CDP tests only (no live Chromium/OS desktop E2E); **excluded from security claims**. |
+| **Command Deck (`rdk deck`)** | **Beta** | Real HTTP/WS server E2E (auth, CSRF, CSP, XSS escaping, SSE/WS steering) + `node --check` on Hub JS; no headless browser DOM E2E yet. |
+| **Studio3D (`raildeck[studio3d]`)** | **Experimental** | HTML/JSON/JS syntax & GLB manifest tests only (no headless browser WebGL2 E2E); **excluded from security claims**. |
+| **`.rstack` Importer (`rdk import rstack`)** | **Beta** | Real CLI + isolated `live=0` SQLite shadow-audit E2E on synthetic fixtures; no production `.rstack` migration corpus test yet. |
+| **Sandbox Backends (`SandboxRouter`, MicroVM, Docker)** | **Experimental** | Single CI Docker `alpine` UID test + mock microVM command-builder tests; `SandboxRouter` is not yet wired into `PipelineDriver` and no live microVM/WASI E2E exists; **excluded from security claims**. |
+
+---
+
 ## Why Raildeck Stands Out
 
 | Capability | How Raildeck Implements It |
 | :--- | :--- |
-| **Responsible Default-Deny (`R6`/`R8`) & Cedar Crystallizer** | Every side effect passes through `broker.decide()`. Unknown tools deny fail-closed (`R6`), scopes never widen (`R8`), host-critical paths stay blocked (`HOST_PROTECTED`), approved operator patterns crystallize into Cedar policies, and `governance.extensions` provides a `python -I` subprocess helper for future out-of-process extensions. |
-| **Cryptographic Ed25519 DSSE Flight Recorder** | Runs emit RFC 8032 Ed25519-signed DSSE / in-toto attestations (`rdk attest export` / `verify`) backed by an append-only `0400` SHA-256 `EvidenceStore` with `fsync` before SQLite commit. |
+| **Responsible Default-Deny (`R6`/`R8`) & Glob-Based Deny Rules** | Every side effect passes through `broker.decide()`. Unknown tools deny fail-closed (`R6`), scopes never widen (`R8`), host-critical paths stay blocked (`HOST_PROTECTED`), approved operator patterns crystallize into deterministic **glob-based deny rules** (validated `forbid(...)` syntax serialized for auditability, matched on tool/role/path-glob/host-glob — not a Cedar policy engine), and `governance.extensions` provides a `python -I` subprocess helper for future out-of-process extensions. |
+| **Cryptographic Ed25519 DSSE Flight Recorder** | Runs emit RFC 8032 Ed25519-signed DSSE / in-toto attestations (`rdk attest export` / `verify`) with user-presence operator key custody (passphrase-encrypted `/dev/tty` key or `ssh-keygen -Y` via `RDK_OPERATOR_SIGNER_CMD`), backed by an append-only `0400` SHA-256 `EvidenceStore` with `fsync` before SQLite commit. |
 | **Context Management & Progressive Compaction** | `ContextCompiler` routes playbooks and `DomainSkillRouter` skills in Tier-2/Tier-1/URI stages, enforces a 32 KiB delivery budget with `0400` `EvidenceRef` pointers, and isolates `#483` validator rubrics from builder sessions. |
 | **Self-Hardening `/goal` Loop** | `rdk goal verify` evaluates deterministic outer-loop predicates and emits sealed receipts; `SelfHardeningLoop` records lessons and policy proposals with `auto_enforced=False` so humans approve every policy change. |
 | **Honest Metering & Offline Entitlements** | Separates `human_wait_ms` from `agent_exec_ms` and `infra_retry_count` from `content_attempt_count`, records unpriced events explicitly (`unpriced != $0.00`), and verifies Ed25519 entitlements offline (`rdk meter`). |
@@ -83,10 +106,12 @@ Requires **Python 3.12+** (Linux, macOS, or Windows).
 
 ### 1. Install
 
+Install directly from GitHub today (PyPI publication pending):
+
 ```bash
-pip install raildeck
+pip install "git+https://github.com/richard-devbot/RailDeck.git"
 # Or install as an isolated CLI tool with uv:
-uv tool install raildeck
+uv tool install "git+https://github.com/richard-devbot/RailDeck.git"
 # Or inspect the POSIX-safe truncation-guarded installer before running:
 /bin/sh ./install.sh --dry-run
 ```
@@ -166,7 +191,9 @@ rdk deck
 ### 8. Optional Packs & Studio 3D Local GLB Import (Option A)
 
 ```bash
-pip install "raildeck[packs,studio3d]"
+# Install optional extras from source (PyPI publication pending):
+pip install "git+https://github.com/richard-devbot/RailDeck.git#subdirectory=packages/packs"
+pip install "git+https://github.com/richard-devbot/RailDeck.git#subdirectory=packages/studio3d"
 
 # Import local .glb assets into ~/.raildeck/studio3d/assets (SHA-256 verified, 0 B in wheels)
 rdk studio3d assets import /path/to/glbs

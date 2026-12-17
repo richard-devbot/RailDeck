@@ -1,4 +1,4 @@
-"""Hatchling wheel build hook: strip class/fn docstrings (keep module __doc__) & deflate L9."""
+"""Hatchling wheel build hook: strip class/fn docstrings, compact JS (W1b), & deflate L9."""
 
 from __future__ import annotations
 
@@ -16,6 +16,11 @@ from typing import Any
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 _DOC_OWNER_NODES = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+_JS_REGEX_PREV_CHARS = frozenset("=([{,;:!?&|^+-*%<>~\n")
+_JS_REGEX_PREV_WORDS = frozenset({
+    "return", "case", "throw", "in", "of", "typeof", "void", "delete",
+    "new", "else", "do", "yield", "await",
+})
 
 
 def _docstring_node(node: ast.AST) -> ast.Expr | None:
@@ -82,6 +87,148 @@ def strip_non_module_docstrings(raw: bytes, filename: str) -> bytes:
     return cleaned.encode("utf-8")
 
 
+def _scan_js_quoted(src: str, start: int, quote: str) -> int:
+    i, n = start + 1, len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return n
+
+
+def _scan_js_braces(src: str, start: int) -> int:
+    i, n, depth = start, len(src), 1
+    while i < n and depth > 0:
+        ch = src[i]
+        if ch in ("'", '"'):
+            i = _scan_js_quoted(src, i, ch)
+        elif ch == "`":
+            i = _scan_js_template(src, i)
+        elif ch == "{":
+            depth += 1
+            i += 1
+        elif ch == "}":
+            depth -= 1
+            i += 1
+        else:
+            i += 1
+    return i
+
+
+def _scan_js_template(src: str, start: int) -> int:
+    i, n = start + 1, len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "`":
+            return i + 1
+        if ch == "$" and i + 1 < n and src[i + 1] == "{":
+            i = _scan_js_braces(src, i + 2)
+            continue
+        i += 1
+    return n
+
+
+def _scan_js_regex(src: str, start: int) -> int:
+    i, n, in_class = start + 1, len(src), False
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and src[i].isalpha():
+                i += 1
+            return i
+        elif ch == "\n":
+            return start + 1
+        i += 1
+    return n
+
+
+def _can_start_regex(out: list[str]) -> bool:
+    tail = "".join(out[-32:]).rstrip(" \t\r")
+    if not tail or tail[-1] in _JS_REGEX_PREV_CHARS:
+        return True
+    j = len(tail)
+    while j > 0 and (tail[j - 1].isalnum() or tail[j - 1] in "_$"):
+        j -= 1
+    return tail[j:] in _JS_REGEX_PREV_WORDS
+
+
+def _consume_js_slash(src: str, i: int, out: list[str], at_line_start: bool) -> tuple[int, bool]:
+    n = len(src)
+    nxt = src[i + 1] if i + 1 < n else ""
+    if nxt == "/":
+        nl = src.find("\n", i + 2)
+        return (n if nl == -1 else nl), at_line_start
+    if nxt == "*":
+        end = src.find("*/", i + 2)
+        if end == -1:
+            return n, at_line_start
+        if not at_line_start:
+            out.append("\n" if "\n" in src[i + 2 : end] else " ")
+            return end + 2, "\n" in src[i + 2 : end]
+        return end + 2, True
+    if _can_start_regex(out):
+        end = _scan_js_regex(src, i)
+        out.append(src[i:end])
+        return end, False
+    out.append("/")
+    return i + 1, False
+
+
+def _flush_js_newline(out: list[str]) -> None:
+    while out and out[-1] in (" ", "\t", "\r"):
+        out.pop()
+    if out and out[-1] != "\n":
+        out.append("\n")
+
+
+def compact_js(raw: bytes) -> bytes:
+    """Strip JS comments and leading/trailing line indentation while preserving literals (W1b)."""
+    try:
+        src = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    out: list[str] = []
+    i, n, at_line_start = 0, len(src), True
+    while i < n:
+        ch = src[i]
+        if at_line_start and ch in (" ", "\t", "\r"):
+            i += 1
+        elif ch == "\n":
+            _flush_js_newline(out)
+            at_line_start = True
+            i += 1
+        elif ch in ("'", '"'):
+            end = _scan_js_quoted(src, i, ch)
+            out.append(src[i:end])
+            at_line_start, i = False, end
+        elif ch == "`":
+            end = _scan_js_template(src, i)
+            out.append(src[i:end])
+            at_line_start, i = False, end
+        elif ch == "/":
+            i, at_line_start = _consume_js_slash(src, i, out, at_line_start)
+        else:
+            out.append(ch)
+            at_line_start, i = False, i + 1
+    _flush_js_newline(out)
+    return "".join(out).encode("utf-8")
+
+
 def _record_row(name: str, data: bytes) -> tuple[str, str, str]:
     digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
     return (name, f"sha256={digest}", str(len(data)))
@@ -114,6 +261,8 @@ def optimize_wheel(wheel_path: Path) -> None:
             data = src_zip.read(info.filename)
             if info.filename.endswith(".py"):
                 data = strip_non_module_docstrings(data, info.filename)
+            elif info.filename.endswith(".js"):
+                data = compact_js(data)
             entries.append((_clone_zip_info(info), data))
     if record_info is None:
         raise RuntimeError(f"Missing .dist-info/RECORD in wheel: {wheel_path}")
@@ -140,7 +289,7 @@ def optimize_wheel(wheel_path: Path) -> None:
 
 
 class CustomBuildHook(BuildHookInterface[Any]):
-    """Finalize built wheels with W1a+W1c compression while keeping repo source untouched."""
+    """Finalize built wheels with W1a+W1b+W1c compression while keeping repo source untouched."""
 
     def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:
         if self.target_name != "wheel":
