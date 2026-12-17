@@ -47,7 +47,8 @@ _PROTECTED_SUBSTRS = (
     ".env", ".git", ".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc",
     ".raildeck", ".claude", ".cursor", ".codex", ".gemini", ".opencode", ".mcp.json",
     "id_rsa", "id_ed25519", "credentials", "secrets", ".pem", ".key",
-    "operator.json", "trusted_workspaces.json", "rdk_home",
+    "operator.json", "operator.enc.json", "operator.pub.json",
+    "attestation.json", "trusted_workspaces.json", "rdk_home",
 )
 
 

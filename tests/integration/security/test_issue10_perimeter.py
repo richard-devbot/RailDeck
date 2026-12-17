@@ -450,15 +450,30 @@ def test_item6_trust_posix_mode_checks_reject_permissive_files_and_dirs(
     assert get_trusted_workspace(ws) is not None
     assert load_operator_public_key() is not None
 
-    # 1. Group/world-readable operator.json (0o640 / 0o644) -> rejected!
-    key_file = operator_key_path(rdk_home)
-    os.chmod(key_file, 0o644)
+    # 1. Group/world-readable operator.enc.json or legacy operator.json (0o644) -> rejected!
+    from raildeck.kernel.operator_custody import init_encrypted_operator_key
+
+    # Remove pinned pub so init_encrypted_operator_key creates fresh encrypted + pub pair.
+    (rdk_home / "keys" / "operator.pub.json").unlink(missing_ok=True)
+    enc_res = init_encrypted_operator_key(home=rdk_home, passphrase="mode-check-pass")
+    os.chmod(enc_res.enc_path, 0o644)
     try:
         assert load_operator_public_key() is None
         with pytest.raises(PermissionError, match="permissive operator key"):
             ensure_operator_key()
     finally:
-        os.chmod(key_file, 0o600)
+        os.chmod(enc_res.enc_path, 0o600)
+    assert load_operator_public_key() is not None
+
+    legacy_key = operator_key_path(rdk_home)
+    legacy_key.write_text('{"alg":"ed25519"}\n', encoding="utf-8")
+    os.chmod(legacy_key, 0o644)
+    try:
+        assert load_operator_public_key() is None
+        with pytest.raises(PermissionError, match="permissive operator key"):
+            ensure_operator_key()
+    finally:
+        legacy_key.unlink(missing_ok=True)
     assert load_operator_public_key() is not None
 
     # 2. Group/world-writable trusted_workspaces.json (0o664) -> fail-closed!

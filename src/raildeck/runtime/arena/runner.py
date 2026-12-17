@@ -44,7 +44,7 @@ from raildeck.kernel.attestation import (
     verify_flight_recorder_bundle,
 )
 from raildeck.kernel.db import dt_to_iso
-from raildeck.kernel.ed25519 import load_or_create_operator_key
+from raildeck.kernel.ed25519 import load_or_create_attestation_key
 from raildeck.kernel.os_compat import atomic_write_bytes
 from raildeck.runtime.arena.worktree import ArenaPatch, ArenaWorkspaceManager, ArenaWorktree
 from raildeck.runtime.mutation_oracle import (
@@ -371,7 +371,7 @@ def _record_kernel_promotion(
     key = (
         handles.signing_key
         if handles.signing_key is not None
-        else load_or_create_operator_key()
+        else load_or_create_attestation_key()
     )
     bundle = build_flight_recorder_bundle(
         db=handles.db, evidence=handles.evidence, run_id=config.run_id, signing_key=key,

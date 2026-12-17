@@ -68,7 +68,6 @@ from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.delivery import DeliveryBudgeter
 from raildeck.kernel.ed25519 import (
     Ed25519KeyPair,
-    default_operator_key_path,
     load_or_create_operator_key,
     verify_signature,
 )
@@ -193,10 +192,14 @@ async def test_pipeline_driver_export_deterministic_and_6_pillar_replay_verify_c
     assert rc1 == 0
     _ = capsys.readouterr()
 
-    # Persisted operator key was automatically created under RDK_HOME/keys/operator.json.
-    op_key_path = default_operator_key_path()
-    assert op_key_path == rdk_home.resolve() / "keys" / "operator.json"
-    assert op_key_path.is_file()
+    # Persisted attestation key was automatically created under RDK_HOME/keys/attestation.json
+    # (isolated from human-presence operator approval custody).
+    from raildeck.kernel.ed25519 import default_attestation_key_path
+
+    att_key_path = default_attestation_key_path()
+    assert att_key_path == rdk_home.resolve() / "keys" / "attestation.json"
+    assert att_key_path.is_file()
+    assert not (rdk_home.resolve() / "keys" / "operator.json").exists()
 
     # Re-export MUST produce byte-identical statementDigest (deterministic generated_at + key).
     rc2 = cli_main([

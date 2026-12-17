@@ -48,6 +48,7 @@ HOST_GOVERNANCE_PATTERNS: tuple[str, ...] = (
     "opencode.json",
     "opencode.jsonc",
     ".codeium/windsurf/mcp_config.json",
+    "keys/operator.pub.json",
 )
 
 # Host credential stores and secret-bearing configs (blocked even on READ unless signed approval).
@@ -66,6 +67,8 @@ HOST_CREDENTIAL_PATTERNS: tuple[str, ...] = (
     ".raildeck/a2a_node_key.json",
     ".raildeck/keys",
     "keys/operator.json",
+    "keys/operator.enc.json",
+    "keys/attestation.json",
     ".env",
     ".env.*",
 )

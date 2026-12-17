@@ -65,7 +65,8 @@ _PROTECTED_SUBSTR_RE = re.compile(
     r"[A-Za-z0-9_.-]*|\.codex[\\/](?:config\.toml|hooks\.json)|\.cursor[\\/](?:mcp|hooks)\.json|"
     r"\.config[\\/](?:gh|opencode)(?:[\\/][^\s'\"`<>|;(),]+)?|\.docker[\\/]config\.json|"
     r"\.codeium[\\/]windsurf[\\/]mcp_config\.json|opencode\.jsonc?|\.mcp\.json|"
-    r"keys[\\/]operator\.json|trusted_workspaces\.json|a2a_node_key\.json|"
+    r"keys[\\/](?:operator(?:\.(?:enc|pub))?|attestation)\.json|"
+    r"trusted_workspaces\.json|a2a_node_key\.json|"
     r"\.claude\.json|\.netrc|\.npmrc|\.pypirc|\.env(?:\.[A-Za-z0-9_.-]+)?)"
     r"(?=$|[\s'\"`<>|;(),:\]}])", re.I,
 )
@@ -74,7 +75,9 @@ _PROTECTED_GLOB_ANCHORS = (
     ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".raildeck", ".claude", ".cursor", ".codex",
     ".gemini", ".opencode", ".claude/settings.json", ".github/workflows",
     ".raildeck/kernel.sqlite3", ".raildeck/trusted_workspaces.json",
-    "trusted_workspaces.json", "opencode.json", "opencode.jsonc", "keys/operator.json")
+    "trusted_workspaces.json", "opencode.json", "opencode.jsonc",
+    "keys/operator.json", "keys/operator.enc.json",
+    "keys/operator.pub.json", "keys/attestation.json")
 _NETWORK_CLIS = frozenset({
     "curl", "wget", "http", "xh", "nc", "ncat", "netcat", "ssh", "scp", "rsync", "ftp", "sftp",
     "telnet", "dig", "nslookup", "host", "openssl", "socat"})
@@ -113,7 +116,8 @@ _INTERP_PRIMITIVES = (
     "codecs.decode", "buffer.from", "atob(", "read_text(", "read_bytes(", "urllib.request",
     "http.client", "os.system(", "os.popen(", "io.fileio", "fileio(", "socket.", "import socket",
     "from socket", "os.open(", "subprocess.", "ctypes", "importlib", "getattr(", "linecache",
-    "raildeck.surfaces.cli", "raildeck.kernel.trust", "operator.json")
+    "raildeck.surfaces.cli", "raildeck.kernel.trust",
+    "operator.json", "operator.enc.json", "operator.pub.json")
 _GOV_SUB = frozenset({
     ("skill", "approve"), ("skill", "reject"),
     ("principal", "add"), ("principal", "register"), ("principal", "deactivate"),

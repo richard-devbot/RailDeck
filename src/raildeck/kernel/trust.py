@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import os
 import sqlite3
-import stat
 from collections.abc import Mapping
 from contextlib import closing, suppress
 from datetime import UTC, datetime
@@ -17,6 +15,31 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from raildeck.contracts._canonical import canonical_json_bytes, utc_now
 from raildeck.contracts._enums import AutonomyLevel
 from raildeck.governance.paths import normalize_path
+from raildeck.kernel.operator_custody import (
+    OperatorCustodyError,
+    _decrypt_seed_record,
+    _read_tty_passphrase,
+    authorize_trust_grant,
+    legacy_operator_key_path,
+    load_public_key_from_home,
+    operator_enc_path,
+    operator_pub_path,
+    require_human_presence_signer,
+    sign_operator_payload,
+    verify_operator_signature,
+)
+from raildeck.kernel.operator_custody import (
+    atomic_write_json_fast as _atomic_write_json_fast,
+)
+from raildeck.kernel.operator_custody import (
+    check_home_chain as _check_home_chain,
+)
+from raildeck.kernel.operator_custody import (
+    read_checked_json_dict as _read_checked_json_dict,
+)
+from raildeck.kernel.operator_custody import (
+    reject_symlink_or_foreign_owner_fast as _reject_symlink_or_foreign_owner_fast,
+)
 
 if TYPE_CHECKING:
     from raildeck.kernel.ed25519 import Ed25519KeyPair
@@ -62,46 +85,6 @@ class AutonomyResolution(NamedTuple):
     ignored_repo_config: AutonomyLevel | None = None
 
 
-def _reject_symlink_or_foreign_owner_fast(path: Path) -> None:
-    if os.path.islink(path):
-        raise PermissionError(f"Refusing symlinked trust path: {path}")
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return
-    if stat.S_ISLNK(st.st_mode):
-        raise PermissionError(f"Refusing symlinked trust path: {path}")
-    if os.name != "posix":
-        return
-    if st.st_uid != os.geteuid():
-        raise PermissionError(f"Refusing foreign-owned trust path {path} (uid={st.st_uid})")
-    is_reg, is_dir = stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode)
-    if is_reg and path.name == "operator.json" and path.parent.name == "keys":
-        if st.st_mode & 0o077:
-            raise PermissionError(
-                f"Refusing overly permissive operator key {path} "
-                f"(mode={stat.S_IMODE(st.st_mode):04o})"
-            )
-    elif (is_reg or is_dir) and (st.st_mode & 0o022):
-        raise PermissionError(
-            f"Refusing group/world-writable trust path {path} "
-            f"(mode={stat.S_IMODE(st.st_mode):04o})"
-        )
-
-
-def _check_home_chain(home: Path, target: Path) -> None:
-    _reject_symlink_or_foreign_owner_fast(home)
-    try:
-        rel_parts = target.relative_to(home).parts
-    except ValueError:
-        _reject_symlink_or_foreign_owner_fast(target)
-        return
-    cursor = home
-    for part in rel_parts:
-        cursor = cursor / part
-        _reject_symlink_or_foreign_owner_fast(cursor)
-
-
 def resolve_raildeck_home() -> Path:
     """Resolve `~/.raildeck/` or `RDK_HOME` while rejecting a symlinked root leaf."""
     env_home = os.environ.get("RDK_HOME", "").strip()
@@ -115,47 +98,7 @@ def trusted_workspaces_path(home: Path | None = None) -> Path:
 
 
 def operator_key_path(home: Path | None = None) -> Path:
-    return (resolve_raildeck_home() if home is None else home) / "keys" / "operator.json"
-
-
-def _ensure_private_dir_fast(path: Path) -> None:
-    _reject_symlink_or_foreign_owner_fast(path)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _reject_symlink_or_foreign_owner_fast(path)
-    if os.name == "posix":
-        os.chmod(path, 0o700)
-
-
-def _atomic_write_json_fast(home: Path, target: Path, payload: Mapping[str, Any]) -> None:
-    _ensure_private_dir_fast(home)
-    if target.parent != home:
-        _ensure_private_dir_fast(target.parent)
-    _check_home_chain(home, target)
-    raw = (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{os.urandom(6).hex()}.tmp"
-    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if os.name == "posix":
-            os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, target)
-        if os.name == "posix":
-            os.chmod(target, 0o600)
-    except BaseException:
-        with suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _read_checked_json_dict(home: Path, target: Path) -> dict[str, Any] | None:
-    _check_home_chain(home, target)
-    if not target.is_file():
-        return None
-    loaded = json.loads(target.read_text(encoding="utf-8"))
-    return loaded if isinstance(loaded, dict) else None
+    return legacy_operator_key_path(resolve_raildeck_home() if home is None else home)
 
 
 def _parse_entry(canonical_ws: str, raw: object) -> TrustedWorkspaceEntry | None:
@@ -231,11 +174,17 @@ def trust_workspace(
     allow_repo_config: bool = False,
     note: str = "",
 ) -> TrustedWorkspaceEntry:
-    """Grant operator trust to `workspace_root` atomically and ensure operator key exists."""
+    """Grant operator trust atomically; require human-presence signer for auto_pilot."""
     home = resolve_raildeck_home()
     canonical_ws = normalize_path(str(workspace_root))
-    if not os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip():
-        ensure_operator_key()
+    if autonomy is AutonomyLevel.AUTO_PILOT:
+        require_human_presence_signer(home, context="auto_pilot")
+        authorize_trust_grant(canonical_ws, autonomy.value, home=home)
+    elif (
+        os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()
+        and not operator_pub_path(home).exists()
+    ):
+        authorize_trust_grant(canonical_ws, autonomy.value, home=home)
     _check_home_chain(home, trusted_workspaces_path(home))
     existing = _load_trust_registry_raw(home)
     workspaces: dict[str, dict[str, Any]] = {} if existing is None else dict(existing)
@@ -323,88 +272,38 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
 
 
 def ensure_operator_key() -> Ed25519KeyPair:
-    """Load or lazily generate the operator Ed25519 keypair in `~/.raildeck/keys/operator.json`."""
+    """Check key hygiene and unlock encrypted TTY key; refuse plaintext `operator.json`."""
     from raildeck.kernel.ed25519 import Ed25519KeyPair
 
     home = resolve_raildeck_home()
-    key_path = operator_key_path(home)
-    loaded = _read_checked_json_dict(home, key_path)
-    if loaded is not None:
-        seed_hex = loaded.get("seed_hex")
-        if loaded.get("alg") != "ed25519" or not isinstance(seed_hex, str):
-            raise ValueError("Invalid operator Ed25519 key format")
-        kp = Ed25519KeyPair.from_seed(bytes.fromhex(seed_hex))
-        declared = loaded.get("public_key_hex")
-        if isinstance(declared, str) and not hmac.compare_digest(
-            declared.lower(), kp.public_key_hex
-        ):
-            raise ValueError("Operator key public_key_hex does not match derived seed")
-        return kp
-    if key_path.exists():
-        raise ValueError("Invalid operator Ed25519 key file")
-    kp = Ed25519KeyPair.generate()
-    _atomic_write_json_fast(
-        home, key_path,
-        {
-            "alg": "ed25519", "key_id": kp.key_id,
-            "public_key_hex": kp.public_key_hex, "seed_hex": kp._seed.hex(),  # noqa: SLF001
-        },
+    legacy_path = operator_key_path(home)
+    enc_path = operator_enc_path(home)
+    _check_home_chain(home, legacy_path)
+    _check_home_chain(home, enc_path)
+    if enc_path.is_file():
+        loaded = _read_checked_json_dict(home, enc_path)
+        if loaded is None:
+            raise OperatorCustodyError(f"Invalid encrypted operator key file: {enc_path}")
+        pw = _read_tty_passphrase("Raildeck operator passphrase: ")
+        return Ed25519KeyPair.from_seed(_decrypt_seed_record(loaded, pw))
+    if legacy_path.exists():
+        raise OperatorCustodyError(
+            "Refusing legacy plaintext operator.json. Run 'rdk trust migrate-key' "
+            "or configure RDK_OPERATOR_SIGNER_CMD."
+        )
+    raise OperatorCustodyError(
+        "Plaintext operator.json creation is disabled. Set RDK_OPERATOR_SIGNER_CMD, "
+        "set RDK_OPERATOR_SSH_KEY, or run 'rdk trust init-key'."
     )
-    return kp
-
-
-def _invoke_external_signer(signer_cmd: str, payload: bytes) -> tuple[str, str]:
-    import base64
-    import shlex
-    import subprocess
-
-    argv = shlex.split(signer_cmd, posix=os.name != "nt")
-    if not argv:
-        raise ValueError("RDK_OPERATOR_SIGNER_CMD is empty")
-    proc = subprocess.run(
-        argv,
-        input=base64.b64encode(payload),
-        capture_output=True,
-        check=False,
-        timeout=15,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"External operator signer failed (rc={proc.returncode})")
-    parsed = json.loads(proc.stdout.decode("utf-8"))
-    kid, sig = parsed.get("key_id"), parsed.get("sig_hex")
-    if not isinstance(kid, str) or not isinstance(sig, str) or not kid or not sig:
-        raise ValueError("External operator signer returned invalid JSON payload")
-    pub_hex = parsed.get("public_key_hex")
-    if isinstance(pub_hex, str) and len(pub_hex) == 64:
-        home = resolve_raildeck_home()
-        pub_path = home / "keys" / "operator.pub.json"
-        if not pub_path.exists():
-            _atomic_write_json_fast(
-                home, pub_path, {"alg": "ed25519", "key_id": kid, "public_key_hex": pub_hex.lower()}
-            )
-    return kid, sig
 
 
 def load_operator_public_key() -> tuple[str, str] | None:
-    """Pure-stdlib read of `(key_id, public_key_hex)` from operator pub/key file under RDK_HOME."""
+    """Pure-stdlib read of `(key_id, public_key_hex)` from operator pub/enc/legacy key file."""
     try:
         home = resolve_raildeck_home()
-        pub_only = home / "keys" / "operator.pub.json"
-        loaded = _read_checked_json_dict(home, pub_only)
-        if loaded is None:
-            loaded = _read_checked_json_dict(home, operator_key_path(home))
-        if loaded is None or loaded.get("alg") != "ed25519":
-            return None
-        pub_hex, key_id = loaded.get("public_key_hex"), loaded.get("key_id")
-        if not isinstance(pub_hex, str) or not isinstance(key_id, str):
-            return None
-        pub_bytes = bytes.fromhex(pub_hex)
     except (OSError, PermissionError, ValueError):
         return None
-    expected_id = f"ed25519:{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
-    if len(pub_bytes) != 32 or not hmac.compare_digest(key_id, expected_id):
-        return None
-    return key_id, pub_hex.lower()
+    return load_public_key_from_home(home)
 
 
 def canonical_approval_signing_bytes(record: Mapping[str, str]) -> bytes:
@@ -415,12 +314,11 @@ def canonical_approval_signing_bytes(record: Mapping[str, str]) -> bytes:
 def sign_approval_record(
     record: Mapping[str, str], *, operator_key: Ed25519KeyPair | None = None
 ) -> tuple[str, str]:
-    """Sign a canonical approval record and return `(operator_key_id, operator_sig_hex)`."""
+    """Sign a canonical approval record using human-presence custody or explicit key."""
     signing_bytes = canonical_approval_signing_bytes(record)
-    if operator_key is None and (ext_cmd := os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()):
-        return _invoke_external_signer(ext_cmd, signing_bytes)
-    kp = ensure_operator_key() if operator_key is None else operator_key
-    return kp.key_id, kp.sign(signing_bytes).hex()
+    if operator_key is not None:
+        return operator_key.key_id, operator_key.sign(signing_bytes).hex()
+    return sign_operator_payload(signing_bytes, home=resolve_raildeck_home())
 
 
 _WS_SKILL_SIG_DOMAIN = b"raildeck.ws_skill.sig.v1\n"
@@ -444,12 +342,9 @@ def sign_workspace_skill_approval(
     workspace_root: Path | str,
     approved_by: str,
 ) -> tuple[str, str]:
-    """Sign an approved workspace skill binding `(skill_id, sha256, workspace, approver)`."""
+    """Sign an approved workspace skill using human-presence custody."""
     signing_bytes = canonical_ws_skill_signing_bytes(skill_id, sha256, workspace_root, approved_by)
-    if ext_cmd := os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip():
-        return _invoke_external_signer(ext_cmd, signing_bytes)
-    kp = ensure_operator_key()
-    return kp.key_id, kp.sign(signing_bytes).hex()
+    return sign_operator_payload(signing_bytes, home=resolve_raildeck_home())
 
 
 def verify_workspace_skill_row(
@@ -458,9 +353,7 @@ def verify_workspace_skill_row(
     *,
     operator_public_keys: tuple[tuple[str, str], ...] | None = None,
 ) -> bool:
-    """Verify Ed25519 operator signature in `metadata_json` of an approved workspace skill row."""
-    from raildeck.kernel.ed25519 import verify_signature
-
+    """Verify Ed25519/SSHSIG operator signature in `metadata_json` of an approved skill row."""
     try:
         meta_raw = row["metadata_json"]
         meta = json.loads(str(meta_raw)) if isinstance(meta_raw, str) else {}
@@ -490,11 +383,10 @@ def verify_workspace_skill_row(
     if matched_pub is None:
         return False
     try:
-        sig_bytes = bytes.fromhex(sig_hex)
         payload = canonical_ws_skill_signing_bytes(skill_id, sha256, workspace_root, approved_by)
     except (ValueError, OSError):
         return False
-    return verify_signature(matched_pub, payload, sig_bytes)
+    return verify_operator_signature(row_key_id, matched_pub, payload, sig_hex)
 
 
 def _is_approval_unexpired(raw_expires: object, now: datetime) -> bool:
@@ -515,9 +407,7 @@ def verify_approval_row(
     *,
     operator_public_keys: tuple[tuple[str, str], ...] | None = None,
 ) -> bool:
-    """Verify Ed25519 operator signature and workspace binding on a persisted approval row."""
-    from raildeck.kernel.ed25519 import verify_signature
-
+    """Verify Ed25519/SSHSIG operator signature and workspace binding on an approval row."""
     try:
         row_key_id = row["operator_key_id"]
         sig_hex = row["operator_sig_hex"]
@@ -540,13 +430,14 @@ def verify_approval_row(
     if matched_pub is None:
         return False
     try:
-        sig_bytes = bytes.fromhex(sig_hex)
         ws_norm = normalize_path(str(workspace_root))
         rec = {k: str(row[k]) for k in _APPROVAL_SIG_FIELDS if k != "workspace_root"}
     except (KeyError, IndexError, TypeError, ValueError, OSError):
         return False
     rec["workspace_root"] = ws_norm
-    return verify_signature(matched_pub, canonical_approval_signing_bytes(rec), sig_bytes)
+    return verify_operator_signature(
+        row_key_id, matched_pub, canonical_approval_signing_bytes(rec), sig_hex
+    )
 
 
 def _verify_candidate_rows(

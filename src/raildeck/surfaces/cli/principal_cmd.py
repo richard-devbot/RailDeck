@@ -48,18 +48,21 @@ def _handle_add(args: argparse.Namespace) -> int:
 
     from raildeck.kernel.approvals import ApprovalStore, PrincipalCreate
     from raildeck.kernel.db import KernelDatabase
+    from raildeck.kernel.operator_custody import authorize_principal_mutation
 
     roles = tuple(r.strip() for r in str(args.roles).split(",") if r.strip())
     if not roles:
         print("error: --roles must contain at least one role", file=sys.stderr)
         return 1
     try:
+        principal_id = str(args.principal_id).strip()
         secret = _resolve_secret(args)
-        display_name = str(args.display_name or args.principal_id).strip()
+        display_name = str(args.display_name or principal_id).strip()
+        authorize_principal_mutation("add", principal_id, args.db, roles=roles)
         with KernelDatabase(args.db) as db:
             created = ApprovalStore(db).register_principal(
                 PrincipalCreate(
-                    principal_id=str(args.principal_id).strip(),
+                    principal_id=principal_id,
                     display_name=display_name,
                     roles=roles,
                     secret=secret,
@@ -118,14 +121,17 @@ def _handle_list(args: argparse.Namespace) -> int:
 def _handle_deactivate(args: argparse.Namespace) -> int:
     from raildeck.kernel.approvals import ApprovalStore
     from raildeck.kernel.db import KernelDatabase
+    from raildeck.kernel.operator_custody import authorize_principal_mutation
 
     db_path: Path = args.db
     if not db_path.exists():
         print(f"error: kernel database not found: {db_path}", file=sys.stderr)
         return 1
     try:
+        principal_id = str(args.principal_id).strip()
+        authorize_principal_mutation("deactivate", principal_id, db_path)
         with KernelDatabase(db_path) as db:
-            updated = ApprovalStore(db).deactivate_principal(str(args.principal_id).strip())
+            updated = ApprovalStore(db).deactivate_principal(principal_id)
     except KeyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

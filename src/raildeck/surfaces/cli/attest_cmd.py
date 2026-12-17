@@ -10,9 +10,9 @@ from typing import Any
 
 
 def _load_or_create_key(key_path: Path | None) -> Any:
-    from raildeck.kernel.ed25519 import load_or_create_operator_key
+    from raildeck.kernel.ed25519 import load_or_create_attestation_key
 
-    return load_or_create_operator_key(key_path)
+    return load_or_create_attestation_key(key_path)
 
 
 def _handle_export(args: argparse.Namespace) -> int:
@@ -77,14 +77,14 @@ def _resolve_verify_pubkey(args: argparse.Namespace) -> tuple[str | None, str | 
         return str(args.public_key).strip(), None, False
     if bool(args.allow_self_signed):
         return None, None, False
-    from raildeck.kernel.ed25519 import default_operator_key_path
+    from raildeck.kernel.ed25519 import default_attestation_key_path, default_operator_key_path
 
-    default_key = default_operator_key_path()
-    if default_key.exists():
-        try:
-            return _read_pubkey_file(default_key), None, True
-        except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
-            return None, f"Failed to read default operator key {default_key}: {exc}", False
+    for default_key in (default_attestation_key_path(), default_operator_key_path()):
+        if default_key.exists():
+            try:
+                return _read_pubkey_file(default_key), None, True
+            except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+                return None, f"Failed to read default key {default_key}: {exc}", False
     return None, None, False
 
 

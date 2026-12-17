@@ -114,6 +114,7 @@ def _handle_revoke(target_path: Path, *, as_json: bool) -> int:
 
 def _handle_status(target_path: Path, *, as_json: bool) -> int:
     from raildeck.governance.paths import normalize_path
+    from raildeck.kernel.operator_custody import get_operator_custody_status
     from raildeck.kernel.trust import (
         load_operator_public_key,
         resolve_effective_autonomy,
@@ -124,6 +125,7 @@ def _handle_status(target_path: Path, *, as_json: bool) -> int:
         canonical = normalize_path(str(target_path))
         res = resolve_effective_autonomy(target_path)
         op_pub = load_operator_public_key()
+        custody = get_operator_custody_status()
         reg_path = str(trusted_workspaces_path())
     except (OSError, PermissionError, ValueError) as exc:
         return _emit_error(str(exc), as_json=as_json)
@@ -150,6 +152,9 @@ def _handle_status(target_path: Path, *, as_json: bool) -> int:
         "effective_autonomy": res.level.value,
         "source": res.source,
         "operator_key_id": key_id,
+        "operator_custody": custody.mode,
+        "human_presence_ready": custody.human_presence_ready,
+        "legacy_plaintext_present": custody.legacy_plaintext_present,
         "trusted_entry": None if res.trusted_entry is None else res.trusted_entry.to_dict(),
         "ignored_repo_config": (
             None if res.ignored_repo_config is None else res.ignored_repo_config.value
@@ -195,6 +200,51 @@ def _handle_list(*, as_json: bool) -> int:
     return _emit_payload(payload, as_json=as_json, lines=lines)
 
 
+def _handle_init_key(*, as_json: bool) -> int:
+    from raildeck.kernel.operator_custody import init_encrypted_operator_key
+
+    try:
+        res = init_encrypted_operator_key()
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "init-key",
+        "key_id": res.key_id,
+        "public_key_hex": res.public_key_hex,
+        "enc_path": str(res.enc_path),
+        "pub_path": str(res.pub_path),
+    }
+    return _emit_payload(
+        payload,
+        as_json=as_json,
+        lines=[f"[OK] Initialized encrypted operator key: {res.key_id} ({res.enc_path})"],
+    )
+
+
+def _handle_migrate_key(*, as_json: bool) -> int:
+    from raildeck.kernel.operator_custody import migrate_legacy_operator_key
+
+    try:
+        res = migrate_legacy_operator_key()
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "migrate-key",
+        "key_id": res.key_id,
+        "public_key_hex": res.public_key_hex,
+        "enc_path": str(res.enc_path),
+        "pub_path": str(res.pub_path),
+        "removed_legacy": res.removed_legacy,
+    }
+    return _emit_payload(
+        payload,
+        as_json=as_json,
+        lines=[f"[OK] Migrated operator key {res.key_id} -> {res.enc_path} (plaintext removed)"],
+    )
+
+
 def _handle_trust(args: argparse.Namespace) -> int:
     as_json = bool(args.as_json)
     target = args.target
@@ -202,6 +252,10 @@ def _handle_trust(args: argparse.Namespace) -> int:
         if args.path is not None:
             return _emit_error("'rdk trust list' does not accept a path argument.", as_json=as_json)
         return _handle_list(as_json=as_json)
+    if target == "init-key":
+        return _handle_init_key(as_json=as_json)
+    if target == "migrate-key":
+        return _handle_migrate_key(as_json=as_json)
     if target == "revoke":
         return _handle_revoke(_resolve_target_dir(args.path), as_json=as_json)
     if target == "status":
@@ -222,7 +276,7 @@ def register(subparsers: Any) -> None:
         "target",
         nargs="?",
         default=None,
-        help="Subcommand (revoke|status|list) or workspace path to trust (default: '.').",
+        help="Subcommand (revoke|status|list|init-key|migrate-key) or path (default: '.').",
     )
     p.add_argument(
         "path",
