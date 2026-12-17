@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import csv
+import hashlib
 import json
 import shutil
 import stat
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -162,3 +166,44 @@ def test_verify_registry_catches_install_sh_guard_and_drift(tmp_path: Path) -> N
     cursor_mcp.write_text("{}\n", encoding="utf-8")
     drift = generate_skills.check_plugins(root)
     assert any("Drifted generated plugin file: plugins/cursor-plugin/mcp.json" in d for d in drift)
+
+
+@pytest.mark.unit
+def test_core_wheel_under_950kib_record_sha256_and_readme_metadata(tmp_path: Path) -> None:
+    cmd = [
+        sys.executable, "-m", "build", "--wheel", "--no-isolation", "--outdir", str(tmp_path), "."
+    ]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    wheels = sorted(tmp_path.glob("raildeck-*.whl"))
+    assert len(wheels) == 1, f"Expected 1 core wheel, got {wheels}"
+    core = wheels[0]
+    size_bytes = core.stat().st_size
+    assert size_bytes < 950 * 1024, f"Core wheel {size_bytes} B exceeds 950 KiB budget"
+
+    with zipfile.ZipFile(core) as zf:
+        assert zf.testzip() is None
+        names = set(zf.namelist())
+        meta_names = [n for n in names if n.endswith(".dist-info/METADATA")]
+        record_names = [n for n in names if n.endswith(".dist-info/RECORD")]
+        assert len(meta_names) == 1
+        assert len(record_names) == 1
+
+        meta = zf.read(meta_names[0]).decode("utf-8")
+        assert "Description-Content-Type: text/markdown" in meta
+        assert "# Raildeck (`rdk`)" in meta
+        assert "Responsible Harness Agent-OS for Agentic Auto-SDLC" in meta
+        assert "AGENTS.md" not in meta.splitlines()[:20]
+
+        rows = list(csv.reader(zf.read(record_names[0]).decode("utf-8").splitlines()))
+        recorded = {r[0]: (r[1], r[2]) for r in rows}
+        assert set(recorded) == names
+        for name in names:
+            digest_col, size_col = recorded[name]
+            if name == record_names[0]:
+                assert (digest_col, size_col) == ("", "")
+                continue
+            data = zf.read(name)
+            expected = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+            assert digest_col == f"sha256={expected}", f"RECORD SHA-256 mismatch for {name}"
+            assert size_col == str(len(data)), f"RECORD size mismatch for {name}"

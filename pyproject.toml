@@ -78,6 +78,9 @@ dev = [
 packages = ["src/raildeck"]
 exclude = ["src/raildeck/contracts/generated/**"]
 
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+
 [tool.uv.sources]
 raildeck-packs = { path = "packages/packs", editable = true }
 raildeck-studio3d = { path = "packages/studio3d", editable = true }
