@@ -327,6 +327,7 @@ def test_seatbelt_and_bwrap_builders_are_fail_closed(tmp_path: Path) -> None:
     assert "(version 1)" in ro_profile
     assert "(deny default)" in ro_profile
     assert "(deny network*)" in ro_profile
+    assert "(allow file-map-executable" in ro_profile
     assert '(allow file-write* (literal "/dev/null"))' in ro_profile
     escaped_ws = str(tmp_path.resolve()).replace("\\", "\\\\")
     assert f'(subpath "{escaped_ws}")' in ro_profile

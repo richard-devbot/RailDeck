@@ -104,12 +104,15 @@ def build_seatbelt_profile(
     """Generate a fail-closed macOS Seatbelt SBPL profile confined to `workspace_dir`."""
     ws = _escape_sbpl_path(workspace_dir)
     tmp_root = _escape_sbpl_path(Path(tempfile.gettempdir()))
-    read_roots = [
+    exec_roots = [
         "/usr",
         "/bin",
         "/sbin",
         "/System",
         "/Library",
+    ]
+    read_roots = [
+        *exec_roots,
         "/private/var/db",
         "/dev",
         ws,
@@ -122,7 +125,10 @@ def build_seatbelt_profile(
             escaped = _escape_sbpl_raw(raw_p)
             if escaped not in read_roots:
                 read_roots.append(escaped)
+            if escaped not in exec_roots:
+                exec_roots.append(escaped)
     read_clauses = "\n".join(f'  (subpath "{root}")' for root in read_roots)
+    exec_clauses = "\n".join(f'  (subpath "{root}")' for root in exec_roots)
     write_clause = (
         '(allow file-write* (literal "/dev/null"))'
         if read_only_workspace
@@ -133,8 +139,12 @@ def build_seatbelt_profile(
         "(version 1)\n"
         "(deny default)\n"
         "(allow process-exec* process-fork sysctl-read)\n"
+        "(allow process-info* (target self))\n"
+        "(allow signal (target self))\n"
         "(allow file-read-metadata)\n"
+        '(allow file-read* (literal "/"))\n'
         f"(allow file-read*\n{read_clauses})\n"
+        f"(allow file-map-executable\n{exec_clauses})\n"
         f"{write_clause}\n"
         f"{net_clause}\n"
     )
