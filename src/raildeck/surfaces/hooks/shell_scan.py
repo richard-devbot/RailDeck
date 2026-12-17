@@ -24,6 +24,7 @@ _PATH_SCALAR_KEYS = frozenset({
     "notebookpath", "filename", "file", "destination", "dest", "source", "src",
 })
 _PATH_LIST_KEYS = frozenset({"paths", "files", "target_paths", "targetpaths"})
+_GLOB_ARG_KEYS = frozenset({"glob", "pattern", "include", "file_glob", "fileglob"})
 _CMD_KEYS = frozenset({
     "command", "commandline", "cmd", "command_line", "script", "code",
     "shell_command", "shellcommand",
@@ -62,6 +63,7 @@ _PROTECTED_SUBSTR_RE = re.compile(
     r"[A-Za-z0-9_.-]*|\.codex[\\/](?:config\.toml|hooks\.json)|\.cursor[\\/](?:mcp|hooks)\.json|"
     r"\.config[\\/](?:gh|opencode)(?:[\\/][^\s'\"`<>|;(),]+)?|\.docker[\\/]config\.json|"
     r"\.codeium[\\/]windsurf[\\/]mcp_config\.json|opencode\.jsonc?|\.mcp\.json|"
+    r"keys[\\/]operator\.json|trusted_workspaces\.json|a2a_node_key\.json|"
     r"\.claude\.json|\.netrc|\.npmrc|\.pypirc|\.env(?:\.[A-Za-z0-9_.-]+)?)"
     r"(?=$|[\s'\"`<>|;(),:\]}])", re.I,
 )
@@ -106,10 +108,11 @@ _INTERP_PRIMITIVES = (
     "os.getenv", "process.env", "__import__", "readfilesync", "file.read", "io.read",
     "codecs.decode", "buffer.from", "atob(", "read_text(", "read_bytes(", "urllib.request",
     "http.client", "os.system(", "os.popen(", "io.fileio", "fileio(", "socket.", "import socket",
-    "from socket", "os.open(", "subprocess.", "ctypes", "importlib", "getattr(", "linecache")
+    "from socket", "os.open(", "subprocess.", "ctypes", "importlib", "getattr(", "linecache",
+    "raildeck.surfaces.cli", "raildeck.kernel.trust", "operator.json")
 _GOV_SUB = frozenset({
     ("skill", "approve"), ("skill", "reject"),
-    ("principal", "register"), ("principal", "deactivate"),
+    ("principal", "add"), ("principal", "register"), ("principal", "deactivate"),
 })
 _OBF_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(p, f), m) for p, f, m in (
     (r"(?:(?:base64\s+(?:[^\n|;&]*\s)?(?:-[A-Za-z]*[dD]\b|--decode\b)|xxd\s+(?:[^\n|;&]*\s)?"
@@ -131,7 +134,15 @@ _OBF_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(p, f), m
      r"(?:(?:ba|z|da|k|a)?sh|fish|python(?:\d+(?:\.\d+)*)?|node(?:js)?|ruby|perl|php)\b"
      r"(?:\s+(?:-[^\s]*\s*)*)?(?=$|[;&|)\n])", re.I, "Blocked piped shell/interpreter execution."),
     (r"(?:^|[;&|(`])\s*(?:(?:sudo|command|nohup|time)\s+(?:-[^\s]+\s+)*)?(?:[^\s;&|()]*[\\/])?"
-     r"(?:printenv\b|env(?=\s*(?:$|[;&|)\n>`])))", 0, "Blocked environment dump command in shell."),
+     r"(?:printenv\b|(?:env|export|set)(?=\s*(?:$|[;&|)\n>`]))|export\s+-p\b|"
+     r"(?:declare|typeset)\s+(?:-[A-Za-z]*[xp][A-Za-z]*)(?=\s*(?:$|[;&|)\n>`])))", 0,
+     "Blocked environment dump command in shell."),
+    (r"\$\{?RDK_HOME\}?\b", re.I,
+     "Blocked $RDK_HOME trust-authority path access in shell command."),
+    (r"(?:^|[;&|(\s])shopt\s+-s\s+dotglob\b", 0,
+     "Blocked shopt -s dotglob protected-dotfile globbing in shell command."),
+    (r"(?:^|[\s'\"/\\=;&|(])\?[A-Za-z0-9_.-]*env\b", re.I,
+     "Blocked leading-wildcard protected-dotfile glob in shell command."),
     (r"(?:^|[;&|(\s])(?:[^\s;&|()]*[\\/])?[gmna]?awk\b[^\n;&|]*(?:\bENVIRON\b|\bsystem\s*\(|"
      r'\bgetline\b|"[^"]{1,8}"\s*"[^"]{1,8}"|\\"[^"\\]{1,8}\\"\s*\\"[^"\\]{1,8}\\")', 0,
      "Blocked awk string-concatenation/probing expression."),
@@ -353,6 +364,14 @@ def extract_target_paths(arguments: Mapping[str, Any], *, is_exec: bool = False)
         for s in ([val] if isinstance(val, str) else val if isinstance(val, list) else ()):
             if isinstance(s, str):
                 _add(paths, seen, _decode_file_uri(s) or s)
+                if g := _match_protected_glob(s):
+                    _add(paths, seen, f"~/{g[0]}" if g[1] else g[0])
+    for val in _iter_arg_vals(arguments, _GLOB_ARG_KEYS):
+        if isinstance(val, str) and val.strip():
+            for m in _PROTECTED_SUBSTR_RE.finditer(val):
+                _add(paths, seen, _norm_cand(m.group(0)))
+            if g := _match_protected_glob(val):
+                _add(paths, seen, f"~/{g[0]}" if g[1] else g[0])
     for d in (_decode_file_uri(v) for v in _iter_arg_vals(arguments, _URL_KEYS)
               if isinstance(v, str)):
         if d:
@@ -456,8 +475,16 @@ def extract_target_hosts(arguments: Mapping[str, Any], *, is_exec: bool = False)
     return tuple(hosts)
 
 
+_FOR_READ_VAR_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\b|"
+    r"read\s+(?:-[A-Za-z]+\s+)*([A-Za-z_][A-Za-z0-9_]*))"
+)
+
+
 def _has_var_constructed_exec(cmd: str) -> bool:
-    assigned: set[str] = set()
+    assigned: set[str] = {
+        m.group(1) or m.group(2) for m in _FOR_READ_VAR_RE.finditer(cmd) if m.group(1) or m.group(2)
+    }
     for tok in (t for seg in re.split(r"[;\n|&()]+", cmd) for t in seg.split()):
         if tok in {"export", "local", "declare", "readonly", "typeset"}:
             continue
@@ -475,18 +502,20 @@ def _has_var_constructed_exec(cmd: str) -> bool:
 def _has_gov_cli_invocation(cmd: str) -> bool:
     norm = cmd.replace("`", ";").replace("$(", "; ")
     for seg in _segments(_tokenize(norm) or re.sub(r"['\"]", "", norm).split()):
-        idx, _ = _skip_wrappers(seg)
+        idx, used_xargs = _skip_wrappers(seg)
         if idx >= len(seg):
             continue
         exe, rest = _base_exe(seg[idx]), [t.lower() for t in seg[idx + 1 :]]
         if exe.startswith("python") and "-m" in rest:
             mp = rest.index("-m")
-            if mp + 1 < len(rest) and rest[mp + 1] == "raildeck.surfaces.cli.app":
+            if mp + 1 < len(rest) and rest[mp + 1] in {"raildeck", "raildeck.surfaces.cli.app"}:
                 exe, rest = "rdk", rest[mp + 2 :]
-        if exe in {"rdk", "raildeck"} and rest and (
-            rest[0] in {"trust", "setup"} or tuple(rest[:2]) in _GOV_SUB
-        ):
-            return True
+        if exe in {"rdk", "raildeck"}:
+            if used_xargs:
+                return True
+            pos = [t for t in rest if not t.startswith("-")]
+            if pos and (pos[0] in {"trust", "setup"} or tuple(pos[:2]) in _GOV_SUB):
+                return True
     return False
 
 

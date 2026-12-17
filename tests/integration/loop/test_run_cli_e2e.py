@@ -281,6 +281,7 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
             assignment_id=str(assignment["assignment_id"]),
             harness_id="antigravity",
             summary=f"Harness completed {assignment['stage']}",
+            artifacts={"stage_result": f"completed:{assignment['stage']}"},
             succeeded=True,
             input_tokens=50,
             output_tokens=20,

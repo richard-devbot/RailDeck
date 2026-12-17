@@ -78,13 +78,21 @@ def _is_excluded_dir(name: str, is_root: bool, excluded_pair: _ExcludedPair) -> 
     return low in any_depth or (is_root and low in root_only)
 
 
+def _strip_win_ext_prefix(path: Path) -> Path:
+    raw = str(path)
+    if os.name == "nt" and raw.startswith("\\\\?\\"):
+        raw = "\\\\" + raw[8:] if raw[:8].lower() == "\\\\?\\unc\\" else raw[4:]
+    return Path(raw)
+
+
 def _check_symlink_contained(link_path: Path, resolved_root: Path) -> Path:
     raw_target = Path(os.readlink(link_path))
     candidate = raw_target if raw_target.is_absolute() else (link_path.parent / raw_target)
-    resolved_target = Path(os.path.realpath(candidate))
-    if not resolved_target.is_relative_to(resolved_root):
+    resolved_target = _strip_win_ext_prefix(Path(os.path.realpath(candidate)))
+    norm_root = _strip_win_ext_prefix(resolved_root)
+    if not resolved_target.is_relative_to(norm_root):
         raise SymlinkEscapeError(
-            f"Symlink {link_path} escapes workspace root {resolved_root} -> {resolved_target}"
+            f"Symlink {link_path} escapes workspace root {norm_root} -> {resolved_target}"
         )
     return resolved_target
 
@@ -93,7 +101,9 @@ def _normalized_link_target(link_path: Path, resolved_root: Path) -> str:
     resolved_target = _check_symlink_contained(link_path, resolved_root)
     raw = os.readlink(link_path)
     if os.path.isabs(raw):
-        return os.path.relpath(str(resolved_target), start=str(link_path.parent))
+        return os.path.relpath(
+            str(resolved_target), start=str(_strip_win_ext_prefix(link_path.parent))
+        )
     return raw
 
 
@@ -285,9 +295,10 @@ def _try_native_cow_entry(src_entry: Path, dst_entry: Path) -> CowStrategy | Non
     cp_bin = shutil.which("cp")
     if cp_bin is None:
         return None
+    strategy: CowStrategy
     if sys.platform == "darwin":
         cmd = [cp_bin, "-cRp", "--", str(src_entry), str(dst_entry)]
-        strategy: CowStrategy = "apfs_cow"
+        strategy = "apfs_cow"
     elif sys.platform.startswith("linux"):
         cmd = [cp_bin, "--reflink=auto", "-Rp", "--", str(src_entry), str(dst_entry)]
         strategy = "reflink_cow"

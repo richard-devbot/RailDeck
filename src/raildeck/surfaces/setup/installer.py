@@ -18,6 +18,7 @@ from filelock import Timeout as FileLockTimeout
 
 from raildeck.surfaces.setup.clients import (
     ClientSpec,
+    ConfigFormat,
     accepted_server_names,
     get_client,
     resolve_config_format,
@@ -33,6 +34,7 @@ from raildeck.surfaces.setup.hook_installer import (
     HookInstallResult,
     apply_hook_setup,
     plan_hook_setup,
+    remove_hook_setup,
 )
 
 ActionKind = Literal["create", "update", "unchanged", "blocked", "conflict", "error"]
@@ -501,6 +503,77 @@ def apply_setup(
         dry_run=False,
         results=tuple(results),
         hook_results=hook_results,
+    )
+
+
+def _strip_mcp_bytes(
+    client: ClientSpec, raw_bytes: bytes, effective_format: ConfigFormat
+) -> bytes | None:
+    import json as _json
+
+    if effective_format == "toml":
+        text = raw_bytes.decode("utf-8")
+        cleaned = re.sub(r"(?ms)^\[mcp_servers\.raildeck[^\]]*\]\n(?:(?!^\[).*\n?)*", "", text)
+        return None if cleaned == text else cleaned.encode("utf-8")
+    parsed = parse_config(raw_bytes.decode("utf-8"), effective_format)
+    table = parsed.get(client.server_key)
+    if not isinstance(table, dict):
+        return None
+    owned = [
+        name for name in accepted_server_names(client)
+        if name in table and isinstance(table[name], Mapping) and is_raildeck_owned(table[name])
+    ]
+    if not owned:
+        return None
+    for name in owned:
+        del table[name]
+    return (_json.dumps(parsed, indent=2) + "\n").encode("utf-8")
+
+
+def _remove_single_client(client: ClientSpec, target: Path) -> ClientActionResult:
+    if not target.exists():
+        return _status_result(client, target, ("unchanged", "not_present"), None)
+    if target.is_symlink():
+        return _status_result(client, target, ("error", "symlink_refused"), None)
+    lock_path = target.with_name(f"{target.name}.rdk.lock")
+    try:
+        with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
+            raw_bytes = target.read_bytes()
+            pre_sha = _sha256_bytes(raw_bytes)
+            effective_format = resolve_config_format(client, target)
+            updated_bytes = _strip_mcp_bytes(client, raw_bytes, effective_format)
+            if updated_bytes is None:
+                return _status_result(client, target, ("unchanged", "unchanged"), pre_sha)
+            os.replace(_write_temp_synced(target.parent, updated_bytes), target)
+            return ClientActionResult(
+                client=client.name, display_name=client.display_name, config_path=str(target),
+                config_format=effective_format, server_key=client.server_key, action="update",
+                applied=True, ok=True, reason="removed",
+                catalog_profile=client.default_catalog_profile,
+                enforcement_tier=client.enforcement_tier,
+                pre_read_sha256=pre_sha, post_write_sha256=_sha256_bytes(updated_bytes),
+            )
+    except (FileLockTimeout, ConfigFormatError, OSError, UnicodeDecodeError) as exc:
+        return _status_result(client, target, ("error", f"remove_error: {exc}"), None)
+
+
+def remove_setup(
+    clients: Sequence[str | ClientSpec],
+    *,
+    options: SetupOptions | None = None,
+    config_overrides: Mapping[str, Path] | None = None,
+) -> SetupReport:
+    """Remove Raildeck MCP entries and global hooks for the selected clients."""
+    opts = options or SetupOptions()
+    normalized = _normalize_clients(clients)
+    results = [
+        _remove_single_client(client, _target_path(client, opts, config_overrides))
+        for client in normalized
+    ]
+    hook_results = tuple(remove_hook_setup(client, home=opts.home) for client in normalized)
+    overall_ok = all(r.ok for r in results) and all(h.ok for h in hook_results)
+    return SetupReport(
+        ok=overall_ok, dry_run=False, results=tuple(results), hook_results=hook_results,
     )
 
 

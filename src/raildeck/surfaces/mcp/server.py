@@ -472,6 +472,24 @@ async def start_http_server(
     )
 
 
+def _write_http_token_file(port: int, token: str) -> Path:
+    from raildeck.kernel.trust import resolve_raildeck_home
+
+    tokens_dir = resolve_raildeck_home() / "tokens"
+    tokens_dir.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(tokens_dir, 0o700)
+    token_path = tokens_dir / f"mcp_http_{port}.token"
+    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (token + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    with contextlib.suppress(OSError):
+        os.chmod(token_path, 0o600)
+    return token_path
+
+
 def run_http_server(
     workspace_root: Path,
     *,
@@ -483,13 +501,16 @@ def run_http_server(
 
     async def _serve() -> None:
         running = await start_http_server(workspace_root, host=host, port=port, **options)
+        token_path = _write_http_token_file(running.port, running.auth_token)
         try:
             print(
-                f"Raildeck MCP HTTP: {running.url} (Authorization: Bearer {running.auth_token})",
+                f"Raildeck MCP HTTP: {running.url} (Bearer token file: {token_path})",
                 file=sys.stderr, flush=True,
             )
             await running._asyncio_server.serve_forever()
         finally:
+            with contextlib.suppress(OSError):
+                token_path.unlink(missing_ok=True)
             await running.close()
 
     try:

@@ -12,12 +12,18 @@ from pathlib import Path
 from typing import Any, Literal
 
 from raildeck.contracts import (
+    AgentRole,
+    BudgetCeiling,
     EvidenceAuthority,
     EvidenceRecord,
+    PolicyContext,
+    ToolAction,
+    ToolEffect,
     ValidationVerdict,
     reduce_verdicts,
     utc_now,
 )
+from raildeck.governance.broker import PolicyBroker, evaluate_crystallized_guardrails
 from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.evidence import (
     AccessScope,
@@ -25,6 +31,7 @@ from raildeck.kernel.evidence import (
     EvidenceStore,
     EvidenceTamperError,
 )
+from raildeck.kernel.okf_fts5 import CrystallizedRuleStore
 from raildeck.kernel.os_compat import SecurityPathError
 from raildeck.playbooks.loader import (
     CANONICAL_STAGE_IDS,
@@ -51,9 +58,10 @@ _DEF_FIELDS = ("summary", "evidence_refs")
 _SONNET = {"12-security-threat-model", "13-compliance-checker", "06-architecture", "07-code"}
 _VAL_PREDICATES = frozenset({"raildeck.validation.v1", "raildeck.stage_validation.v1"})
 _NON_SUBSTANTIVE_KEYS = frozenset({
-    "summary", "evidence_refs", "artifact_digest",
+    "summary", "evidence_refs", "artifact_digest", "kind", "status", "stage", "stage_id",
     "model", "playbook_uris", "context_pack_sha256", "compactions",
     "compacted_refs", "deduped_call_ids", "infra_retries", "tool_calls",
+    "assignment_id", "harness_id", "dispatch_message_id",
 })
 
 
@@ -99,6 +107,8 @@ class StageValidationInput:
     command_checks: Mapping[str, Sequence[str]] = field(default_factory=dict)
     timeout_seconds: float = 60.0
     caller_role: str = "validator"
+    policy_ctx: PolicyContext | None = None
+    unrun_checks: Mapping[str, str] = field(default_factory=dict)
 
 @dataclass(frozen=True)
 class StageValidationResult:
@@ -303,9 +313,82 @@ def _check_evidence(
         return CheckResult("evidence_integrity", _V.FAIL, f"{len(issues)} failed", tuple(issues))
     return CheckResult("evidence_integrity", _V.PASS, f"Verified {len(ev_ids)} blob(s)")
 
+def _is_pytest_argv(argv: Sequence[str]) -> bool:
+    if not argv:
+        return False
+    exe = Path(argv[0]).name.lower()
+    if exe in {"pytest", "pytest.exe", "py.test"}:
+        return True
+    return exe.startswith("python") and "-m" in argv and "pytest" in argv
+
+
+def _load_cryst_rules(okf_db_path: Path | None) -> tuple[Any, ...]:
+    if okf_db_path is None or not okf_db_path.is_file():
+        return ()
+    try:
+        with CrystallizedRuleStore(okf_db_path) as store:
+            return tuple(store.list_rules())
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def _check_cmd_policy(
+    name: str,
+    argv: Sequence[str],
+    req: StageValidationInput,
+    gate: tuple[PolicyBroker | None, Path | None],
+) -> CheckResult | None:
+    broker, okf_db_path = gate
+    if broker is None:
+        return None
+    rules = _load_cryst_rules(okf_db_path)
+    base_ctx = req.policy_ctx or PolicyContext(
+        run_id=req.run_id, task_id=req.task_id, stage=req.stage_id, actor_id="validator",
+        role=AgentRole.VALIDATOR, workspace_root=str(req.workspace_dir),
+        budget_ceiling=BudgetCeiling(allowed_effects=frozenset({ToolEffect.READ})),
+        registered_tools=frozenset({"validator.run", "validator.stage"}),
+    )
+    enforced_ctx = base_ctx.model_copy(
+        update={
+            "role": AgentRole.VALIDATOR,
+            "registered_tools": base_ctx.registered_tools | frozenset({"validator.run"}),
+            "budget_ceiling": base_ctx.budget_ceiling.model_copy(
+                update={"allowed_effects": frozenset({ToolEffect.READ})},
+            ),
+        }
+    )
+    read_act = ToolAction(
+        tool_name="validator.run", effect=ToolEffect.READ,
+        arguments={"check_name": name, "command": list(argv)},
+        target_paths=(str(req.workspace_dir),),
+    )
+    dec = broker.decide(read_act, enforced_ctx, crystallized_rules=rules or None)
+    if not dec.is_allowed:
+        return CheckResult(
+            name, _V.FAIL, f"Policy denied ({dec.rule_id}): {dec.reason}",
+            (f"policy_denied:{name}:{dec.rule_id}",),
+        )
+    all_rules = rules or getattr(broker, "_crystallized_rules", ())
+    if all_rules:
+        exec_act = read_act.model_copy(update={"effect": ToolEffect.EXEC})
+        cryst = evaluate_crystallized_guardrails(exec_act, enforced_ctx, all_rules)
+        if cryst is not None:
+            return CheckResult(
+                name, _V.FAIL, f"Policy denied ({cryst.rule_id}): {cryst.reason}",
+                (f"policy_denied:{name}:{cryst.rule_id}",),
+            )
+    return None
+
+
 async def _run_cmd(
-    name: str, argv: Sequence[str], req: StageValidationInput, redactor: SecretRedactor
+    name: str,
+    argv: Sequence[str],
+    req: StageValidationInput,
+    deps: tuple[SecretRedactor, PolicyBroker | None, Path | None],
 ) -> CheckResult:
+    redactor, broker, okf_db_path = deps
+    if (denied := _check_cmd_policy(name, argv, req, (broker, okf_db_path))) is not None:
+        return denied
     try:
         t_out = req.timeout_seconds
         proc = await run_process_tree(argv, cwd=req.workspace_dir, timeout_seconds=t_out)
@@ -316,6 +399,14 @@ async def _run_cmd(
     if proc.timed_out:
         return CheckResult(name, _V.FAIL, f"Timed out ({ms}ms)", (f"cmd_timeout:{name}",), ms, rc)
     if rc == 0:
+        combined = f"{proc.stdout}\n{proc.stderr}".lower()
+        if _is_pytest_argv(argv) and (
+            "no tests ran" in combined or "collected 0 items" in combined
+        ):
+            return CheckResult(
+                name, _V.FAIL, f"Command {name!r} collected 0 tests",
+                (f"empty_test_suite:{name}",), ms, rc,
+            )
         return CheckResult(name, _V.PASS, f"Command {name!r} exited 0", (), ms, 0)
     err = redactor.redact((proc.stderr or proc.stdout).strip()[:160])
     return CheckResult(name, _V.FAIL, f"rc={rc}: {err}", (f"cmd_failed:{name}:rc={rc}",), ms, rc)
@@ -338,6 +429,15 @@ class StageValidatorRunner:
         self._registry = registry if registry is not None else ValidatorRegistry()
         self._evidence_store, self._checker = evidence_store, checker
         self._redactor = redactor if redactor is not None else SecretRedactor()
+        self._broker: PolicyBroker | None = None
+        self._okf_db_path: Path | None = None
+
+    def configure_policy(
+        self, broker: PolicyBroker | None, okf_db_path: Path | None = None
+    ) -> StageValidatorRunner:
+        """Bind a PolicyBroker and optional OKF rule store to gate validator command checks."""
+        self._broker, self._okf_db_path = broker, okf_db_path
+        return self
     @property
     def registry(self) -> ValidatorRegistry:
         return self._registry
@@ -350,8 +450,11 @@ class StageValidatorRunner:
             _check_contract(profile, request.builder_output),
             _check_evidence(request.builder_output, self._evidence_store, run_id=request.run_id),
         ]
+        cmd_deps = (self._redactor, self._broker, self._okf_db_path)
         for check_name, argv in request.command_checks.items():
-            checks.append(await _run_cmd(check_name, argv, request, self._redactor))
+            checks.append(await _run_cmd(check_name, argv, request, cmd_deps))
+        for unrun_name, reason in request.unrun_checks.items():
+            checks.append(CheckResult(unrun_name, _V.UNAVAILABLE, reason, (f"unrun:{unrun_name}",)))
         if self._checker is not None:
             raw_res = self._checker(profile, request, rubric)
             checks.extend(await raw_res if inspect.isawaitable(raw_res) else raw_res)

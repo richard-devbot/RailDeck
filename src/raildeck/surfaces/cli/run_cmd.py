@@ -71,6 +71,13 @@ def _print_outcome_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _build_docker_config(docker_image: str | None) -> Any:
+    if not docker_image or not docker_image.strip():
+        return None
+    val_mod = importlib.import_module("raildeck.runtime.validator")
+    return val_mod.DockerValidatorConfig(image=docker_image.strip())
+
+
 def _handle_run_start(args: argparse.Namespace) -> int:
     drv_mod = importlib.import_module("raildeck.runtime.loop.pipeline_driver")
     ws = (args.workspace or Path.cwd()).resolve()
@@ -83,6 +90,8 @@ def _handle_run_start(args: argparse.Namespace) -> int:
         express=bool(args.express),
         mode=args.mode,
         run_self_harden=bool(args.self_harden),
+        allow_host_test_commands=bool(getattr(args, "allow_host_tests", False)),
+        docker_validator_config=_build_docker_config(getattr(args, "docker_image", None)),
     )
     try:
         with drv_mod.PipelineDriver(db_path) as driver:
@@ -103,6 +112,8 @@ def _handle_run_resume(args: argparse.Namespace) -> int:
         mode=args.mode,
         workspace_root=args.workspace.resolve() if args.workspace is not None else None,
         run_self_harden=bool(args.self_harden),
+        allow_host_test_commands=bool(getattr(args, "allow_host_tests", False)),
+        docker_validator_config=_build_docker_config(getattr(args, "docker_image", None)),
     )
     try:
         with drv_mod.PipelineDriver(db_path) as driver:
@@ -140,15 +151,24 @@ def _handle_run_status(args: argparse.Namespace) -> int:
     return _emit_result(data, as_json=bool(args.as_json), lines=lines)
 
 
+def _split_check_cmd(raw: str) -> tuple[str, ...]:
+    tokens = shlex.split(raw, posix=os.name != "nt")
+    if os.name != "nt":
+        return tuple(tokens)
+    return tuple(
+        t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t
+        for t in tokens
+    )
+
+
 def _handle_goal_verify(args: argparse.Namespace) -> int:
     drv_mod = importlib.import_module("raildeck.runtime.loop.pipeline_driver")
     db_path = _resolve_db_path(args)
     if not db_path.exists():
         return _emit_error(f"Kernel database not found: {db_path}", bool(args.as_json), code=1)
     try:
-        posix_split = os.name != "nt"
         cmds = tuple(
-            tuple(shlex.split(c, posix=posix_split)) for c in (args.check_cmd or ()) if c.strip()
+            _split_check_cmd(c) for c in (args.check_cmd or ()) if c.strip()
         )
     except ValueError as exc:
         return _emit_error(f"Invalid --check-cmd: {exc}", bool(args.as_json), code=2)
@@ -208,6 +228,16 @@ def _register_run_subcommands(run_sub: Any) -> None:
     )
     st.add_argument("--run-id", default=None, help="Optional explicit run ID.")
     st.add_argument("--self-harden", action="store_true", help="Run SelfHardeningLoop after run.")
+    st.add_argument(
+        "--docker-image",
+        default=None,
+        help="Run stage validator command checks inside a Tier-2 Docker container image.",
+    )
+    st.add_argument(
+        "--allow-host-tests",
+        action="store_true",
+        help="Allow detected host test commands in --mode llm (requires trusted workspace).",
+    )
     _add_db_json_flags(st)
     st.set_defaults(handler=_handle_run_start)
 
@@ -225,6 +255,16 @@ def _register_run_subcommands(run_sub: Any) -> None:
         ),
     )
     res.add_argument("--self-harden", action="store_true", help="Run SelfHardeningLoop after run.")
+    res.add_argument(
+        "--docker-image",
+        default=None,
+        help="Run stage validator command checks inside a Tier-2 Docker container image.",
+    )
+    res.add_argument(
+        "--allow-host-tests",
+        action="store_true",
+        help="Allow detected host test commands in --mode llm (requires trusted workspace).",
+    )
     _add_db_json_flags(res)
     res.set_defaults(handler=_handle_run_resume)
 

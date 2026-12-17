@@ -332,6 +332,12 @@ async def _boot_two_repo_federation_hubs(
     client_key = Ed25519KeyPair.generate()
     api_hub = HubServer(tmp_path / "repo-api")
     client_hub = HubServer(tmp_path / "repo-client")
+    parent_ceiling = BudgetCeiling(
+        max_cost_usd=Decimal("5.00"),
+        max_tokens=10_000,
+        max_agent_exec_ms=60_000,
+        allowed_effects=frozenset({ToolEffect.READ, ToolEffect.WRITE}),
+    )
     api_disp = A2ARpcDispatcher(
         api_hub.stores.tasks,
         A2ADispatcherConfig(
@@ -339,6 +345,8 @@ async def _boot_two_repo_federation_hubs(
             url="http://127.0.0.1:8781",
             signing_key=api_key,
             workspace_root=str(api_hub.workspace_root),
+            autonomy_level=AutonomyLevel.AUTO_PILOT,
+            node_ceiling=parent_ceiling,
             enforcement_tier=EnforcementTier.TIER_1_KERNEL,
         ),
     )
@@ -349,6 +357,8 @@ async def _boot_two_repo_federation_hubs(
             url="http://127.0.0.1:8782",
             signing_key=client_key,
             workspace_root=str(client_hub.workspace_root),
+            autonomy_level=AutonomyLevel.AUTO_PILOT,
+            node_ceiling=parent_ceiling,
             enforcement_tier=EnforcementTier.TIER_2_HOST_HOOK,
         ),
     )
@@ -374,12 +384,6 @@ async def _boot_two_repo_federation_hubs(
     assert api_card_resp.status_code == 200 and client_card_resp.status_code == 200
     api_card = peer_card_from_agent_card(json.loads(api_card_resp.body))
     client_card = peer_card_from_agent_card(json.loads(client_card_resp.body))
-    parent_ceiling = BudgetCeiling(
-        max_cost_usd=Decimal("5.00"),
-        max_tokens=10_000,
-        max_agent_exec_ms=60_000,
-        allowed_effects=frozenset({ToolEffect.READ, ToolEffect.WRITE}),
-    )
     coordinator = FederationCoordinator(
         source_repo="repo-api", signing_key=coord_key, root_ceiling=parent_ceiling
     )
@@ -491,6 +495,12 @@ async def test_live_gate3_two_repo_a2a_federation_r8_and_merged_dsse_verify(
                             "source_repo": "repo-api",
                             "target_repo": "repo-nonexistent",
                             "task_title": "Must not run locally",
+                            "parent_ceiling": parent_ceiling.model_dump(mode="json"),
+                            "requested_ceiling": {
+                                "max_cost_usd": "1.00",
+                                "max_tokens": 1000,
+                                "max_agent_exec_ms": 5000,
+                            },
                         },
                     }
                 ).encode("utf-8"),

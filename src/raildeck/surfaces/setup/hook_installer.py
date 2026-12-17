@@ -298,7 +298,8 @@ def apply_hook_setup(
                 backup_path = target.with_name(f"{target.name}.bak")
                 if backup_path.is_symlink():
                     return _error_result(spec, target, "backup_symlink_refused")
-                _atomic_write_bytes(backup_path, cur_bytes)
+                if not backup_path.exists():
+                    _atomic_write_bytes(backup_path, cur_bytes)
                 backup_str = str(backup_path)
             _atomic_write_bytes(target, rendered)
             return replace(plan_result, applied=True, reason="applied", backup_path=backup_str)
@@ -306,6 +307,66 @@ def apply_hook_setup(
         return _error_result(spec, target, f"lock_timeout: {exc}")
     except OSError as exc:
         return _error_result(spec, target, f"io_error: {exc}")
+
+
+def _strip_event_map(raw_map: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+    new_map: dict[str, Any] = {}
+    changed = False
+    for evt, items in raw_map.items():
+        if not isinstance(items, list):
+            new_map[evt] = items
+            continue
+        pairs = [_strip_raildeck_from_item(item) for item in items]
+        changed = changed or any(mod for _, mod in pairs)
+        kept = [cleaned for cleaned, _ in pairs if cleaned is not None]
+        if kept:
+            new_map[evt] = kept
+    return new_map, changed
+
+
+def _strip_hooks_document(harness: str, existing: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+    doc = dict(existing)
+    container_key = _ANTIGRAVITY_GROUP_KEY if harness == "antigravity" else "hooks"
+    raw_map = doc.get(container_key)
+    if not isinstance(raw_map, Mapping):
+        return doc, False
+    new_map, changed = _strip_event_map(raw_map)
+    if new_map:
+        doc[container_key] = new_map
+    else:
+        doc.pop(container_key, None)
+    return doc, changed
+
+
+def remove_hook_setup(spec: ClientSpec, *, home: Path | None = None) -> HookInstallResult:
+    """Remove Raildeck hook entries from `spec`'s global hook config under file lock."""
+    target, early = _validate_target(spec, home)
+    if early is not None or target is None:
+        return early or _unsupported_result(spec)
+    harness = spec.hook_harness
+    if harness is None or not target.exists():
+        return HookInstallResult(
+            spec.name, harness, str(target), "unchanged", False, True, "not_present", 0,
+        )
+    try:
+        lock_path = target.with_name(f"{target.name}.rdk.lock")
+        with FileLock(str(lock_path), timeout=_LOCK_WAIT_SECONDS):
+            if target.is_symlink():
+                return _error_result(spec, target, "symlink_refused")
+            cur_bytes = target.read_bytes()
+            doc = _parse_json_object(cur_bytes)
+            stripped, changed = _strip_hooks_document(harness, doc)
+            if not changed:
+                return HookInstallResult(
+                    spec.name, harness, str(target), "unchanged", False, True, "unchanged", 0,
+                )
+            rendered = (json.dumps(stripped, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            _atomic_write_bytes(target, rendered)
+            return HookInstallResult(
+                spec.name, harness, str(target), "update", True, True, "removed", 0,
+            )
+    except (FileLockTimeout, OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return _error_result(spec, target, f"remove_error: {exc}")
 
 
 def _extract_event_maps(harness: str, data: Mapping[str, Any]) -> list[Mapping[str, Any]]:

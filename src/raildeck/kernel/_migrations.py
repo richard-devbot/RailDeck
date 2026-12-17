@@ -269,6 +269,11 @@ _V2_BACKFILL_STATEMENTS: tuple[str, ...] = (
         OR lower(metadata_json) LIKE '%raildeck.validation.v1%'
         OR lower(metadata_json) LIKE '%raildeck.stage_validation.v1%'
         OR lower(metadata_json) LIKE '%raildeck.runtime.validator.%'
+        OR lower(metadata_json) LIKE '%raildeck.validator.%'
+        OR lower(metadata_json) LIKE '%"provider":"validator"%'
+        OR lower(metadata_json) LIKE '%"provider":"validator.%'
+        OR lower(metadata_json) LIKE '%answer_key%'
+        OR lower(metadata_json) LIKE '%"role":"validator"%'
       )
     """,
     """

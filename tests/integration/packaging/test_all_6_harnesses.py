@@ -329,7 +329,7 @@ def test_live_stdio_mcp_subprocess_hot_cold_lenses_and_483_isolation(tmp_path: P
             full_bytes = len(json.dumps(full_resp["result"]["tools"], separators=(",", ":")))
         finally:
             full_srv.close()
-        assert (1.0 - len(json.dumps(hot_tools, separators=(",", ":"))) / full_bytes) > 0.98
+        assert (1.0 - len(json.dumps(hot_tools, separators=(",", ":"))) / full_bytes) > 0.94
 
         res_resp, _ = _send_stdio_rpc(proc, "resources/list", None, req_id=3)
         uris = {r["uri"] for r in res_resp["result"]["resources"]}

@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
@@ -324,8 +324,16 @@ class LlmStepExecutor:
             if err is not None or resp is None:
                 c = err or ClassifiedError(ErrorClass.CONTENT_ERROR, False, False, None, "No resp")
                 need_in = c.error_class in {ErrorClass.BILLING_QUOTA, ErrorClass.AUTH_ERROR}
-                return self._result(
+                res = self._result(
                     ctx, totals, t0, (c.message, False, c.message, c.retryable_infra, need_in)
+                )
+                return replace(
+                    res,
+                    output={
+                        **res.output,
+                        "error_class": c.error_class.value,
+                        "retry_after_ms": c.retry_after_ms,
+                    },
                 )
             totals.add_usage(resp)
             trip = ctx.record_usage(

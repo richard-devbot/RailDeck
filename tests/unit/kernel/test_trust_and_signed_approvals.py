@@ -169,14 +169,14 @@ def test_autonomy_precedence_and_untrusted_repo_config_ignored(
     assert revoke_workspace(ws) is False
     assert get_trusted_workspace(ws) is None
 
-    # Empty RDK_AUTONOMY_LEVEL does not override; non-empty env var takes top precedence.
+    # Empty RDK_AUTONOMY_LEVEL does not override; non-empty env var is clamped to trusted ceiling.
     trust_workspace(ws, autonomy=AutonomyLevel.SUPERVISED_WRITES, allow_repo_config=True)
     monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "   ")
     assert resolve_effective_autonomy(ws).level is AutonomyLevel.READ_ONLY_RECON
     monkeypatch.setenv("RDK_AUTONOMY_LEVEL", "auto_pilot")
     res_env = resolve_effective_autonomy(ws)
-    assert res_env.level is AutonomyLevel.AUTO_PILOT
-    assert res_env.source == "env"
+    assert res_env.level is AutonomyLevel.SUPERVISED_WRITES
+    assert res_env.source == "env_clamped"
 
 
 # --- 2. Fail-Closed Symlink, UID, Permissions & Malformed JSON Hygiene ---

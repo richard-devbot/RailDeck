@@ -454,10 +454,10 @@ def test_fail_closed_on_invalid_inputs_and_internal_exceptions(
     assert d_invalid.rule_id == "FAIL_CLOSED_ERROR"
     assert d_invalid.blast_radius is BlastRadius.CRITICAL
 
-    def _boom(_action: ToolAction, _ctx: PolicyContext) -> Any:
+    def _boom(_action: ToolAction, _ctx: PolicyContext, **_kwargs: Any) -> Any:
         raise RuntimeError("policy parser exploded")
 
-    monkeypatch.setattr(broker_mod, "evaluate_policy", _boom)
+    monkeypatch.setattr(broker_mod, "decide_core", _boom)
     ctx = _make_ctx()
     d_exc = decide(ToolAction(tool_name="read_file", effect=ToolEffect.READ), ctx)
     assert d_exc.is_denied

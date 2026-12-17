@@ -240,7 +240,7 @@ def _is_restricted_in_index(
     except sqlite3.Error:
         return True
     if row is None:
-        return False
+        return not _is_allowed_role(session_role)
     row_map = dict(row)
     vis = str(row_map.get("visibility") or "public").strip().lower()
     if vis == "human_only" or vis not in VALID_VISIBILITIES:

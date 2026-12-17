@@ -6,6 +6,7 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from raildeck.contracts.governance import PolicyContext
     from raildeck.governance.breakers import (
         BreakerState,
         BreakerTrip,
@@ -70,6 +71,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "BROKER_ENFORCED_RULES": ("raildeck.governance.policy_core", "BROKER_ENFORCED_RULES"),
     "CallDeduplicator": ("raildeck.governance.broker", "CallDeduplicator"),
     "PolicyBroker": ("raildeck.governance.broker", "PolicyBroker"),
+    "PolicyContext": ("raildeck.contracts.governance", "PolicyContext"),
     "decide": ("raildeck.governance.broker", "decide"),
     "VALID_LIFECYCLES": ("raildeck.governance.isolation", "VALID_LIFECYCLES"),
     "ExtensionIsolationError": ("raildeck.governance.isolation", "ExtensionIsolationError"),
@@ -126,6 +128,7 @@ __all__ = [
     "IsolatedExtensionRequest",
     "IsolatedExtensionResult",
     "PolicyBroker",
+    "PolicyContext",
     "ScopedSecretProxyPolicy",
     "ScopedSecretRule",
     "SecretRedactor",

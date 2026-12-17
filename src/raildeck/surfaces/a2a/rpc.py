@@ -81,7 +81,7 @@ class A2ADispatcherConfig:
     signing_key: Ed25519KeyPair
     workspace_root: str = "."
     enforcement_tier: EnforcementTier = EnforcementTier.TIER_1_KERNEL
-    autonomy_level: AutonomyLevel = AutonomyLevel.AUTO_PILOT
+    autonomy_level: AutonomyLevel = AutonomyLevel.SUPERVISED_WRITES
     node_ceiling: BudgetCeiling | None = None
     registered_tools: frozenset[str] = frozenset(
         {A2A_DELEGATE_TOOL, A2A_TASKS_GET_TOOL, A2A_TASKS_CANCEL_TOOL}
@@ -182,6 +182,7 @@ class A2ARpcDispatcher:
         self._results: dict[str, FederatedTaskResult] = {}
         self._tiers: dict[str, EnforcementTier] = {}
         self._owners: dict[str, str] = {}
+        self._actor_owners: dict[str, str] = {}
 
     @property
     def config(self) -> A2ADispatcherConfig:
@@ -235,10 +236,13 @@ class A2ARpcDispatcher:
             registered_tools=self._config.registered_tools,
         )
         decision = self._broker.decide(action, ctx)
-        if not decision.is_allowed or self._config.node_ceiling is None:
+        if not decision.is_allowed:
             return decision, tier
+        node_ceiling = (
+            self._config.node_ceiling if self._config.node_ceiling is not None else BudgetCeiling()
+        )
         node_dec = self._broker.decide(
-            action, ctx.model_copy(update={"parent_ceiling": self._config.node_ceiling})
+            action, ctx.model_copy(update={"parent_ceiling": node_ceiling})
         )
         return (node_dec if not node_dec.is_allowed else decision), tier
 
@@ -351,6 +355,8 @@ class A2ARpcDispatcher:
                 return _rpc_err(req_id, _ERR_TASK_NOT_FOUND, msg)
             return await self._forward_to_peer(req_id, scoped_req)
         task = self._ensure_run_and_task(scoped_req, run_id, stage)
+        if actor:
+            self._actor_owners[task.task_id] = actor
         self._tiers[task.task_id] = tier
         if self._executor is not None:
             executed = await self._run_local_executor(scoped_req, task, tier)
@@ -385,6 +391,12 @@ class A2ARpcDispatcher:
             return None, _rpc_err(
                 req_id, _ERR_POLICY_DENIED, "A2A task operation requires 'source_repo'",
                 {"rule_id": "A2A_OWNERSHIP_REQUIRED"},
+            )
+        owner_actor = self._actor_owners.get(task_id)
+        if actor and owner_actor and not hmac.compare_digest(actor, owner_actor):
+            msg = f"Authenticated caller '{actor}' does not own A2A task '{task_id}'"
+            return None, _rpc_err(
+                req_id, _ERR_POLICY_DENIED, msg, {"rule_id": "A2A_OWNERSHIP_DENIED"}
             )
         owner_repo = self._lookup_task_owner(task_id)
         if owner_repo is None:

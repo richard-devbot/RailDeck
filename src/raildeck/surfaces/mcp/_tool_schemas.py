@@ -80,46 +80,28 @@ _b = bool_prop
 _arr = arr_prop
 
 
+_PAGINATED_TOOLS: frozenset[str] = frozenset({
+    "list_tasks", "list_attempts", "list_outbox_events", "list_approvals",
+    "list_decisions", "discover_skills", "inbox_list", "replay_list_checkpoints",
+})
+
+
 def shared_cold_props(entity: str) -> dict[str, Any]:
-    """Rich standard filtering, policy-scope, evidence-ref, and budget schema fields."""
-    ev_kinds = ("retained-evidence", "evidence-file")
-    return {
-        "cursor": _s(f"Opaque pagination cursor from a previous {entity} response.", min_len=0),
-        "limit": _i(f"Maximum {entity} records per page (1..100).", minimum=1, maximum=100),
-        "sort_order": _e(f"Chronological sort order for {entity} results.", ("asc", "desc")),
-        "include_telemetry": _b(f"Include honest latency and pricing metrics for each {entity}."),
-        "delivery_budget_bytes": _i(
-            "Optional inline delivery byte budget override (4096..10485760); never refuses work.",
+    """Attach only the shared parameters that `entity` actually accepts."""
+    props: dict[str, Any] = {}
+    if entity in _PAGINATED_TOOLS:
+        props["cursor"] = _s(
+            f"Opaque pagination cursor from a previous {entity} response.", min_len=0
+        )
+        props["limit"] = _i(f"Maximum {entity} records per page (1..100).", minimum=1, maximum=100)
+        props["sort_order"] = _e(f"Chronological sort order for {entity} results.", ("asc", "desc"))
+    if not entity.startswith(("store_", "propose_", "inbox_send", "task_cancel")):
+        props["delivery_budget_bytes"] = _i(
+            "Optional inline delivery byte budget override (4096..10485760).",
             minimum=4096,
             maximum=10_485_760,
-        ),
-        "evidence_ref": obj_schema(
-            {
-                "kind": _e("Compact cross-tool evidence reference.", ev_kinds),
-                "evidence_id": _s("Canonical ev_<64 hex> digest.", pattern=r"^ev_[0-9a-f]{64}$"),
-                "path": _s("Optional workspace-relative path for evidence-file refs."),
-            },
-            ("kind", "evidence_id"),
-        ),
-        "policy_scope": obj_schema(
-            {
-                "role": _e("Canonical agent role evaluated under default-deny policy.", ROLES),
-                "autonomy_level": _e("Active autonomy dial level for side effects.", AUTONOMY),
-                "stage": _s("SDLC stage identifier such as plan, build, verify, or release."),
-                "allowed_paths": _arr("Monotonic allowed workspace path prefixes for scope."),
-                "allowed_hosts": _arr("Allowlisted destination hostnames for network effects."),
-                "approved_digests": _arr("Human digest-bound approval SHA-256 hashes."),
-            }
-        ),
-        "budget_filter": obj_schema(
-            {
-                "max_cost_usd": _s("Optional USD spend ceiling; None stays unpriced."),
-                "max_tokens": _i("Optional cumulative input+output token ceiling."),
-                "max_agent_exec_ms": _i("Optional agent execution cap in ms (no human wait)."),
-                "include_unpriced": _b("Retain unpriced entries (never $0.00).", default=True),
-            }
-        ),
-    }
+        )
+    return props
 
 
 def workflow_tool_defs() -> tuple[ColdToolDef, ...]:

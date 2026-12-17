@@ -227,15 +227,20 @@ class ArenaWorkspaceManager:
         return self._worktree_root
 
     def is_git_repo(self) -> bool:
-        """Return True iff `repo_root` is a Git repository."""
-        return (self._repo_root / ".git").exists()
+        """Return True iff `repo_root` is a real Git repository (case-exact `.git`)."""
+        git_entry = self._repo_root / ".git"
+        if not git_entry.exists():
+            return False
+        if not any(p.name == ".git" for p in self._repo_root.iterdir()):
+            return False
+        return git_entry.is_file() or (git_entry / "HEAD").is_file()
 
     async def resolve_base_commit(self, base_ref: str = "HEAD") -> str:
         """Resolve `base_ref` to a concrete Git commit SHA, or `'non-git'` for plain directories."""
         if not self.is_git_repo():
             return "non-git"
         proc = await run_process_tree(
-            ("git", "rev-parse", base_ref),
+            ("git", "-c", "core.hooksPath=/dev/null", "rev-parse", base_ref),
             cwd=self._repo_root,
             timeout_seconds=10.0,
         )
@@ -249,26 +254,57 @@ class ArenaWorkspaceManager:
         *,
         base_ref: str = "HEAD",
     ) -> ArenaWorktree:
-        """Create an isolated `git worktree` (when Git repo) or clean directory copy."""
+        """Create an isolated contender copy with its own git dir (never main `.git/hooks`)."""
         safe_id = _validate_contender_id(contender_id)
         self._worktree_root.mkdir(parents=True, exist_ok=True)
         dest = self._worktree_root / safe_id
         if dest.exists():
             await asyncio.to_thread(shutil.rmtree, dest, True)
-        if self.is_git_repo():
-            proc = await run_process_tree(
-                ("git", "worktree", "add", "--detach", str(dest), base_ref),
-                cwd=self._repo_root,
-                timeout_seconds=30.0,
-            )
-            if proc.returncode == 0:
-                return ArenaWorktree(
-                    contender_id=safe_id,
-                    path=dest.resolve(),
-                    mode="git_worktree",
-                    base_ref=base_ref,
-                )
         await asyncio.to_thread(_copy_clean_tree, self._repo_root, dest)
+        if self.is_git_repo():
+            init_proc = await run_process_tree(
+                ("git", "-c", "core.hooksPath=/dev/null", "init", "-q"),
+                cwd=dest,
+                timeout_seconds=15.0,
+            )
+            if init_proc.returncode == 0:
+                await run_process_tree(
+                    ("git", "-c", "core.hooksPath=/dev/null", "config", "user.name", "raildeck"),
+                    cwd=dest, timeout_seconds=10.0,
+                )
+                await run_process_tree(
+                    ("git", "-c", "core.hooksPath=/dev/null", "config", "user.email", "r@local"),
+                    cwd=dest, timeout_seconds=10.0,
+                )
+                await run_process_tree(
+                    (
+                        "git", "-c", "core.hooksPath=/dev/null",
+                        "config", "core.hooksPath", "/dev/null",
+                    ),
+                    cwd=dest, timeout_seconds=10.0,
+                )
+                await run_process_tree(
+                    ("git", "-c", "core.hooksPath=/dev/null", "add", "-A"),
+                    cwd=dest,
+                    timeout_seconds=15.0,
+                )
+                commit_proc = await run_process_tree(
+                    (
+                        "git", "-c", "core.hooksPath=/dev/null",
+                        "-c", "user.name=raildeck", "-c", "user.email=raildeck@local",
+                        "-c", "commit.gpgsign=false",
+                        "commit", "-q", "--allow-empty", "-m", "arena-baseline",
+                    ),
+                    cwd=dest,
+                    timeout_seconds=15.0,
+                )
+                if commit_proc.returncode == 0:
+                    return ArenaWorktree(
+                        contender_id=safe_id,
+                        path=dest.resolve(),
+                        mode="git_worktree",
+                        base_ref="HEAD",
+                    )
         return ArenaWorktree(
             contender_id=safe_id,
             path=dest.resolve(),
@@ -280,7 +316,10 @@ class ArenaWorkspaceManager:
         """Extract unified diff, SHA-256 digest, diff LOC, and authoritative changed file list."""
         if worktree.mode == "git_worktree":
             status_proc = await run_process_tree(
-                ("git", "status", "--porcelain=v1", "-z", "--untracked-files=all"),
+                (
+                    "git", "-c", "core.hooksPath=/dev/null",
+                    "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                ),
                 cwd=worktree.path,
                 timeout_seconds=15.0,
             )
@@ -288,7 +327,7 @@ class ArenaWorkspaceManager:
                 raise RuntimeError(f"git status failed: {status_proc.stderr.strip()}")
             changed_files, untracked_files = _parse_git_status_z(status_proc.stdout, worktree.path)
             tracked = await run_process_tree(
-                ("git", "diff", "--no-color", worktree.base_ref),
+                ("git", "-c", "core.hooksPath=/dev/null", "diff", "--no-color", worktree.base_ref),
                 cwd=worktree.path,
                 timeout_seconds=15.0,
             )

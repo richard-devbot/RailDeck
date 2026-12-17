@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -84,10 +85,34 @@ def _parse_json_dict(raw: object) -> dict[str, object]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+_CONFUSABLE_MAP = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0455": "s", "\u0458": "j",
+    "\u04bb": "h", "\u04cf": "l", "\u043d": "h", "\u043a": "k", "\u043c": "m",
+    "\u0442": "t", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p",
+    "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03c7": "x",
+})
+
+
+def canonical_principal_id(value: str) -> str:
+    """Normalize principal identity (NFKC, casefold, confusables) for SoD and uniqueness checks."""
+    return unicodedata.normalize("NFKC", value).strip().casefold().translate(_CONFUSABLE_MAP)
+
+
+def validate_principal_id(value: str) -> str:
+    """Validate that a newly registered principal_id is non-empty, printable ASCII."""
+    cleaned = unicodedata.normalize("NFKC", value).strip()
+    if not cleaned:
+        raise ValueError("principal_id must be non-empty")
+    if any(ord(ch) < 33 or ord(ch) > 126 for ch in cleaned):
+        raise ValueError(f"principal_id must be printable ASCII without confusables: {value!r}")
+    return cleaned
+
+
 def _add_actor(target: set[str], value: object, *, exclude_system: bool = False) -> None:
     if (
         isinstance(value, str)
-        and (cleaned := value.strip())
+        and (cleaned := canonical_principal_id(value))
         and (not exclude_system or cleaned not in _SYSTEM_ACTORS)
     ):
         target.add(cleaned)

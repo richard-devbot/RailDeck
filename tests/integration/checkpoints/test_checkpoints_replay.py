@@ -500,7 +500,7 @@ def test_cow_hardening_root_excludes_fifo_mode_tamper_abs_symlink_and_cli_fail_c
         assert snap_link.is_symlink()
         rewritten = os.readlink(snap_link)
         assert not os.path.isabs(rewritten)
-        assert rewritten == "../main.py"
+        assert rewritten.replace("\\", "/") == "../main.py"
 
         # Immutable snapshot permissions + chmod u+w tamper detection (even with unchanged bytes).
         if os.name == "posix":

@@ -234,6 +234,9 @@ def _setup_chmod_000_home(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
         f"args = {json.dumps(list(_PY_RDK_ARGS))}\n",
         encoding="utf-8",
     )
+    from raildeck.surfaces.setup.hook_installer import apply_hook_setup
+
+    apply_hook_setup(get_client("codex"), home=fake_home, hook_binary="rdk-hook")
     cursor_dir.chmod(0o000)
     gemini_dir.chmod(0o000)
     return fake_home, ws, cursor_dir, gemini_dir

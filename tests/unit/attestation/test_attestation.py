@@ -415,8 +415,9 @@ def test_build_bundle_fails_closed_on_tampered_evidence_blob(tmp_path: Path) -> 
     with KernelDatabase(db_path) as db:
         evidence = EvidenceStore(evidence_dir, db=db)
         blob_path = evidence.blob_path(ev_id)
-        if os.name == "posix":
-            os.chmod(blob_path, 0o600)
+        from raildeck.kernel.os_compat import set_writable_for_replace
+
+        set_writable_for_replace(blob_path)
         blob_path.write_bytes(b"corrupted-evidence-bytes")
         with pytest.raises(RuntimeError, match="Tampered evidence"):
             build_flight_recorder_bundle(
@@ -589,7 +590,7 @@ def _seed_tool_call_evidence(
     *,
     tamper_policy_decision: bool,
     legacy_tool_record: bool,
-) -> str:
+) -> tuple[str, str]:
     ctx = PolicyContext(
         run_id=run_id,
         task_id="t-code",
@@ -682,7 +683,7 @@ def _seed_tool_call_evidence(
         },
     )
     evidence.put_record(redacted_rec, run_id=run_id)
-    return first_id
+    return first_id, raw_dig
 
 
 def test_attestation_verdict_rules_and_deterministic_digest(tmp_path: Path) -> None:
@@ -863,7 +864,7 @@ def _seed_full_replayable_run(
                 },
             )
         )
-        first_ev_id = _seed_tool_call_evidence(
+        first_ev_id, write_dig = _seed_tool_call_evidence(
             evidence,
             run_id,
             ws_dir,
@@ -874,6 +875,13 @@ def _seed_full_replayable_run(
 
         approvals.register_principal(PrincipalCreate("alice", "Alice", ("reviewer",), "alice-pw!"))
         approvals.register_principal(PrincipalCreate("bob", "Bob", ("releaser",), "bob-pw!"))
+        g1 = GatePolicy(gate_id="G1_WRITE", stage="07-code", required_roles=("reviewer",))
+        approvals.record_approval(
+            ApprovalRequest(
+                run_id=run_id, policy=g1, principal_id="alice", secret="alice-pw!",
+                role="reviewer", artifact_digest=write_dig, verdict=ValidationVerdict.PASS,
+            )
+        )
         g2 = GatePolicy(gate_id="G2_REVIEW", stage="review", required_roles=("reviewer",))
         g3 = GatePolicy(
             gate_id="G3_RELEASE",
@@ -1035,10 +1043,12 @@ def test_six_pillar_replay_verify_detects_all_tamper_modes(tmp_path: Path) -> No
             db=db, evidence=EvidenceStore(ev5, db=db), run_id=rid5, signing_key=kp
         )
 
+    from raildeck.kernel.os_compat import set_writable_for_replace
+
     if os.name == "posix":
         with CheckpointGraph(s5) as g:
             os.chmod(Path(g.get_checkpoint(cp5).snapshot_path) / "app.py", 0o644)
-        os.chmod(blob_path, 0o600)
+    set_writable_for_replace(blob_path)
     blob_path.write_bytes(b"tampered-evidence-bytes")
 
     r5 = replay_verify_bundle(

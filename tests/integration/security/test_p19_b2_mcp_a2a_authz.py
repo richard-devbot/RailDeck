@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -579,7 +580,7 @@ async def test_a2a_durable_ownership_survives_restart_and_r6_denial(tmp_path: Pa
 
 
 def test_skills_tool_handles_hash_character_in_workspace_path(tmp_path: Path) -> None:
-    ws = tmp_path / "repo#1?percent%20dir"
+    ws = tmp_path / ("repo#1_percent%20dir" if os.name == "nt" else "repo#1?percent%20dir")
     ws.mkdir(parents=True)
     db_path = ws / ".raildeck" / "kernel.sqlite3"
     with KernelDatabase(db_path) as db:

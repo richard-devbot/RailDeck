@@ -159,6 +159,52 @@ def _extract_id(arguments: Mapping[str, Any], primary: str, alt: str) -> str | N
     return raw.strip() if isinstance(raw, str) and raw.strip() else None
 
 
+def _clamp_run_autonomy(
+    run_level: AutonomyLevel,
+    default_level: AutonomyLevel,
+    workspace_root: Path | str | None,
+) -> AutonomyLevel:
+    capped = _more_restrictive(run_level, default_level)
+    if workspace_root is None:
+        return capped
+    from raildeck.kernel.trust import get_trusted_workspace, resolve_effective_autonomy
+
+    try:
+        trusted = get_trusted_workspace(workspace_root)
+        if trusted is not None:
+            return _more_restrictive(capped, trusted.autonomy)
+        if default_level is not AutonomyLevel.AUTO_PILOT:
+            return _more_restrictive(capped, resolve_effective_autonomy(workspace_root).level)
+    except (OSError, PermissionError, ValueError):
+        return AutonomyLevel.READ_ONLY_RECON
+    return capped
+
+
+def _resolve_task_run(db: Any, task_id: str | None) -> tuple[str | None, AutonomyLevel | None]:
+    if task_id is None:
+        return None, None
+    trow = db.query_one("SELECT run_id FROM tasks WHERE task_id = ?", (task_id,))
+    if trow is None:
+        return None, None
+    task_run_id = str(trow["run_id"])
+    rrow = _lookup_run_row(db, task_run_id)
+    return task_run_id, (None if rrow is None else AutonomyLevel(str(rrow["autonomy_level"])))
+
+
+def _finalize_run_decision(
+    db: Any,
+    run_id: str,
+    level: AutonomyLevel,
+    meta: tuple[tuple[str, AutonomyLevel] | None, Path | str | None],
+) -> tuple[str, AutonomyLevel, frozenset[str]]:
+    strictest, ws = meta
+    if strictest is not None and strictest[1] is AutonomyLevel.READ_ONLY_RECON:
+        level = AutonomyLevel.READ_ONLY_RECON
+    if level is AutonomyLevel.READ_ONLY_RECON:
+        return run_id, level, frozenset()
+    return run_id, level, _load_approved_digests(db, run_id, ws)
+
+
 def resolve_run_autonomy_and_approvals(
     db: Any,
     arguments: Mapping[str, Any],
@@ -176,35 +222,30 @@ def resolve_run_autonomy_and_approvals(
     if ws is None and hasattr(db, "path") and isinstance(db.path, Path):
         ws = db.path.parent.parent if db.path.parent.name == ".raildeck" else db.path.parent
     try:
+        strictest = _find_most_restrictive_active_run(db)
+        task_run_id, task_level = _resolve_task_run(db, task_id)
         if explicit_run is not None:
             row = _lookup_run_row(db, explicit_run)
-            if row is not None:
-                return (
-                    explicit_run,
-                    AutonomyLevel(str(row["autonomy_level"])),
-                    _load_approved_digests(db, explicit_run, ws),
+            if row is None:
+                fallback = (
+                    _more_restrictive(strictest[1], default_level)
+                    if strictest is not None
+                    else default_level
                 )
-            strictest = _find_most_restrictive_active_run(db)
-            if strictest is not None:
-                return explicit_run, _more_restrictive(strictest[1], default_level), frozenset()
-            return explicit_run, default_level, frozenset()
-        if task_id is not None:
-            trow = db.query_one("SELECT run_id FROM tasks WHERE task_id = ?", (task_id,))
-            if trow is not None:
-                rid = str(trow["run_id"])
-                rrow = _lookup_run_row(db, rid)
-                if rrow is not None:
-                    return (
-                        rid,
-                        AutonomyLevel(str(rrow["autonomy_level"])),
-                        _load_approved_digests(db, rid, ws),
-                    )
-        strictest = _find_most_restrictive_active_run(db)
+                return explicit_run, fallback, frozenset()
+            level = _clamp_run_autonomy(
+                AutonomyLevel(str(row["autonomy_level"])), default_level, ws
+            )
+            if task_level is not None:
+                level = _more_restrictive(level, task_level)
+            return _finalize_run_decision(db, explicit_run, level, (strictest, ws))
+        if task_run_id is not None and task_level is not None:
+            level = _clamp_run_autonomy(task_level, default_level, ws)
+            return _finalize_run_decision(db, task_run_id, level, (strictest, ws))
         if strictest is not None:
-            rid, level = strictest
-            if level is AutonomyLevel.READ_ONLY_RECON:
-                return rid, level, frozenset()
-            return rid, level, _load_approved_digests(db, rid, ws)
+            rid, raw_level = strictest
+            level = _clamp_run_autonomy(raw_level, default_level, ws)
+            return _finalize_run_decision(db, rid, level, (strictest, ws))
         return "mcp-session", default_level, frozenset()
     except (sqlite3.Error, ValueError):
         return explicit_run or "mcp-session", AutonomyLevel.READ_ONLY_RECON, frozenset()

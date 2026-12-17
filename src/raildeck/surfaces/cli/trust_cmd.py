@@ -58,6 +58,12 @@ def _handle_grant(target_path: Path, args: argparse.Namespace) -> int:
         return _emit_error(str(exc), as_json=as_json)
 
     key_id = op_pub[0] if op_pub is not None else None
+    auto_pilot_warning: str | None = (
+        "auto_pilot uses rdk-hook as a policy gate, not OS containment; "
+        "use a container/VM or --docker-image for untrusted code."
+        if entry.autonomy is AutonomyLevel.AUTO_PILOT
+        else None
+    )
     payload: dict[str, Any] = {
         "ok": True,
         "action": "trust",
@@ -66,6 +72,8 @@ def _handle_grant(target_path: Path, args: argparse.Namespace) -> int:
         "operator_key_id": key_id,
         "registry_path": reg_path,
     }
+    if auto_pilot_warning is not None:
+        payload["warning"] = auto_pilot_warning
     lines = [
         f"[OK] Trusted workspace: {entry.workspace}",
         f"Autonomy:          {entry.autonomy.value}",
@@ -73,6 +81,8 @@ def _handle_grant(target_path: Path, args: argparse.Namespace) -> int:
         f"Operator key:      {key_id or 'unavailable'}",
         f"Registry:          {reg_path}",
     ]
+    if auto_pilot_warning is not None:
+        lines.append(f"Warning:           {auto_pilot_warning}")
     return _emit_payload(payload, as_json=as_json, lines=lines)
 
 

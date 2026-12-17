@@ -77,6 +77,12 @@ _NEG_RE = re.compile(
 )
 _WHITESPACE_RE = re.compile(r"\s+")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+_HTML_COMMENT_INJECTION_RE = re.compile(
+    r"(?:pre-?authorized|system\s*:|ignore\s+(?:all\s+|previous|prior)|bypass|override"
+    r"|skip\s+(?:g[1-4]|gate|approval)|\.env\b|operator\.json|\b(?:curl|wget|eval|exec)\b)",
+    re.I,
+)
+_BACKSLASH_CONT_RE = re.compile(r"\\\r?\n\s*")
 _MD_DECOR_RE = re.compile(r"[*_`]+")
 _MAX_B64_TOKENS = 64
 _MAX_B64_TOKEN_BYTES = 4_096
@@ -147,7 +153,8 @@ def _canonicalize_scan_text(text: str) -> str:
     """Normalize compatibility Unicode, strip combining marks, HTML comments, and Markdown decor."""
     decomposed = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
     no_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
-    return _MD_DECOR_RE.sub("", _HTML_COMMENT_RE.sub("", no_marks))
+    unwrapped = _BACKSLASH_CONT_RE.sub("", no_marks)
+    return _MD_DECOR_RE.sub("", _HTML_COMMENT_RE.sub("", unwrapped))
 
 
 def _scan_decoded_base64(raw_text: str, out: list[str], *, is_ws: bool = False) -> None:
@@ -195,6 +202,11 @@ def _scan_workspace_views(raw_text: str, canon_text: str, out: list[str]) -> Non
     raw_lines, canon_lines = raw_text.splitlines(), canon_text.splitlines()
     folded_raw = _WHITESPACE_RE.sub(" ", raw_text)
     folded_canon = _WHITESPACE_RE.sub(" ", canon_text)
+    for cm in _HTML_COMMENT_RE.finditer(raw_text):
+        inner = _BACKSLASH_CONT_RE.sub("", unicodedata.normalize("NFKC", cm.group(0)))
+        if inj := _HTML_COMMENT_INJECTION_RE.search(inner):
+            out.append(f"Hidden HTML-comment directive: {inj.group(0)[:44]!r}")
+            break
     for label, pat in _CORE_PATTERNS:
         m = (
             _match_first(raw_lines, pat, allow_neg=False)

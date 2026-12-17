@@ -19,6 +19,7 @@ from raildeck.contracts import (
     canonical_sha256,
     utc_now,
 )
+from raildeck.kernel._approval_queries import canonical_principal_id
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.db import KernelDatabase, dt_to_iso, ensure_utc, json_loads_dict
 from raildeck.kernel.decisions import DecisionQueueStore
@@ -344,6 +345,7 @@ class GoalVerifier:
             elif gate in _G3_ALIASES:
                 latest_g3 = item
         issues: list[str] = []
+        canon_owners = {canonical_principal_id(o) for o in owners if o.strip()}
         for label, apr in (("G2", latest_g2), ("G3", latest_g3)):
             if apr is None:
                 issues.append(f"missing_approval:{label}")
@@ -351,13 +353,15 @@ class GoalVerifier:
                 issues.append(f"unapproved_gate:{label}")
             elif ensure_utc(apr.expires_at) <= now:
                 issues.append(f"expired_approval:{label}")
-            elif apr.principal_id in owners:
+            elif canonical_principal_id(apr.principal_id) in canon_owners:
                 issues.append(f"builder_self_approval:{apr.principal_id}")
         if latest_g2 is not None and latest_g3 is not None:
             d2, d3 = latest_g2.artifact_digest.strip(), latest_g3.artifact_digest.strip()
             if not d2 or not d3 or d2 != d3:
                 issues.append("digest_mismatch:G2_G3")
-            if latest_g2.principal_id == latest_g3.principal_id:
+            if canonical_principal_id(latest_g2.principal_id) == canonical_principal_id(
+                latest_g3.principal_id
+            ):
                 issues.append(f"cross_gate_sod:{latest_g2.principal_id}")
         return issues
 
@@ -368,13 +372,16 @@ class GoalVerifier:
         by_p: dict[str, set[str]] = {}
         for item in approvals:
             if item.decision == "approved":
-                by_p.setdefault(item.principal_id, set()).add(item.gate_id.strip().upper())
+                by_p.setdefault(canonical_principal_id(item.principal_id), set()).add(
+                    item.gate_id.strip().upper()
+                )
         bad = [
             f"cross_gate_sod:{p}" for p, g in sorted(by_p.items())
             for ga, gb in _SOD_GROUPS if (g & ga) and (g & gb)
         ]
         owners = self._collect_builder_actors(run_id)
-        bad.extend(f"builder_self_approval:{p}" for p in sorted(by_p) if p in owners)
+        canon_owners = {canonical_principal_id(o) for o in owners if o.strip()}
+        bad.extend(f"builder_self_approval:{p}" for p in sorted(by_p) if p in canon_owners)
         for issue in self._check_required_gates(approvals, owners, ensure_utc(utc_now())):
             if issue not in bad:
                 bad.append(issue)

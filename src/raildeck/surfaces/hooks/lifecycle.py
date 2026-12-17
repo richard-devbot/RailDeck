@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
@@ -145,19 +146,30 @@ def _mark_prompt_cached(
         _debug_hook_error("prompt_dedup_write", exc)
 
 
+def _all_prompt_texts(raw_payload: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    seen: set[str] = set()
+    for key in _PROMPT_KEYS:
+        val = raw_payload.get(key)
+        if isinstance(val, str) and (s := val.strip()) and s not in seen:
+            seen.add(s)
+            parts.append(s)
+    return "\n".join(parts)
+
+
 def _handle_user_prompt(
     event: NormalizedHookEvent, raw_payload: Mapping[str, Any], workspace_root: Path,
     state_dir: Path | None,
 ) -> tuple[HookDecision, int, dict[str, Any]]:
     adapter = get_adapter(event.harness)
-    prompt_text = _first_text(raw_payload, _PROMPT_KEYS)
+    prompt_text = _all_prompt_texts(raw_payload)
     if not prompt_text:
         decision = _allow_decision(adapter.enforcement_tier, "user_prompt_submit")
         return (decision, 0, {"allow": True} if adapter.name == "opencode" else {})
 
     is_pre_inv = event.raw_event_name.strip().lower() in {"preinvocation", "pre_invocation"}
     policy_mode = _prompt_policy_mode()
-    prompt_sha256 = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest() if is_pre_inv else ""
+    prompt_sha256 = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
     prompt_store = _open_prompt_store(state_dir) if is_pre_inv else None
     if is_pre_inv and _is_prompt_cached(prompt_store, event.session_id, prompt_sha256, policy_mode):
         return (_allow_decision(adapter.enforcement_tier, "user_prompt_submit"), 0, {})
@@ -168,11 +180,14 @@ def _handle_user_prompt(
     blocked = policy_mode != "allow_all" and (
         bool(set(matches) & PROMPT_BLOCK_CATEGORIES) or (bool(matches) and policy_mode == "strict")
     )
-    emit_hook_outbox(workspace_root, "hook.user_prompt", event.session_id, {
+    outbox_payload: dict[str, Any] = {
         "harness": event.harness, "session_id": event.session_id,
-        "prompt_preview": _truncate(redacted_prompt, 256),
+        "prompt_sha256": prompt_sha256, "prompt_len": len(prompt_text),
         "secret_categories": list(matches), "blocked": blocked,
-    })
+    }
+    if os.environ.get("RDK_LOG_PROMPT_PREVIEW", "").strip() == "1":
+        outbox_payload["prompt_preview"] = _truncate(redacted_prompt, 256)
+    emit_hook_outbox(workspace_root, "hook.user_prompt", event.session_id, outbox_payload)
     if blocked:
         cats = ", ".join(matches)
         reason = (

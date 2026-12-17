@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
+from raildeck.contracts import AutonomyLevel, BudgetCeiling, ToolEffect
 from raildeck.kernel.ed25519 import Ed25519KeyPair
+from raildeck.kernel.trust import resolve_effective_autonomy, resolve_raildeck_home
 from raildeck.runtime.federation import FederationCoordinator
 from raildeck.surfaces.a2a import A2ADispatcherConfig, A2ARpcDispatcher
 from raildeck.surfaces.hub.auth import is_valid_host_header
@@ -28,16 +31,22 @@ def attach_a2a_state(
         hub.federation_coordinator = coordinator
 
 
-def _load_or_create_node_key(workspace_root: Path) -> Ed25519KeyPair:
-    key_path = workspace_root / ".raildeck" / "a2a_node_key.json"
+def _node_key_path(workspace_root: Path) -> Path:
+    ws_hash = hashlib.sha256(str(workspace_root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return resolve_raildeck_home() / "keys" / f"a2a_node_{ws_hash}.json"
+
+
+def _load_or_create_node_key(workspace_root: Path, *, create: bool = True) -> Ed25519KeyPair:
+    key_path = _node_key_path(workspace_root)
     if key_path.is_file():
         return Ed25519KeyPair.load_private_key(key_path)
     pair = Ed25519KeyPair.generate()
-    pair.save_private_key(key_path)
+    if create:
+        pair.save_private_key(key_path)
     return pair
 
 
-def _resolve_coordinator(hub: Any) -> FederationCoordinator:
+def _resolve_coordinator(hub: Any, *, allow_create_key: bool = True) -> FederationCoordinator:
     attached = getattr(hub, "federation_coordinator", None)
     if isinstance(attached, FederationCoordinator):
         return attached
@@ -45,9 +54,10 @@ def _resolve_coordinator(hub: Any) -> FederationCoordinator:
     if isinstance(disp, A2ARpcDispatcher) and disp.coordinator is not None:
         return disp.coordinator
     workspace = Path(hub.workspace_root)
-    key = _load_or_create_node_key(workspace)
+    key = _load_or_create_node_key(workspace, create=allow_create_key)
     coord = FederationCoordinator(source_repo=workspace.name or "raildeck", signing_key=key)
-    hub.federation_coordinator = coord
+    if allow_create_key or _node_key_path(workspace).is_file():
+        hub.federation_coordinator = coord
     return coord
 
 
@@ -65,30 +75,46 @@ def _resolve_base_url(
     return fallback
 
 
-def _resolve_dispatcher(hub: Any, req: HttpRequest) -> A2ARpcDispatcher:
+def _derive_node_ceiling(workspace: Path, autonomy: AutonomyLevel) -> BudgetCeiling:
+    effects = (
+        frozenset({ToolEffect.READ, ToolEffect.META})
+        if autonomy is AutonomyLevel.READ_ONLY_RECON
+        else frozenset({ToolEffect.READ, ToolEffect.META, ToolEffect.WRITE})
+    )
+    return BudgetCeiling(allowed_effects=effects, allowed_paths=(str(workspace.resolve()),))
+
+
+def _resolve_dispatcher(
+    hub: Any, req: HttpRequest, *, allow_create_key: bool = True
+) -> A2ARpcDispatcher:
     attached = getattr(hub, "a2a_dispatcher", None)
     if isinstance(attached, A2ARpcDispatcher):
         return attached
-    coord = _resolve_coordinator(hub)
+    coord = _resolve_coordinator(hub, allow_create_key=allow_create_key)
+    workspace = Path(hub.workspace_root)
+    autonomy = resolve_effective_autonomy(workspace).level
     cfg = A2ADispatcherConfig(
         repo_id=coord.source_repo,
         url=_resolve_base_url(hub, req),
         signing_key=coord.signing_key,
-        workspace_root=str(hub.workspace_root),
+        workspace_root=str(workspace),
+        autonomy_level=autonomy,
+        node_ceiling=_derive_node_ceiling(workspace, autonomy),
     )
     dispatcher = A2ARpcDispatcher(hub.stores.tasks, cfg, coordinator=coord)
-    hub.a2a_dispatcher = dispatcher
+    if allow_create_key or _node_key_path(workspace).is_file():
+        hub.a2a_dispatcher = dispatcher
     return dispatcher
 
 
 def _route_agent_card(hub: Any, req: HttpRequest) -> HttpResponse:
-    dispatcher = _resolve_dispatcher(hub, req)
+    dispatcher = _resolve_dispatcher(hub, req, allow_create_key=False)
     url = _resolve_base_url(hub, req, fallback=dispatcher.config.url)
     return json_response(dispatcher.agent_card(url=url), headers=_NO_STORE)
 
 
 def _route_federation_peers(hub: Any, _req: HttpRequest) -> HttpResponse:
-    coord = _resolve_coordinator(hub)
+    coord = _resolve_coordinator(hub, allow_create_key=False)
     peers = [card.model_dump(mode="json") for card in coord.list_peers()]
     return json_response(
         {"repo_id": coord.source_repo, "peers": peers, "count": len(peers)},

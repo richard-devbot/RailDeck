@@ -26,8 +26,10 @@ from raildeck.kernel._approval_queries import (
     _hash_secret,
     _row_to_approval,
     _row_to_principal,
+    canonical_principal_id,
     derive_latest_verdict_in_tx,
     derive_run_builders_in_tx,
+    validate_principal_id,
 )
 from raildeck.kernel.db import (
     KernelDatabase,
@@ -132,10 +134,29 @@ class ApprovalStore:
         """Register a named principal storing only scrypt salt + hash (never plaintext)."""
         if not spec.principal_id.strip() or not spec.secret:
             raise ValueError("principal_id and secret must be non-empty")
+        pid = validate_principal_id(spec.principal_id)
+        canon_pid = canonical_principal_id(pid)
         salt = secrets.token_bytes(16)
         secret_hash = _hash_secret(spec.secret, salt)
         created_at = ensure_utc(self._clock())
         with self._db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT principal_id, secret_salt, secret_hash, active FROM principals"
+            ).fetchall()
+            for row in existing:
+                other_pid = str(row["principal_id"])
+                if canonical_principal_id(other_pid) == canon_pid:
+                    raise ValueError(
+                        f"Principal ID {pid!r} collides with existing principal {other_pid!r}"
+                    )
+                if bool(int(row["active"])):
+                    other_salt = bytes.fromhex(str(row["secret_salt"]))
+                    if hmac.compare_digest(
+                        _hash_secret(spec.secret, other_salt), str(row["secret_hash"])
+                    ):
+                        raise ValueError(
+                            "Principal secret cannot be shared with an existing active principal"
+                        )
             conn.execute(
                 """
                 INSERT INTO principals (principal_id, display_name, roles_json, secret_salt,
@@ -143,7 +164,7 @@ class ApprovalStore:
                 VALUES (?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
-                    spec.principal_id,
+                    pid,
                     spec.display_name,
                     json_dumps_canonical(list(spec.roles)),
                     salt.hex(),
@@ -151,7 +172,7 @@ class ApprovalStore:
                     dt_to_iso(created_at),
                 ),
             )
-        return self.get_principal(spec.principal_id)
+        return self.get_principal(pid)
 
     def get_principal(self, principal_id: str) -> Principal:
         """Fetch a principal's public metadata."""
@@ -307,13 +328,13 @@ class ApprovalStore:
             raise ApprovalError(
                 f"Role {request.role!r} not permitted for gate {policy.gate_id}",
             )
-        all_builders = set(server_builders)
+        all_builders = {canonical_principal_id(b) for b in server_builders if b.strip()}
         if request.builder_principal_id is not None and request.builder_principal_id.strip():
-            all_builders.add(request.builder_principal_id.strip())
+            all_builders.add(canonical_principal_id(request.builder_principal_id))
         if (
             request.decision == "approved"
             and policy.forbid_builder_self_approval
-            and request.principal_id in all_builders
+            and canonical_principal_id(request.principal_id) in all_builders
         ):
             raise SeparationOfDutiesError(
                 f"Builder {request.principal_id} cannot self-approve gate {policy.gate_id}",
@@ -347,31 +368,34 @@ class ApprovalStore:
         if request.decision != "approved":
             return
         gate_id = request.policy.gate_id
+        canon_req = canonical_principal_id(request.principal_id)
         distinct = tuple(dict.fromkeys(request.policy.distinct_from_gates))
         if distinct:
             placeholders = ",".join("?" for _ in distinct)
-            row = conn.execute(
+            rows = conn.execute(
                 f"""
-                SELECT gate_id FROM approvals
-                WHERE run_id = ? AND principal_id = ? AND decision = 'approved'
+                SELECT gate_id, principal_id FROM approvals
+                WHERE run_id = ? AND decision = 'approved'
                   AND gate_id IN ({placeholders})
-                LIMIT 1
                 """,
-                (request.run_id, request.principal_id, *distinct),
-            ).fetchone()
-            if row is not None:
-                raise SeparationOfDutiesError(
-                    f"Principal {request.principal_id} already approved distinct gate "
-                    f"{row['gate_id']} and cannot approve {gate_id}",
-                )
+                (request.run_id, *distinct),
+            ).fetchall()
+            for row in rows:
+                if canonical_principal_id(str(row["principal_id"])) == canon_req:
+                    raise SeparationOfDutiesError(
+                        f"Principal {request.principal_id} already approved distinct gate "
+                        f"{row['gate_id']} and cannot approve {gate_id}",
+                    )
         # Bidirectional check: block if principal previously approved another gate whose
         # policy declared this gate_id as distinct.
         prev_events = conn.execute(
-            "SELECT payload_json FROM outbox "
-            "WHERE run_id = ? AND actor = ? AND event_type = 'approval.recorded'",
-            (request.run_id, request.principal_id),
+            "SELECT actor, payload_json FROM outbox "
+            "WHERE run_id = ? AND event_type = 'approval.recorded'",
+            (request.run_id,),
         ).fetchall()
         for evt in prev_events:
+            if canonical_principal_id(str(evt["actor"])) != canon_req:
+                continue
             try:
                 payload = json.loads(str(evt["payload_json"]))
             except ValueError:

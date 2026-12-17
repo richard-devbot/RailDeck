@@ -75,7 +75,13 @@ def _stage_temp_file(target: Path, data: bytes) -> Path:
     set_private_dir(target.parent)
     reject_symlink_or_foreign_owner(target)
     tmp_path = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     fd = os.open(tmp_path, flags, 0o600)
     try:
         view = memoryview(data)
@@ -403,9 +409,11 @@ class SkillSynthesizer:
         final_sha = sha256_hex(final_bytes)
 
         def _commit_approval() -> SkillPromotionReceipt:
+            self._store.workspace_root = self._ws_root
             with self._store.db.transaction():
                 rcpt = self._store.approve(
-                    skill_id, expected_sha256=live_sha, approved_by=approver, trust_tier=trust_tier
+                    skill_id, expected_sha256=live_sha, approved_by=approver,
+                    trust_tier=trust_tier,
                 )
                 self._store.pin_digest(
                     skill_id, expected_sha256=live_sha, new_sha256=final_sha,

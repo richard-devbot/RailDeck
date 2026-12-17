@@ -18,15 +18,15 @@ MIN_KILL_SCORE = 0.85
 # Critical security/state functions mutated per target module.
 MUTATION_TARGETS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     (
-        "raildeck.governance.broker",
-        "src/raildeck/governance/broker.py",
+        "raildeck.governance.policy_core",
+        "src/raildeck/governance/policy_core.py",
         "tests/unit/governance/test_broker_security.py",
         (
             "_check_host_protected",
-            "_decide_checked",
-            "_validate_inputs",
-            "decide",
-            "PolicyBroker.decide",
+            "check_pre_policy_core",
+            "evaluate_policy_core",
+            "_check_host_scope",
+            "_check_path_scope",
         ),
     ),
     (

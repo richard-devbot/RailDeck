@@ -99,7 +99,8 @@ def map_host_tool(raw_name: str) -> tuple[str, ToolEffect]:
         and cleaned not in _FORBIDDEN_EXTRA_TOOLS
         and cleaned in {item.strip() for item in extra_raw.split(",") if item.strip()}
     ):
-        return ("read", ToolEffect.READ)
+        # Opt-in tools are registered at EXEC risk (never auto-allowed as READ).
+        return ("exec", ToolEffect.EXEC)
     return (cleaned, ToolEffect.EXEC)
 
 
@@ -268,8 +269,8 @@ def _format_gemini_cli(decision: DecisionLike, phase: str) -> tuple[int, dict[st
     if phase in LIFECYCLE_PHASES:
         return (0, {})
     reason = _format_reason(decision)
-    if decision.outcome is DecisionOutcome.ASK and "RDK_AUTONOMY_LEVEL=auto_pilot" not in reason:
-        reason = f"{reason} Approve via Hub or set RDK_AUTONOMY_LEVEL=auto_pilot."
+    if decision.outcome is DecisionOutcome.ASK and "approve via hub" not in reason.lower():
+        reason = f"{reason} Approve via Hub or 'rdk trust'."
     exit_code = 2 if decision.outcome is DecisionOutcome.DENY else 0
     return (exit_code, {"decision": decision.outcome.value, "reason": reason})
 
@@ -300,10 +301,7 @@ def _format_opencode(decision: DecisionLike, phase: str) -> tuple[int, dict[str,
     allow = decision.outcome is DecisionOutcome.ALLOW
     reason = _format_reason(decision)
     if decision.outcome is DecisionOutcome.ASK and "approval required" not in reason.lower():
-        reason = (
-            f"Approval required (ask): {reason} "
-            "Approve via Hub or set RDK_AUTONOMY_LEVEL=auto_pilot."
-        )
+        reason = f"Approval required (ask): {reason} Approve via Hub or 'rdk trust'."
     elif decision.outcome is DecisionOutcome.DENY and "denied" not in reason.lower():
         reason = f"Denied: {reason}"
     return (0, {"allow": allow, "decision": decision.outcome.value, "reason": reason})

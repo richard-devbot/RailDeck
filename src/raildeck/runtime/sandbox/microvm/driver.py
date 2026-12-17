@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -22,6 +23,19 @@ from raildeck.runtime.sandbox.microvm.detect import (
 )
 
 _NESTED_SEATBELT_MARKER = "sandbox_apply: Operation not permitted"
+_BWRAP_USERNS_MARKERS: tuple[str, ...] = (
+    "setting up uid map",
+    "Creating new namespace failed",
+    "No permissions to creating new namespace",
+    "No permissions to create a new namespace",
+    "new namespace",
+    "user namespaces",
+    "loopback:",
+    "Failed RTM_NEWADDR",
+    "Can't mount",
+    "Operation not permitted",
+    "Permission denied",
+)
 
 _DOWNGRADE_LADDER: dict[IsolationTier, tuple[IsolationTier, ...]] = {
     IsolationTier.TIER_2_CONTAINER: (
@@ -54,11 +68,31 @@ class SandboxDriver(Protocol):
         """Execute `request` inside the driver's isolation boundary."""
 
 
-def _escape_sbpl_path(path: Path) -> str:
-    raw = str(path.resolve())
+def _runtime_roots_for_executable(cmd0: Path) -> list[Path]:
+    candidates: list[Path] = [Path(sys.prefix), Path(sys.base_prefix)]
+    cur = cmd0
+    for _ in range(16):
+        if not cur.exists() and not cur.is_symlink():
+            break
+        candidates.append(cur.parent.parent if cur.parent.name == "bin" else cur.parent)
+        if not cur.is_symlink():
+            break
+        target = Path(os.readlink(cur))
+        cur = target if target.is_absolute() else (cur.parent / target)
+    if cmd0.exists():
+        res = cmd0.resolve()
+        candidates.append(res.parent.parent if res.parent.name == "bin" else res.parent)
+    return candidates
+
+
+def _escape_sbpl_raw(raw: str) -> str:
     if "\x00" in raw or "\n" in raw or "\r" in raw:
         raise ValueError(f"Unsafe control character in Seatbelt path: {raw!r}")
     return raw.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _escape_sbpl_path(path: Path) -> str:
+    return _escape_sbpl_raw(str(path.resolve()))
 
 
 def build_seatbelt_profile(
@@ -70,21 +104,31 @@ def build_seatbelt_profile(
     """Generate a fail-closed macOS Seatbelt SBPL profile confined to `workspace_dir`."""
     ws = _escape_sbpl_path(workspace_dir)
     tmp_root = _escape_sbpl_path(Path(tempfile.gettempdir()))
-    read_roots = [
+    exec_roots = [
         "/usr",
         "/bin",
         "/sbin",
         "/System",
         "/Library",
+    ]
+    read_roots = [
+        *exec_roots,
         "/private/var/db",
         "/dev",
         ws,
         tmp_root,
     ]
-    py_prefix = _escape_sbpl_path(Path(sys.prefix))
-    if py_prefix not in read_roots:
-        read_roots.append(py_prefix)
+    for py_root in _runtime_roots_for_executable(Path(sys.executable)):
+        if not py_root.exists():
+            continue
+        for raw_p in (os.path.normpath(str(py_root)), str(py_root.resolve())):
+            escaped = _escape_sbpl_raw(raw_p)
+            if escaped not in read_roots:
+                read_roots.append(escaped)
+            if escaped not in exec_roots:
+                exec_roots.append(escaped)
     read_clauses = "\n".join(f'  (subpath "{root}")' for root in read_roots)
+    exec_clauses = "\n".join(f'  (subpath "{root}")' for root in exec_roots)
     write_clause = (
         '(allow file-write* (literal "/dev/null"))'
         if read_only_workspace
@@ -95,11 +139,46 @@ def build_seatbelt_profile(
         "(version 1)\n"
         "(deny default)\n"
         "(allow process-exec* process-fork sysctl-read)\n"
+        "(allow process-info* (target self))\n"
+        "(allow signal (target self))\n"
         "(allow file-read-metadata)\n"
+        '(allow file-read* (literal "/"))\n'
         f"(allow file-read*\n{read_clauses})\n"
+        f"(allow file-map-executable\n{exec_clauses})\n"
         f"{write_clause}\n"
         f"{net_clause}\n"
     )
+
+
+def _bwrap_bind_root(
+    root: Path, seen: set[str], extras: list[str]
+) -> None:
+    if not root.exists():
+        return
+    resolved = str(root.resolve())
+    logical = os.path.normpath(str(root))
+    for dest in dict.fromkeys((logical, resolved)):
+        if dest == "/" or dest in seen:
+            continue
+        if any(dest.startswith(base + "/") for base in ("/usr", "/bin", "/lib", "/lib64")):
+            continue
+        seen.add(dest)
+        extras.extend(("--ro-bind", resolved, dest))
+
+
+def _extra_bwrap_ro_binds(command: tuple[str, ...], workspace: str) -> list[str]:
+    extras: list[str] = []
+    if Path("/lib64").exists():
+        extras.extend(("--ro-bind", "/lib64", "/lib64"))
+    if not command:
+        return extras
+    cmd0 = Path(command[0])
+    if not cmd0.is_absolute():
+        return extras
+    seen = {"/usr", "/bin", "/lib", "/lib64", workspace}
+    for root in _runtime_roots_for_executable(cmd0):
+        _bwrap_bind_root(root, seen, extras)
+    return extras
 
 
 def build_bwrap_command(
@@ -111,6 +190,7 @@ def build_bwrap_command(
     workspace = str(Path(request.workspace_dir).resolve())
     bind_flag = "--ro-bind" if request.read_only_workspace else "--bind"
     net_flags = ("--share-net",) if request.network_enabled else ()
+    extra_binds = _extra_bwrap_ro_binds(request.command, workspace)
     return (
         bwrap_binary,
         "--unshare-all",
@@ -126,6 +206,7 @@ def build_bwrap_command(
         "--ro-bind",
         "/lib",
         "/lib",
+        *extra_binds,
         "--proc",
         "/proc",
         "--dev",
@@ -179,7 +260,7 @@ class LocalWorktreeSandboxDriver:
         if caps.is_macos and caps.sandbox_exec_path is not None:
             return await self._execute_macos(caps, request, allow_fallback)
         if caps.is_linux and caps.bwrap_path is not None:
-            return await self._execute_linux_bwrap(caps, request)
+            return await self._execute_linux_bwrap(caps, request, allow_fallback)
         if not allow_fallback:
             raise SandboxUnavailableError(
                 self.isolation_tier,
@@ -235,11 +316,35 @@ class LocalWorktreeSandboxDriver:
         self,
         caps: HostSandboxCapabilities,
         request: SandboxRequest,
+        allow_fallback: bool,
     ) -> SandboxResult:
         assert caps.bwrap_path is not None
         argv = build_bwrap_command(request, bwrap_binary=caps.bwrap_path)
         run = await run_scrubbed_argv(argv, request, self._redactor)
-        return make_sandbox_result(self.name, self.isolation_tier, run, os_sandbox_applied=True)
+        stderr_lower = run.stderr.lower()
+        userns_blocked = (
+            run.proc.returncode != 0
+            and "bwrap:" in stderr_lower
+            and any(marker.lower() in stderr_lower for marker in _BWRAP_USERNS_MARKERS)
+        )
+        if not userns_blocked:
+            return make_sandbox_result(self.name, self.isolation_tier, run, os_sandbox_applied=True)
+        if not allow_fallback:
+            raise SandboxUnavailableError(
+                self.isolation_tier,
+                (
+                    "Linux bwrap was refused by host namespace/AppArmor policy "
+                    "(Operation not permitted); refusing silent unsandboxed run."
+                ),
+                available_tiers=caps.available_tiers(),
+            )
+        return await self._execute_process_tree_fallback(
+            request,
+            limitations=(
+                "linux_bwrap_blocked_by_host_sandbox",
+                "tier_0_unsandboxed_process_tree_fallback",
+            ),
+        )
 
     async def _execute_process_tree_fallback(
         self,
