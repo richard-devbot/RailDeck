@@ -170,6 +170,14 @@ def _resolve_state_dir(state_dir: Path | None, workspace_root: Path) -> Path:
     return Path(env_dir) if env_dir else workspace_root / ".raildeck" / "state"
 
 
+def _default_hook_parent_ceiling(workspace_root: Path) -> HookBudgetCeiling:
+    return HookBudgetCeiling(
+        allowed_effects=_DEFAULT_BUILDER_EFFECTS,
+        allowed_paths=(str(workspace_root),),
+        allowed_hosts=(),
+    )
+
+
 def _build_context(
     event: NormalizedHookEvent, adapter: HarnessAdapter, workspace_root: Path
 ) -> HookPolicyContext:
@@ -180,6 +188,7 @@ def _build_context(
         role=AgentRole.BUILDER, autonomy_level=resolve_effective_autonomy(workspace_root).level,
         enforcement_tier=adapter.enforcement_tier,
         budget_ceiling=HookBudgetCeiling(allowed_effects=_DEFAULT_BUILDER_EFFECTS),
+        parent_ceiling=_default_hook_parent_ceiling(workspace_root),
         workspace_root=str(workspace_root), registered_tools=DEFAULT_HOOK_REGISTERED_TOOLS,
         approved_digests=frozenset(),
     )
@@ -195,8 +204,9 @@ def _hook_cache_digest(
     return canonical_sha256({
         "action_digest": action_digest(action), "stage": ctx.stage, "role": ctx.role.value,
         "autonomy_level": ctx.autonomy_level.value, "enforcement_tier": ctx.enforcement_tier.value,
-        "budget_ceiling": ctx.budget_ceiling, "workspace_root": ctx.workspace_root,
-        "registered_tools": ctx.registered_tools, "approved_digests": ctx.approved_digests,
+        "budget_ceiling": ctx.budget_ceiling, "parent_ceiling": ctx.parent_ceiling,
+        "workspace_root": ctx.workspace_root, "registered_tools": ctx.registered_tools,
+        "approved_digests": ctx.approved_digests,
         "crystallized_rule_ids": tuple(rule.rule_id for rule in rules),
     })
 

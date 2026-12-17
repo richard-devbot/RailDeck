@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, Protocol, TypedDict, Unpack
 
 from raildeck.contracts._canonical import check_finite_json
+from raildeck.contracts._ceiling_math import hosts_fit_within, paths_fit_within
 from raildeck.contracts._enums import (
     AgentRole,
     AutonomyLevel,
@@ -153,8 +154,13 @@ def _within_optional[T: (int, Decimal)](child: T | None, parent: T | None) -> bo
     return True if parent is None else (False if child is None else child <= parent)
 
 
-def ceiling_fits_within(child: BudgetCeilingLike, parent: BudgetCeilingLike) -> bool:
-    """Return True iff `child` never widens `parent` (Rule R8)."""
+def ceiling_fits_within(
+    child: BudgetCeilingLike,
+    parent: BudgetCeilingLike,
+    *,
+    workspace_root: str | None = None,
+) -> bool:
+    """Return True iff `child` never widens `parent` (Rule R8: empty paths=ws, hosts=none)."""
     if not (
         _within_optional(child.max_cost_usd, parent.max_cost_usd)
         and _within_optional(child.max_tokens, parent.max_tokens)
@@ -162,12 +168,9 @@ def ceiling_fits_within(child: BudgetCeilingLike, parent: BudgetCeilingLike) -> 
         and child.allowed_effects.issubset(parent.allowed_effects)
     ):
         return False
-    if parent.allowed_paths and (
-        not child.allowed_paths or not set(child.allowed_paths).issubset(parent.allowed_paths)
-    ):
-        return False
-    p_hosts = parent.allowed_hosts
-    return not p_hosts or set(child.allowed_hosts).issubset(p_hosts)
+    return paths_fit_within(
+        child.allowed_paths, parent.allowed_paths, workspace_root=workspace_root
+    ) and hosts_fit_within(child.allowed_hosts, parent.allowed_hosts)
 
 
 class _FrozenSlots:

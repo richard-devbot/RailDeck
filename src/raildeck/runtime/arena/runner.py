@@ -286,11 +286,16 @@ def _default_policy_ctx(run_id: str, workspace_root: Path) -> PolicyContext:
 def _narrow_ctx_for_worktree(base_ctx: PolicyContext, worktree: ArenaWorktree) -> PolicyContext:
     wt_root = str(worktree.path)
     narrowed = base_ctx.budget_ceiling.model_copy(update={"allowed_paths": (wt_root,)})
+    parent = (
+        base_ctx.parent_ceiling.model_copy(update={"allowed_paths": (wt_root,)})
+        if base_ctx.parent_ceiling is not None
+        else narrowed
+    )
     return base_ctx.model_copy(
         update={
             "task_id": f"arena:{worktree.contender_id}", "actor_id": worktree.contender_id,
             "workspace_root": wt_root, "budget_ceiling": narrowed,
-            "parent_ceiling": base_ctx.budget_ceiling,
+            "parent_ceiling": parent,
             "registered_tools": base_ctx.registered_tools | _ARENA_TOOLS,
         }
     )

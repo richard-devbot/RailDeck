@@ -20,6 +20,7 @@ from raildeck.contracts._policy_types import (
     HookDecision,
     PolicyContextLike,
     ToolActionLike,
+    ceiling_fits_within,
 )
 from raildeck.governance.paths import (
     fold_path_text,
@@ -354,7 +355,9 @@ def check_pre_policy_core(action: ToolActionLike, ctx: PolicyContextLike) -> Hoo
             f"Tool '{action.tool_name}' is not in registered_tools (Rule R6 closed world).",
             "R6_UNREGISTERED_TOOL", ctx.enforcement_tier, BlastRadius.HIGH,
         )
-    if ctx.parent_ceiling is not None and not ctx.budget_ceiling.fits_within(ctx.parent_ceiling):
+    if ctx.parent_ceiling is not None and not ceiling_fits_within(
+        ctx.budget_ceiling, ctx.parent_ceiling, workspace_root=ctx.workspace_root
+    ):
         return _deny(
             "budget_ceiling widens parent_ceiling (Rule R8 never-widen violation).",
             "R8_CEILING_WIDENING", ctx.enforcement_tier,
