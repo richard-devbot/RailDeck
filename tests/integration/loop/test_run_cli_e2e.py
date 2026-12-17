@@ -35,9 +35,10 @@ from raildeck.surfaces.cli.app import main as cli_main
 class _FlakyThenOkLlmTransport:
     """Deterministic Mode B transport failing once with 503 then returning priced usage."""
 
-    def __init__(self) -> None:
+    def __init__(self, workspace: Path | None = None) -> None:
         self.calls: int = 0
         self.prompts: list[str] = []
+        self._workspace = workspace
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         self.calls += 1
@@ -54,6 +55,8 @@ class _FlakyThenOkLlmTransport:
                 output_tokens=20,
                 cost_usd=Decimal("0.0020"),
             )
+        if self._workspace is not None and any("07-code" in m.content for m in request.messages):
+            (self._workspace / "llm_delta.py").write_text("DELTA = True\n", encoding="utf-8")
         return LlmResponse(
             content=f"Completed via fake LLM (call #{self.calls})",
             input_tokens=60,
@@ -251,6 +254,24 @@ async def test_pipeline_driver_setup_needs_blocks_stage_and_resume_skips_succeed
         assert resumed.usage_summary.total_events == 7
 
 
+def _make_ext_provider(ws: Path) -> Any:
+    def _provider(assignment: dict[str, Any]) -> ExternalHarnessSubmission:
+        if assignment["stage"] == "07-code":
+            (ws / "ext_delta.py").write_text("EXT = True\n", encoding="utf-8")
+        return ExternalHarnessSubmission(
+            assignment_id=str(assignment["assignment_id"]),
+            harness_id="antigravity",
+            summary=f"Harness completed {assignment['stage']}",
+            artifacts={"stage_result": f"completed:{assignment['stage']}"},
+            succeeded=True,
+            input_tokens=50,
+            output_tokens=20,
+            cost_usd=None,
+        )
+
+    return _provider
+
+
 @pytest.mark.integration
 async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Path) -> None:
     ws = tmp_path / "ws-modes"
@@ -276,17 +297,7 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
 
     # 2. Mode A ("external") with submission_provider suspends fail-closed on 09-deployment
     # until distinct human G2+G3 approvals are recorded, then completes cleanly on resume.
-    def _provider(assignment: dict[str, Any]) -> ExternalHarnessSubmission:
-        return ExternalHarnessSubmission(
-            assignment_id=str(assignment["assignment_id"]),
-            harness_id="antigravity",
-            summary=f"Harness completed {assignment['stage']}",
-            artifacts={"stage_result": f"completed:{assignment['stage']}"},
-            succeeded=True,
-            input_tokens=50,
-            output_tokens=20,
-            cost_usd=None,
-        )
+    _provider = _make_ext_provider(ws)
 
     def _record_human_g2_g3(driver: PipelineDriver, run_id: str) -> None:
         from raildeck.contracts import GatePolicy
@@ -360,7 +371,7 @@ async def test_pipeline_driver_external_llm_modes_and_retry_policy(tmp_path: Pat
 
     # 3. Mode B ("llm") retries transient 503 via RetryPolicy, fails closed on 09-deployment
     # without G2+G3, and completes + meters priced tokens once distinct human G2+G3 exist.
-    transport = _FlakyThenOkLlmTransport()
+    transport = _FlakyThenOkLlmTransport(ws)
     with PipelineDriver(tmp_path / "llm-ok" / "kernel.sqlite3") as driver:
         llm_blocked = await driver.start_run(
             PipelineRunSpec(

@@ -34,7 +34,9 @@ from raildeck.runtime.loop._pipeline_helpers import (
     _StageValidatorBackend,
     _workspace_read_tool,
     create_run_safe,
+    load_persisted_baseline,
     make_context_compiler,
+    record_git_baseline,
 )
 
 ExecutionMode = Literal["external", "llm", "dry-run"]
@@ -195,7 +197,9 @@ class PipelineDriver:
             self._checkpoint_graph = CheckpointGraph(self.db.path.parent)
         return self._checkpoint_graph
 
-    def _build_orch(self, ws: Path, cfg: ResumeRunOptions) -> rs.SdlcStageOrchestrator:
+    def _build_orch(
+        self, ws: Path, cfg: ResumeRunOptions, baseline: Any = None
+    ) -> rs.SdlcStageOrchestrator:
         ev, ts, db, dc = self.evidence_store, self.task_store, self.db, self.decisions
         comp = make_context_compiler(db, ev, self.okf_store)
         pkr = rs.StageContextPacker(ev, rk.DeliveryBudgeter(ev), compiler=comp)
@@ -220,10 +224,10 @@ class PipelineDriver:
         )
         cmd_checks = _detect_stage_command_checks(ws, cmd_opts)
         skipped_reason = _detect_skipped_test_reason(ws, cmd_opts)
-        baseline = _snapshot_test_files(ws) if cmd_checks.get("08-testing") else {}
+        test_baseline = _snapshot_test_files(ws)
         val_be = _StageValidatorBackend(
             svr, cmd_checks, docker_backend=docker_be,
-            test_guard=(skipped_reason, baseline),
+            test_guard=(skipped_reason, test_baseline, baseline, cfg.mode or "external"),
         )
         sch = rr.DagScheduler(
             rr.SchedulerDeps(ts, wrk, rr.ValidationRunner((val_be,))),
@@ -432,11 +436,13 @@ class PipelineDriver:
             raise ValueError("Invalid mode, profile, or empty objective")
         ws, run_id = spec.workspace_root.resolve(), spec.run_id or f"run_{secrets.token_hex(6)}"
         needs = rea.scan_setup_needs(ws, env=spec.env)
-        orch = self._build_orch(ws, spec)
         dig = f"sha256:{rc.sha256_hex(spec.objective.encode('utf-8'))}"
-        create_run_safe(self.db, self.task_store, orch, rs.RunLaunchSpec(
+        tmp_orch = self._build_orch(ws, spec)
+        create_run_safe(self.db, self.task_store, tmp_orch, rs.RunLaunchSpec(
             run_id, spec.workspace_root, dig, spec.express, spec.profile, spec.packs
         ))
+        baseline = record_git_baseline(self.outbox, self.evidence_store, run_id, ws)
+        orch = self._build_orch(ws, spec, baseline=baseline)
         self.outbox.append(rk.OutboxEventInput(
             run_id, "run.mode_selected", "pipeline-driver", payload={"mode": spec.mode},
         ))
@@ -462,7 +468,8 @@ class PipelineDriver:
             payload={"mode": resolved_mode, "resumed": True},
         ))
         plan = self.recovery.plan_recovery(run_id, reclaim_leases=True)
-        orch = self._build_orch(ws, opts)
+        baseline = load_persisted_baseline(self.outbox, self.evidence_store, run_id, ws)
+        orch = self._build_orch(ws, opts, baseline=baseline)
         self._resume_eligible_inputs(run_id, opts, orch)
         exp = len(self.task_store.list_tasks(run_id)) <= 7
         return await self._drive_run(orch, run_id, opts, (ws, (), plan, "resumed", exp))

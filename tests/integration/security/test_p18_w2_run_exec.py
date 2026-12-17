@@ -39,6 +39,9 @@ from raildeck.surfaces.cli.run_cmd import _print_outcome_lines
 class _StubLlmTransport:
     """Deterministic stub transport for verifying `--mode llm` read-only tool scope."""
 
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     async def complete(self, request: LlmRequest) -> LlmResponse:
         if not any(m.role == "tool" for m in request.messages):
             return LlmResponse(
@@ -48,6 +51,8 @@ class _StubLlmTransport:
                 output_tokens=5,
                 cost_usd=Decimal("0.0005"),
             )
+        if self._workspace is not None and any("07-code" in m.content for m in request.messages):
+            (self._workspace / "stub_delta.py").write_text("STUB = True\n", encoding="utf-8")
         return LlmResponse(
             content="Read-only analysis complete",
             input_tokens=20,
@@ -376,7 +381,7 @@ async def test_llm_mode_surfaces_read_only_tool_scope_and_mode_help_clarity(
                 run_id="run-llm-scope",
                 express=True,
                 mode="llm",
-                llm_transport=_StubLlmTransport(),
+                llm_transport=_StubLlmTransport(ws),
                 llm_config=LlmExecutorConfig(model="stub-model", max_infra_retries=0),
             )
         )
@@ -427,7 +432,7 @@ async def test_llm_mode_surfaces_read_only_tool_scope_and_mode_help_clarity(
             "run-llm-scope",
             ResumeRunOptions(
                 mode="llm",
-                llm_transport=_StubLlmTransport(),
+                llm_transport=_StubLlmTransport(ws),
                 llm_config=LlmExecutorConfig(model="stub-model", max_infra_retries=0),
             ),
         )

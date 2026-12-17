@@ -217,15 +217,20 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
 
         runner = StageValidatorRunner(evidence_store=evidence, checker=_custom_checker)
 
-        # Happy path with real sealed evidence, real command check, and custom checker.
+        ws = tmp_path / "ws"
+        baseline_files = {p.name: "0" for p in ()}
+        (ws / "api.py").write_text("def handle() -> str:\n    return 'ok'\n", encoding="utf-8")
+
+        # Happy path with real sealed evidence, real code diff, command check, and custom checker.
         ok = await runner.validate(
             StageValidationInput(
                 run_id="run-loop-1",
                 task_id="run-loop-1:07-code",
                 stage_id="07-code.initial",
                 builder_output={"summary": "Implemented API", "evidence_refs": [ev_id]},
-                workspace_dir=tmp_path / "ws",
+                workspace_dir=ws,
                 command_checks={"smoke": [sys.executable, "-c", "print('ok')"]},
+                baseline_files=baseline_files,
             )
         )
         assert ok.verdict is ValidationVerdict.PASS
@@ -312,6 +317,8 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
                 task_id="run-loop-1:07-code",
                 stage_id="07-code",
                 builder_output={"summary": "Implemented", "evidence_refs": [ev_id]},
+                workspace_dir=ws,
+                baseline_files=baseline_files,
             )
         )
         assert unrun.verdict is ValidationVerdict.UNAVAILABLE
