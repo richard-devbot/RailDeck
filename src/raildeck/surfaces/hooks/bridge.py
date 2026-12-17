@@ -22,6 +22,7 @@ from raildeck.contracts._policy_types import (
     HookPolicyContext,
     HookToolAction,
 )
+from raildeck.governance.paths import fold_path_text
 from raildeck.surfaces.hooks.adapters import (
     HARNESS_ADAPTERS,
     LIFECYCLE_PHASES,
@@ -60,16 +61,47 @@ class HookResponse(NamedTuple):
     enforcement_tier: EnforcementTier
 
 
+def _same_path_identity(a: Path, b: Path) -> bool:
+    if a == b or fold_path_text(str(a)) == fold_path_text(str(b)):
+        return True
+    try:
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _is_under_forbidden_root(candidate: Path, forbidden: Path) -> bool:
+    cand_fold = fold_path_text(str(candidate)).rstrip("/") or "/"
+    forb_fold = fold_path_text(str(forbidden)).rstrip("/") or "/"
+    if cand_fold == forb_fold or cand_fold.startswith(f"{forb_fold}/"):
+        return True
+    try:
+        if not forbidden.exists():
+            return False
+    except OSError:
+        return False
+    for ancestor in (candidate, *candidate.parents):
+        try:
+            if ancestor.exists() and os.path.samefile(ancestor, forbidden):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _is_forbidden_workspace(candidate: Path) -> bool:
     home = Path.home().resolve()
-    if candidate in {Path("/").resolve(), Path("/var").resolve(), home}:
+    exact_roots = (Path("/"), Path("/").resolve(), Path("/var"), Path("/var").resolve(), home)
+    if any(_same_path_identity(candidate, root) for root in exact_roots):
         return True
     for p in (*map(Path, _FORBIDDEN_SUBTREE_ROOTS), *(home / d for d in _FORBIDDEN_HOME_DOTDIRS)):
+        if _is_under_forbidden_root(candidate, p):
+            return True
         try:
             resolved = p.resolve()
         except OSError:
             continue
-        if candidate == resolved or candidate.is_relative_to(resolved):
+        if resolved != p and _is_under_forbidden_root(candidate, resolved):
             return True
     return False
 

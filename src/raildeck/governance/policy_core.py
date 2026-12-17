@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import posixpath
 from collections.abc import Sequence
 
 from raildeck.contracts._canonical import canonical_sha256
@@ -21,6 +22,7 @@ from raildeck.contracts._policy_types import (
     ToolActionLike,
 )
 from raildeck.governance.paths import (
+    fold_path_text,
     is_host_protected,
     is_read_protected_path,
     is_within_allowed_paths,
@@ -216,8 +218,18 @@ def _normalize_glob_path(raw: str) -> str:
     return cleaned
 
 
+def _fold_and_collapse_glob(raw: str) -> str:
+    folded = fold_path_text(raw).strip().replace("\\", "/")
+    if folded:
+        folded = posixpath.normpath(folded)
+    return _normalize_glob_path(folded)
+
+
 def _path_candidates(raw_path: str, workspace_root: str | None) -> tuple[str, ...]:
     candidates: list[str] = [_normalize_glob_path(raw_path)]
+    folded_raw = _fold_and_collapse_glob(raw_path)
+    if folded_raw and folded_raw not in candidates:
+        candidates.append(folded_raw)
     try:
         resolved = normalize_path(raw_path, workspace_root=workspace_root)
     except (OSError, ValueError):
@@ -227,9 +239,10 @@ def _path_candidates(raw_path: str, workspace_root: str | None) -> tuple[str, ..
     if workspace_root is not None:
         try:
             ws = normalize_path(workspace_root).rstrip("/")
-            prefix = f"{ws}/"
-            if resolved.lower().startswith(prefix.lower()):
-                rel = resolved[len(prefix) :]
+            prefix_folded = f"{posixpath.normpath(fold_path_text(ws).replace(chr(92), '/'))}/"
+            res_folded = posixpath.normpath(fold_path_text(resolved).replace("\\", "/"))
+            if res_folded.startswith(prefix_folded):
+                rel = res_folded[len(prefix_folded) :]
                 if rel and rel not in candidates:
                     candidates.append(rel)
         except (OSError, ValueError):
@@ -246,11 +259,11 @@ def _matches_path_globs(
         return True
     if not target_paths:
         return False
-    norm_globs = tuple(_normalize_glob_path(g).lower() for g in path_globs if g.strip())
+    norm_globs = tuple(_fold_and_collapse_glob(g) for g in path_globs if g.strip())
     for raw_path in target_paths:
         for candidate in _path_candidates(raw_path, workspace_root):
-            lowered = candidate.lower()
-            if any(fnmatch.fnmatchcase(lowered, glob) for glob in norm_globs):
+            folded = _fold_and_collapse_glob(candidate)
+            if any(fnmatch.fnmatchcase(folded, glob) for glob in norm_globs):
                 return True
     return False
 

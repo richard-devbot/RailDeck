@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from itertools import groupby
 from typing import Any
 
+from raildeck.governance.paths import fold_path_text
+
 _PATH_SCALAR_KEYS = frozenset({
     "path", "file_path", "filepath", "file_uri", "fileuri", "target_file", "targetfile",
     "target_path", "targetpath", "target_dir", "targetdir", "absolute_path", "absolutepath",
@@ -70,7 +72,9 @@ _PROTECTED_SUBSTR_RE = re.compile(
 _PROTECTED_GLOB_ANCHORS = (
     ".git/config", ".ssh/id_rsa", ".aws/credentials", ".env", ".env.local", ".git", ".ssh", ".aws",
     ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".raildeck", ".claude", ".cursor", ".codex",
-    ".gemini", ".opencode")
+    ".gemini", ".opencode", ".claude/settings.json", ".github/workflows",
+    ".raildeck/kernel.sqlite3", ".raildeck/trusted_workspaces.json",
+    "trusted_workspaces.json", "opencode.json", "opencode.jsonc", "keys/operator.json")
 _NETWORK_CLIS = frozenset({
     "curl", "wget", "http", "xh", "nc", "ncat", "netcat", "ssh", "scp", "rsync", "ftp", "sftp",
     "telnet", "dig", "nslookup", "host", "openssl", "socat"})
@@ -250,22 +254,32 @@ def _segments(toks: list[str]) -> list[list[str]]:
     return [list(g) for k, g in groupby(toks, key=lambda t: t not in _SHELL_SEPS) if k]
 
 
+def _literal_prefix_len(pattern: str) -> int:
+    for idx, ch in enumerate(pattern):
+        if ch in "*?[":
+            return idx
+    return len(pattern)
+
+
 def _match_protected_glob(raw_tok: str) -> tuple[str, bool] | None:
-    if not any(c in _STRIP_QUOTED_RE.sub("", raw_tok) for c in "*?["):
+    if not any(c in fold_path_text(_STRIP_QUOTED_RE.sub("", raw_tok)) for c in "*?["):
         return None
-    unq = _norm_cand(raw_tok.replace("'", "").replace('"', ""))
+    unq = _norm_cand(fold_path_text(raw_tok.replace("'", "").replace('"', "")))
     if unq.startswith("-"):
         unq = unq.split("=" if "=" in unq else "@", 1)[1] if ("=" in unq or "@" in unq) else ""
     norm = unq.replace("\\", "/")
     has_home, parts = norm.startswith("~/"), [p for p in norm.split("/") if p]
     for idx, seg in enumerate(parts):
-        if seg.startswith((".", "[.")):
-            sub, sl = "/".join(parts[idx:]).lower(), seg.lower()
-            sw, gw = any(c in sub for c in "*?["), any(c in sl for c in "*?[")
-            if hit := next((a for a in _PROTECTED_GLOB_ANCHORS
-                            if (sw and fnmatch.fnmatchcase(a, sub))
-                            or ("/" not in a and gw and fnmatch.fnmatchcase(a, sl))), None):
-                return (hit, has_home)
+        is_dot = seg.startswith((".", "[."))
+        if not is_dot and _literal_prefix_len(seg) < 4:
+            continue
+        sub, sl = "/".join(parts[idx:]).lower(), seg.lower()
+        sw, gw = any(c in sub for c in "*?["), any(c in sl for c in "*?[")
+        anchors = (a for a in _PROTECTED_GLOB_ANCHORS if a.startswith(".") is is_dot)
+        if hit := next((a for a in anchors
+                        if (sw and fnmatch.fnmatchcase(a, sub))
+                        or ("/" not in a and gw and fnmatch.fnmatchcase(a, sl))), None):
+            return (hit, has_home)
     return None
 
 
@@ -315,27 +329,31 @@ def _extract_token_paths(tokens: list[str], paths: list[str], seen: set[str]) ->
                 if any(c in tok.split("=", 1)[0] for c in "/\\") else [tok.split("=", 1)[1]])
                 if ("=" in tok and not after_redir) else [tok])
         for c in (_norm_cand(r) for r in raws):
-            if c and c not in {".", "..", "/dev/null"} and not (
-                _SCHEME_URL_RE.match(c) or c.lower().startswith("file://")
+            cf = fold_path_text(c)
+            if c and cf not in {"", ".", "..", "/dev/null"} and not (
+                _SCHEME_URL_RE.match(cf) or cf.startswith("file://")
             ) and (c[0] not in ";&|<>()" if after_redir else (
-                c.startswith(("~", "/", "./", "../")) or bool(_WIN_DRIVE_RE.match(c))
-                or "/" in c or "\\" in c or (c.startswith(".") and len(c) > 1)
+                cf.startswith(("~", "/", "./", "../")) or bool(_WIN_DRIVE_RE.match(cf))
+                or "/" in cf or "\\" in cf or (cf.startswith(".") and len(cf) > 1)
             )):
                 _add(paths, seen, c)
         after_redir = False
 
 
 def _extract_shell_paths(cmd: str, paths: list[str], seen: set[str]) -> None:
+    folded = fold_path_text(cmd)
     for c in (
         *(d for m in _FILE_URI_RE.finditer(cmd) if (d := _decode_file_uri(m.group(0)))),
         *(_norm_cand(m.group(0)) for m in _PROTECTED_SUBSTR_RE.finditer(cmd)),
+        *(_norm_cand(m.group(0)) for m in _PROTECTED_SUBSTR_RE.finditer(folded)),
         *(f"~/{g[0]}" if g[1] else g[0]
           for t in _RAW_SHELL_SPLIT_RE.findall(cmd) if (g := _match_protected_glob(t))),
     ):
         _add(paths, seen, c)
     if (tokens := _tokenize(cmd)) is None:
-        for m in _PROTECTED_SUBSTR_RE.finditer(re.sub(r"['\"]", "", cmd)):
-            _add(paths, seen, _norm_cand(m.group(0)))
+        for text in (cmd, folded):
+            for m in _PROTECTED_SUBSTR_RE.finditer(re.sub(r"['\"]", "", text)):
+                _add(paths, seen, _norm_cand(m.group(0)))
     else:
         _extract_token_paths(tokens, paths, seen)
 
@@ -368,7 +386,8 @@ def extract_target_paths(arguments: Mapping[str, Any], *, is_exec: bool = False)
                     _add(paths, seen, f"~/{g[0]}" if g[1] else g[0])
     for val in _iter_arg_vals(arguments, _GLOB_ARG_KEYS):
         if isinstance(val, str) and val.strip():
-            for m in _PROTECTED_SUBSTR_RE.finditer(val):
+            for m in (*_PROTECTED_SUBSTR_RE.finditer(val),
+                      *_PROTECTED_SUBSTR_RE.finditer(fold_path_text(val))):
                 _add(paths, seen, _norm_cand(m.group(0)))
             if g := _match_protected_glob(val):
                 _add(paths, seen, f"~/{g[0]}" if g[1] else g[0])
@@ -522,11 +541,12 @@ def _has_gov_cli_invocation(cmd: str) -> bool:
 def detect_shell_obfuscation(arguments: Mapping[str, Any], *, is_exec: bool = False) -> str | None:
     """Return a deny reason if any shell command argument uses obfuscation/evasion, else None."""
     for val in _cmd_vals(arguments, is_exec):
-        if _INLINE_INTERP_RE.search(val) and (
-            prim := next((p for p in _INTERP_PRIMITIVES if p in val.lower()), None)
+        folded = fold_path_text(val)
+        if (_INLINE_INTERP_RE.search(val) or _INLINE_INTERP_RE.search(folded)) and (
+            prim := next((p for p in _INTERP_PRIMITIVES if p in folded), None)
         ):
             return f"Blocked inline interpreter obfuscation/probing primitive '{prim}'."
-        if msg := next((m for pat, m in _OBF_RULES if pat.search(val)), None):
+        if msg := next((m for pat, m in _OBF_RULES if pat.search(val) or pat.search(folded)), None):
             return msg
         if _has_gov_cli_invocation(val):
             return "Blocked human-only Raildeck governance CLI invocation via shell."

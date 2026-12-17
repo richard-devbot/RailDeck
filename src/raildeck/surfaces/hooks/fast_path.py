@@ -106,11 +106,22 @@ def _resolve_fast_workspace(
     return None
 
 
+def _has_unsafe_link_or_nlink(path: str) -> bool:
+    import stat
+
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink > 1)
+
+
 def _is_safe_read_path(raw: str, ws_real: str) -> bool:
     cleaned = raw.strip()
     if (
         not cleaned
-        or "\x00" in cleaned
+        or not cleaned.isascii()
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
         or cleaned.startswith("~")
         or "file://" in cleaned.lower()
         or ".." in cleaned
@@ -121,17 +132,19 @@ def _is_safe_read_path(raw: str, ws_real: str) -> bool:
     lowered = cleaned.lower()
     if any(tok in lowered for tok in _PROTECTED_SUBSTRS):
         return False
-    if "/" not in cleaned and ":" not in cleaned and not cleaned.startswith("."):
-        return not os.path.islink(os.path.join(ws_real, cleaned))
     joined = (
         cleaned
         if cleaned.startswith("/") or (len(cleaned) >= 2 and cleaned[1] == ":")
         else os.path.join(ws_real, cleaned)
     )
-    if os.path.islink(joined):
+    if _has_unsafe_link_or_nlink(joined):
         return False
+    if "/" not in cleaned and ":" not in cleaned and not cleaned.startswith("."):
+        return True
     resolved = os.path.realpath(joined)
     if resolved != ws_real and not resolved.startswith(ws_real + os.sep):
+        return False
+    if _has_unsafe_link_or_nlink(resolved):
         return False
     rel = os.path.relpath(resolved, ws_real)
     return not any(p.startswith(".") for p in rel.split(os.sep) if p not in {"", "."})
