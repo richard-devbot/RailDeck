@@ -21,7 +21,7 @@ from raildeck.kernel._ssh_signer import (
     is_openssh_key_protected,
     parse_sshsig_ed25519,
     run_ssh_keygen_sign,
-    sshsig_signed_data,
+    verify_ssh_signature,
 )
 from raildeck.kernel._system_pin import OperatorCustodyError, require_pinned_operator_public_key
 
@@ -158,7 +158,7 @@ def legacy_operator_key_path(home: Path) -> Path:
 
 
 def _expected_key_id(alg: str, pub_bytes: bytes) -> str:
-    prefix = "ssh-ed25519" if alg == "ssh-ed25519" else "ed25519"
+    prefix = alg if alg in {"ssh-ed25519", "sk-ssh-ed25519"} else "ed25519"
     return f"{prefix}:{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
 
 
@@ -166,7 +166,7 @@ def _parse_pub_entry(loaded: Mapping[str, Any]) -> tuple[str, str] | None:
     alg = str(loaded.get("alg", ""))
     pub_hex, key_id = loaded.get("public_key_hex"), loaded.get("key_id")
     if (
-        alg not in {"ed25519", "ssh-ed25519", _ENC_ALG}
+        alg not in {"ed25519", "ssh-ed25519", "sk-ssh-ed25519", _ENC_ALG}
         or not isinstance(pub_hex, str)
         or not isinstance(key_id, str)
     ):
@@ -203,15 +203,16 @@ def load_public_key_from_home(home: Path) -> tuple[str, str] | None:
 def verify_operator_signature(
     key_id: str, public_key_hex: str, payload: bytes, sig_hex: str
 ) -> bool:
-    """Verify an Ed25519 or OpenSSH `SSHSIG` Ed25519 operator signature (pure stdlib)."""
+    """Verify an Ed25519 or OpenSSH `SSHSIG` Ed25519/SK operator signature (pure stdlib)."""
     from raildeck.kernel.ed25519 import verify_signature
 
     try:
         sig_bytes = bytes.fromhex(sig_hex)
     except ValueError:
         return False
-    msg = sshsig_signed_data(payload) if key_id.startswith("ssh-ed25519:") else payload
-    return verify_signature(public_key_hex, msg, sig_bytes)
+    if key_id.startswith(("ssh-ed25519:", "sk-ssh-ed25519:")):
+        return verify_ssh_signature(key_id, public_key_hex, payload, sig_bytes)
+    return verify_signature(public_key_hex, payload, sig_bytes)
 
 
 def _pin_or_match_public_key(home: Path, key_id: str, pub_hex: str, custody: str) -> None:
@@ -225,7 +226,8 @@ def _pin_or_match_public_key(home: Path, key_id: str, pub_hex: str, custody: str
             f"Operator signer key_id {key_id!r} does not match pinned key {existing[0]!r}"
         )
     if not pub_path.exists():
-        alg = "ssh-ed25519" if key_id.startswith("ssh-ed25519:") else "ed25519"
+        prefix = key_id.partition(":")[0]
+        alg = prefix if prefix in {"ssh-ed25519", "sk-ssh-ed25519"} else "ed25519"
         atomic_write_json_fast(
             home,
             pub_path,
@@ -482,7 +484,8 @@ def invoke_external_signer(signer_cmd: str, payload: bytes, *, home: Path) -> tu
         verify_pub_bytes = bytes.fromhex(verify_pub)
     except ValueError as exc:
         raise OperatorCustodyError("External signer returned invalid public_key_hex") from exc
-    alg = "ssh-ed25519" if kid.startswith("ssh-ed25519:") else "ed25519"
+    prefix = kid.partition(":")[0]
+    alg = prefix if prefix in {"ssh-ed25519", "sk-ssh-ed25519"} else "ed25519"
     if len(verify_pub_bytes) != 32 or not hmac.compare_digest(
         kid, _expected_key_id(alg, verify_pub_bytes)
     ):

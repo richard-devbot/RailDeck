@@ -390,7 +390,7 @@ def register(subparsers: Any) -> None:
     )
     p.add_argument(
         "--algorithm",
-        choices=("ed25519", "ssh-ed25519"),
+        choices=("ed25519", "ssh-ed25519", "sk-ssh-ed25519"),
         default=None,
         help="Public key algorithm for 'rdk trust pin-key --pubkey-hex' (default: ed25519).",
     )

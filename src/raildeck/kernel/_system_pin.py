@@ -18,8 +18,8 @@ _SYSTEM_PIN_PATH: Path | None = None
 _REQUIRE_ROOT_PIN_OWNER: bool = True
 
 _PIN_SCHEMA_VERSION = 1
-_PIN_ALGS = frozenset({"ed25519", "ssh-ed25519"})
-_STAGING_ALGS = frozenset({"ed25519", "ssh-ed25519", "ed25519-scrypt-v1"})
+_PIN_ALGS = frozenset({"ed25519", "ssh-ed25519", "sk-ssh-ed25519"})
+_STAGING_ALGS = frozenset({"ed25519", "ssh-ed25519", "sk-ssh-ed25519", "ed25519-scrypt-v1"})
 _READ_CAP = 65_536
 PIN_KEY_HINT = "Run 'sudo rdk trust pin-key' to install the root-owned operator public key pin."
 
@@ -53,7 +53,7 @@ def system_pin_path() -> Path:
 
 
 def _expected_key_id(alg: str, pub_bytes: bytes) -> str:
-    prefix = "ssh-ed25519" if alg == "ssh-ed25519" else "ed25519"
+    prefix = alg if alg in _PIN_ALGS else "ed25519"
     return f"{prefix}:{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
 
 
@@ -253,7 +253,8 @@ def _read_staging_pubkey_from_home(home: Path) -> tuple[str, str, str] | None:
         parsed = _parse_key_entry(loaded, _STAGING_ALGS)
         if parsed is not None:
             kid, pub_hex = parsed
-            alg = "ssh-ed25519" if kid.startswith("ssh-ed25519:") else "ed25519"
+            prefix = kid.partition(":")[0]
+            alg = prefix if prefix in _PIN_ALGS else "ed25519"
             return alg, kid, pub_hex
     return None
 
@@ -284,8 +285,8 @@ def _parse_explicit_pubkey(
         raise ValueError("Invalid --pubkey-hex: expected 32-byte (64-hex) Ed25519 public key.")
     if algorithm is not None:
         alg = algorithm.strip().lower()
-    elif key_id is not None and key_id.strip().startswith("ssh-ed25519:"):
-        alg = "ssh-ed25519"
+    elif key_id is not None and key_id.strip().partition(":")[0] in _PIN_ALGS:
+        alg = key_id.strip().partition(":")[0]
     else:
         alg = "ed25519"
     if alg not in _PIN_ALGS:

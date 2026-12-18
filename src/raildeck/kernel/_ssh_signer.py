@@ -1,4 +1,4 @@
-"""Pure-stdlib OpenSSH `SSHSIG` Ed25519 signing and verification helpers (L3)."""
+"""Pure-stdlib OpenSSH `SSHSIG` Ed25519 / Ed25519-SK signing and verification helpers (L3)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ import tempfile
 from pathlib import Path
 
 SSH_NAMESPACE = "raildeck.operator.v1"
+_SK_ED25519 = b"sk-ssh-ed25519@openssh.com"
+_SK_UP_FLAG = 0x01
+_STRIP_SSH_ENV = frozenset({"SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_ASKPASS", "DISPLAY"})
 
 
 def _ssh_str(data: bytes) -> bytes:
@@ -45,7 +48,7 @@ def sshsig_signed_data(payload: bytes, namespace: str = SSH_NAMESPACE) -> bytes:
 
 
 def parse_sshsig_ed25519(armored_sig: str) -> tuple[str, str, str]:
-    """Parse an OpenSSH `SSHSIG` Ed25519 signature into `(key_id, public_key_hex, sig_hex)`."""
+    """Parse an OpenSSH `SSHSIG` Ed25519 or Ed25519-SK signature into `(key_id, pub_hex, sig)`."""
     blob = _decode_pem_body(armored_sig)
     if len(blob) < 10 or blob[:6] != b"SSHSIG" or struct.unpack(">I", blob[6:10])[0] != 1:
         raise ValueError("Invalid SSHSIG header or version")
@@ -59,18 +62,76 @@ def parse_sshsig_ed25519(armored_sig: str) -> tuple[str, str, str]:
         raise ValueError(f"Unsupported SSHSIG hash algorithm: {hash_alg!r}")
     sig_blob, _ = _read_ssh_str(blob, pos)
     pk_type, ppos = _read_ssh_str(pub_blob, 0)
-    raw_pub, _ = _read_ssh_str(pub_blob, ppos)
+    raw_pub, ppos = _read_ssh_str(pub_blob, ppos)
     sig_type, spos = _read_ssh_str(sig_blob, 0)
-    raw_sig, _ = _read_ssh_str(sig_blob, spos)
-    if pk_type != b"ssh-ed25519" or sig_type != b"ssh-ed25519":
-        raise ValueError("Unsupported non-Ed25519 SSHSIG algorithm")
+    raw_sig, spos = _read_ssh_str(sig_blob, spos)
     if len(raw_pub) != 32 or len(raw_sig) != 64:
         raise ValueError("Invalid Ed25519 key or signature length in SSHSIG")
-    return f"ssh-ed25519:{hashlib.sha256(raw_pub).hexdigest()[:16]}", raw_pub.hex(), raw_sig.hex()
+    fp = hashlib.sha256(raw_pub).hexdigest()[:16]
+    if pk_type == b"ssh-ed25519" and sig_type == b"ssh-ed25519":
+        return f"ssh-ed25519:{fp}", raw_pub.hex(), raw_sig.hex()
+    if pk_type == _SK_ED25519 and sig_type == _SK_ED25519:
+        app, _ = _read_ssh_str(pub_blob, ppos)
+        if spos + 5 > len(sig_blob):
+            raise ValueError("Truncated SK SSHSIG flags/counter")
+        flags = sig_blob[spos]
+        if (flags & _SK_UP_FLAG) == 0:
+            raise ValueError("Refusing SK SSHSIG without user-presence touch flag")
+        envelope = sig_blob[spos : spos + 5] + raw_sig + app
+        return f"sk-ssh-ed25519:{fp}", raw_pub.hex(), envelope.hex()
+    raise ValueError("Unsupported non-Ed25519 SSHSIG algorithm")
+
+
+def verify_ssh_signature(
+    key_id: str, public_key_hex: str, payload: bytes, sig_bytes: bytes
+) -> bool:
+    """Verify an `ssh-ed25519:` or `sk-ssh-ed25519:` signature against `payload`."""
+    from raildeck.kernel.ed25519 import verify_signature
+
+    signed_data = sshsig_signed_data(payload)
+    if key_id.startswith("sk-ssh-ed25519:"):
+        if len(sig_bytes) < 69 or (sig_bytes[0] & _SK_UP_FLAG) == 0:
+            return False
+        app = sig_bytes[69:]
+        msg = (
+            hashlib.sha256(app).digest()
+            + sig_bytes[:5]
+            + hashlib.sha256(signed_data).digest()
+        )
+        return verify_signature(public_key_hex, msg, sig_bytes[5:69])
+    return verify_signature(public_key_hex, signed_data, sig_bytes)
+
+
+def _is_sk_ed25519_touch_required(pub_blob: bytes, priv_blob: bytes) -> bool:
+    pk_type, ppos = _read_ssh_str(pub_blob, 0)
+    if pk_type != _SK_ED25519:
+        return False
+    pub_pk, ppos = _read_ssh_str(pub_blob, ppos)
+    pub_app, _ = _read_ssh_str(pub_blob, ppos)
+    if len(pub_pk) != 32 or len(priv_blob) < 8:
+        return False
+    c1, c2 = struct.unpack(">II", priv_blob[:8])
+    if c1 != c2:
+        return False
+    priv_type, pos = _read_ssh_str(priv_blob, 8)
+    priv_pk, pos = _read_ssh_str(priv_blob, pos)
+    priv_app, pos = _read_ssh_str(priv_blob, pos)
+    if (
+        priv_type != _SK_ED25519
+        or priv_pk != pub_pk
+        or priv_app != pub_app
+        or pos >= len(priv_blob)
+    ):
+        return False
+    sk_flags = priv_blob[pos]
+    pos += 1
+    _, pos = _read_ssh_str(priv_blob, pos)  # key_handle
+    _, _ = _read_ssh_str(priv_blob, pos)  # reserved
+    return (sk_flags & _SK_UP_FLAG) != 0
 
 
 def is_openssh_key_protected(key_path: Path) -> bool:
-    """Return True iff `key_path` is a passphrase-encrypted or FIDO2 `-sk` OpenSSH private key."""
+    """Return True iff `key_path` is passphrase-encrypted or touch-required `sk-ssh-ed25519`."""
     try:
         text = key_path.read_text(encoding="utf-8")
         if "BEGIN OPENSSH PRIVATE KEY" not in text:
@@ -84,17 +145,19 @@ def is_openssh_key_protected(key_path: Path) -> bool:
         if cipher != b"none" and kdf != b"none":
             return True
         _, pos = _read_ssh_str(blob, pos)
-        if pos + 4 > len(blob) or struct.unpack(">I", blob[pos : pos + 4])[0] < 1:
+        if pos + 4 > len(blob) or struct.unpack(">I", blob[pos : pos + 4])[0] != 1:
             return False
-        pub_blob, _ = _read_ssh_str(blob, pos + 4)
-        key_type, _ = _read_ssh_str(pub_blob, 0)
-        return key_type.startswith(b"sk-")
+        pub_blob, pos = _read_ssh_str(blob, pos + 4)
+        priv_blob, _ = _read_ssh_str(blob, pos)
+        return _is_sk_ed25519_touch_required(pub_blob, priv_blob)
     except (OSError, UnicodeDecodeError, ValueError, binascii.Error):
         return False
 
 
 def run_ssh_keygen_sign(resolved_key: Path, payload: bytes) -> tuple[str, str, str]:
-    """Run `ssh-keygen -Y sign` with `stdin=DEVNULL` and return `(key_id, pub_hex, sig_hex)`."""
+    """Run `ssh-keygen -Y sign` with ssh-agent/askpass stripped so `/dev/tty` or touch is forced."""
+    env = {k: v for k, v in os.environ.items() if k not in _STRIP_SSH_ENV}
+    env["SSH_ASKPASS_REQUIRE"] = "never"
     with tempfile.TemporaryDirectory(prefix="rdk-sshsig-") as tmp_dir:
         os.chmod(tmp_dir, 0o700)
         msg_path = Path(tmp_dir) / "payload.bin"
@@ -104,7 +167,7 @@ def run_ssh_keygen_sign(resolved_key: Path, payload: bytes) -> tuple[str, str, s
                 "ssh-keygen", "-Y", "sign", "-f", str(resolved_key),
                 "-n", SSH_NAMESPACE, str(msg_path),
             ],
-            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30,
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30,
         )
         if proc.returncode != 0:
             raise PermissionError(f"ssh-keygen signing failed (rc={proc.returncode})")
