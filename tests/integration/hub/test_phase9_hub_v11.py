@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import re
 import struct
@@ -352,6 +353,16 @@ def test_phase9_live_apis_multi_attempt_honest_metrics_and_redaction(tmp_path: P
         hub.close()
 
 
+def _evict_studio3d_modules() -> None:
+    for mod_name in [
+        k
+        for k in list(sys.modules)
+        if k == "raildeck_studio3d" or k.startswith("raildeck_studio3d.")
+    ]:
+        sys.modules.pop(mod_name, None)
+    importlib.invalidate_caches()
+
+
 def test_phase9_all_10_multipage_html_routes_chrome_csp_and_static_assets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -413,6 +424,7 @@ def test_phase9_all_10_multipage_html_routes_chrome_csp_and_static_assets(
         assert _req(hub, "/static/unknown.js", hdrs).status_code == 404
     finally:
         hub.close()
+        _evict_studio3d_modules()
 
 
 def _assert_glb_security_jail(hub: HubServer, hdrs: dict[str, str], cache_dir: Path) -> None:
@@ -439,28 +451,33 @@ def test_phase9_studio3d_6_glb_streaming_etag_304_and_security_jail(
     if str(STUDIO3D_SRC) not in sys.path:
         monkeypatch.syspath_prepend(str(STUDIO3D_SRC))
 
-    from raildeck_studio3d.glb_assets import CANONICAL_GLB_SLOTS, import_glb_assets
-
-    assert CANONICAL_GLB_SLOTS["manager-chair"]["license"] == "Apache-2.0"
-    src_dir, cache_dir = tmp_path / "glb_src", tmp_path / "glb_cache"
-    src_dir.mkdir()
-    for slot, spec in CANONICAL_GLB_SLOTS.items():
-        (src_dir / spec["filename"]).write_bytes(_make_minimal_glb(slot))
-    (src_dir / "ATTRIBUTIONS.md").write_text(
-        "# Model Attributions\n- manager-chair: Apache-2.0\n", encoding="utf-8"
-    )
-    if REFS_GLB_DIR.is_dir():
-        ref_names = {p.name for p in REFS_GLB_DIR.iterdir() if p.is_file()}
-        for spec in CANONICAL_GLB_SLOTS.values():
-            assert spec["filename"] in ref_names
-        assert "ATTRIBUTIONS.md" in ref_names
-
-    monkeypatch.setenv("RAILDECK_STUDIO3D_ASSETS", str(cache_dir))
-    imp = import_glb_assets(src_dir, target_dir=cache_dir)
-    assert (imp["imported_count"], imp["total_slots"], imp["attributions_copied"]) == (6, 6, True)
-
-    hub = HubServer(tmp_path)
+    hub: HubServer | None = None
     try:
+        from raildeck_studio3d.glb_assets import CANONICAL_GLB_SLOTS, import_glb_assets
+
+        assert CANONICAL_GLB_SLOTS["manager-chair"]["license"] == "Apache-2.0"
+        src_dir, cache_dir = tmp_path / "glb_src", tmp_path / "glb_cache"
+        src_dir.mkdir()
+        for slot, spec in CANONICAL_GLB_SLOTS.items():
+            (src_dir / spec["filename"]).write_bytes(_make_minimal_glb(slot))
+        (src_dir / "ATTRIBUTIONS.md").write_text(
+            "# Model Attributions\n- manager-chair: Apache-2.0\n", encoding="utf-8"
+        )
+        if REFS_GLB_DIR.is_dir():
+            ref_names = {p.name for p in REFS_GLB_DIR.iterdir() if p.is_file()}
+            for spec in CANONICAL_GLB_SLOTS.values():
+                assert spec["filename"] in ref_names
+            assert "ATTRIBUTIONS.md" in ref_names
+
+        monkeypatch.setenv("RAILDECK_STUDIO3D_ASSETS", str(cache_dir))
+        imp = import_glb_assets(src_dir, target_dir=cache_dir)
+        assert (imp["imported_count"], imp["total_slots"], imp["attributions_copied"]) == (
+            6,
+            6,
+            True,
+        )
+
+        hub = HubServer(tmp_path)
         assert _req(hub, "/api/studio3d/assets/manager.glb", {}).status_code == 401
         hdrs = _auth_headers(hub)
 
@@ -486,4 +503,6 @@ def test_phase9_studio3d_6_glb_streaming_etag_304_and_security_jail(
         assert attr_resp.status_code == 200 and "Apache-2.0" in attr_resp.body.decode("utf-8")
         _assert_glb_security_jail(hub, hdrs, cache_dir)
     finally:
-        hub.close()
+        if hub is not None:
+            hub.close()
+        _evict_studio3d_modules()

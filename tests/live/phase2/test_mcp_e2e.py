@@ -34,6 +34,17 @@ def _wire_bytes(obj: Any) -> int:
 
 
 def _rdk_cmd(*args: str) -> list[str]:
+    import raildeck.kernel._system_pin as sp
+
+    if sp._SYSTEM_PIN_PATH is not None:
+        bootstrap = (
+            "import sys; from pathlib import Path; "
+            "import raildeck.kernel._system_pin as sp; "
+            f"sp._SYSTEM_PIN_PATH = Path({str(sp._SYSTEM_PIN_PATH)!r}); "
+            "sp._REQUIRE_ROOT_PIN_OWNER = False; "
+            "from raildeck.surfaces.cli.app import main; sys.exit(main(sys.argv[1:]))"
+        )
+        return [sys.executable, "-c", bootstrap, *args]
     rdk_bin = Path(sys.executable).parent / "rdk"
     if rdk_bin.is_file():
         return [str(rdk_bin), *args]

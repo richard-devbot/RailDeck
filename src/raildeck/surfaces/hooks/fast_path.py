@@ -47,7 +47,8 @@ _PROTECTED_SUBSTRS = (
     ".env", ".git", ".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc",
     ".raildeck", ".claude", ".cursor", ".codex", ".gemini", ".opencode", ".mcp.json",
     "id_rsa", "id_ed25519", "credentials", "secrets", ".pem", ".key",
-    "operator.json", "trusted_workspaces.json", "rdk_home",
+    "operator.json", "operator.enc.json", "operator.pub.json",
+    "attestation.json", "trusted_workspaces.json", "hook_policy.json", "rdk_home",
 )
 
 
@@ -106,11 +107,22 @@ def _resolve_fast_workspace(
     return None
 
 
+def _has_unsafe_link_or_nlink(path: str) -> bool:
+    import stat
+
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink > 1)
+
+
 def _is_safe_read_path(raw: str, ws_real: str) -> bool:
     cleaned = raw.strip()
     if (
         not cleaned
-        or "\x00" in cleaned
+        or not cleaned.isascii()
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
         or cleaned.startswith("~")
         or "file://" in cleaned.lower()
         or ".." in cleaned
@@ -121,17 +133,19 @@ def _is_safe_read_path(raw: str, ws_real: str) -> bool:
     lowered = cleaned.lower()
     if any(tok in lowered for tok in _PROTECTED_SUBSTRS):
         return False
-    if "/" not in cleaned and ":" not in cleaned and not cleaned.startswith("."):
-        return not os.path.islink(os.path.join(ws_real, cleaned))
     joined = (
         cleaned
         if cleaned.startswith("/") or (len(cleaned) >= 2 and cleaned[1] == ":")
         else os.path.join(ws_real, cleaned)
     )
-    if os.path.islink(joined):
+    if _has_unsafe_link_or_nlink(joined):
         return False
+    if "/" not in cleaned and ":" not in cleaned and not cleaned.startswith("."):
+        return True
     resolved = os.path.realpath(joined)
     if resolved != ws_real and not resolved.startswith(ws_real + os.sep):
+        return False
+    if _has_unsafe_link_or_nlink(resolved):
         return False
     rel = os.path.relpath(resolved, ws_real)
     return not any(p.startswith(".") for p in rel.split(os.sep) if p not in {"", "."})
@@ -316,6 +330,30 @@ def _try_fast_lifecycle(
     return _format_passive(key, phase)
 
 
+def _has_custom_hook_policy() -> bool:
+    import sys
+
+    env_home = os.environ.get("RDK_HOME", "").strip()
+    home = (
+        os.path.expanduser(env_home)
+        if env_home
+        else os.path.join(os.path.expanduser("~"), ".raildeck")
+    )
+    plat = str(sys.platform)
+    if plat == "darwin":
+        org = "/Library/Application Support/Raildeck/hook_policy.json"
+    elif plat == "win32" or os.name == "nt":
+        org = r"C:\ProgramData\Raildeck\hook_policy.json"
+    else:
+        org = "/etc/raildeck/hook_policy.json"
+    hp_mod = sys.modules.get("raildeck.kernel.hook_policy")
+    if hp_mod is not None:
+        patched = getattr(hp_mod, "_ORG_POLICY_PATH", None)
+        if patched is not None:
+            org = str(patched)
+    return os.path.lexists(os.path.join(home, "hook_policy.json")) or os.path.lexists(org)
+
+
 def try_fast_evaluate(
     harness: str, payload: dict[str, object], *,
     workspace_root: object | None = None, state_dir: object | None = None,
@@ -349,6 +387,7 @@ def try_fast_evaluate(
         tool_name not in _FAST_READ_TOOLS
         or (state_dir is not None and tool_name not in _ZERO_STATE_FAST_READ_TOOLS)
         or os.environ.get("RDK_AUTONOMY_LEVEL", "").strip().lower() not in _VALID_AUTONOMY
+        or _has_custom_hook_policy()
         or not _args_safe_for_fast_read(args, ws_real)
         or not _okf_allows_fast_read(ws_real, tool_name)
     ):

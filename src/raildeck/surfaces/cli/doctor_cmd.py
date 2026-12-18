@@ -19,13 +19,23 @@ def _parse_overrides(raw_overrides: list[str] | None) -> dict[str, Path]:
     return overrides
 
 
+def _hooks_tag(item: dict[str, Any]) -> str:
+    hooks = item.get("hooks")
+    if not isinstance(hooks, dict) or not hooks.get("supported"):
+        return "n/a"
+    return "ok" if hooks.get("configured") else "missing"
+
+
 def _print_text_report(data: dict[str, Any]) -> None:
+    if not data["clients"]:
+        for issue in data.get("issues") or ["no_clients_checked"]:
+            print(f"[FAIL] {issue}")
     for item in data["clients"]:
         tag = "OK" if item["ok"] else "FAIL"
         print(
             f"[{tag}] {item['client']} status={item['status']} "
-            f"tier={item['enforcement_tier']} profile={item['catalog_profile']} "
-            f"path={item['config_path']}"
+            f"tier={item['enforcement_tier']} hooks={_hooks_tag(item)} "
+            f"profile={item['catalog_profile']} path={item['config_path']}"
         )
         for issue in item["issues"]:
             print(f"  - {issue}")
@@ -64,7 +74,8 @@ def _handle_doctor(args: argparse.Namespace) -> int:
         print(json.dumps(data, indent=2))
     else:
         _print_text_report(data)
-    return 0 if report.ok else 1
+    has_failure = (not report.ok) or any(not c.ok for c in report.clients) or bool(report.issues)
+    return 0 if not has_failure else 1
 
 
 def register(subparsers: Any) -> None:

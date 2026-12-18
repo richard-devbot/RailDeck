@@ -295,6 +295,25 @@ def default_operator_key_path() -> Path:
     return Path.home() / ".raildeck" / "keys" / "operator.json"
 
 
+def default_attestation_key_path() -> Path:
+    """Return the local DSSE attestation key path (isolated from operator approval custody)."""
+    env_att = os.environ.get("RDK_ATTESTATION_KEY_PATH", "").strip()
+    if env_att:
+        return Path(env_att).expanduser()
+    env_key = os.environ.get("RDK_OPERATOR_KEY_PATH", "").strip()
+    if env_key:
+        return Path(env_key).expanduser()
+    env_home = os.environ.get("RDK_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser().resolve() / "keys" / "attestation.json"
+    return Path.home() / ".raildeck" / "keys" / "attestation.json"
+
+
+def load_or_create_attestation_key(path: Path | None = None) -> Ed25519KeyPair:
+    """Load or create the local DSSE attestation key without touching `keys/operator.json`."""
+    return load_or_create_operator_key(default_attestation_key_path() if path is None else path)
+
+
 def load_or_create_operator_key(path: Path | None = None) -> Ed25519KeyPair:
     """Load or lazily generate and persist the operator Ed25519 keypair with 0700/0600 perms."""
     from raildeck.kernel.os_compat import reject_symlink_or_foreign_owner, set_private_dir

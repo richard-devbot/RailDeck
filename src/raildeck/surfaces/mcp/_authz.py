@@ -435,15 +435,23 @@ def evaluate_policy_dry_run(
 ) -> dict[str, Any]:
     """Evaluate a dry-run `propose_action` / `check_policy` tool call via PolicyBroker."""
     import raildeck.contracts as rc
+    from raildeck.surfaces.hooks.shell_scan import extract_target_hosts, extract_target_paths
 
     raw_scope = args.get("policy_scope")
     scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    effect = rc.ToolEffect(str(args["effect"]))
+    raw_arguments = dict(args.get("arguments") or {})
+    is_exec = effect is rc.ToolEffect.EXEC
+    explicit_paths = tuple(str(p) for p in (args.get("target_paths") or ()))
+    scanned_paths = extract_target_paths(raw_arguments, is_exec=is_exec)
+    explicit_hosts = tuple(str(h) for h in (args.get("target_hosts") or ()))
+    scanned_hosts = extract_target_hosts(raw_arguments, is_exec=is_exec)
     action = rc.ToolAction(
         tool_name=str(args["tool_name"]),
-        effect=rc.ToolEffect(str(args["effect"])),
-        arguments=dict(args.get("arguments") or {}),
-        target_paths=tuple(str(p) for p in (args.get("target_paths") or ())),
-        target_hosts=tuple(str(h) for h in (args.get("target_hosts") or ())),
+        effect=effect,
+        arguments=raw_arguments,
+        target_paths=tuple(dict.fromkeys((*explicit_paths, *scanned_paths))),
+        target_hosts=tuple(dict.fromkeys((*explicit_hosts, *scanned_hosts))),
         is_third_party=bool(args.get("is_third_party", False)),
     )
     allowed = frozenset(rc.ToolEffect) - {rc.ToolEffect.GUI}

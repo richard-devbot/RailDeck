@@ -197,7 +197,8 @@ def test_trust_hygiene_rejects_symlinks_foreign_uid_and_malformed_json(
         assert stat.S_IMODE(rdk_home.stat().st_mode) == 0o700
         assert stat.S_IMODE((rdk_home / "keys").stat().st_mode) == 0o700
         assert stat.S_IMODE(trusted_workspaces_path().stat().st_mode) == 0o600
-        assert stat.S_IMODE(operator_key_path().stat().st_mode) == 0o600
+        assert stat.S_IMODE((rdk_home / "keys" / "operator.pub.json").stat().st_mode) == 0o600
+        assert not operator_key_path().exists()
 
     # Malformed JSON -> fail-closed untrusted (None).
     reg_path = trusted_workspaces_path()

@@ -357,6 +357,7 @@ async def test_validator_rejects_telemetry_only_llm_worker_attempt_and_accepts_s
             ),
             run_id="run-val-13",
         ).evidence_id
+        (ws / "app.py").write_text("print('implemented')\n", encoding="utf-8")
         good = await runner.validate(
             StageValidationInput(
                 "run-val-13",
@@ -364,6 +365,7 @@ async def test_validator_rejects_telemetry_only_llm_worker_attempt_and_accepts_s
                 "07-code",
                 {"summary": "Analyzed app.py", "evidence_refs": [substantive_ev]},
                 ws,
+                baseline_files={},
             )
         )
         assert good.verdict is ValidationVerdict.PASS
@@ -426,9 +428,13 @@ async def test_llm_mode_boilerplate_stub_fails_validation_while_tool_grounded_ll
         async def complete(self, request: LlmRequest) -> LlmResponse:
             has_tool_reply = any(m.role == "tool" for m in request.messages)
             if not has_tool_reply:
+                read_path = target
+                if any("07-code" in m.content for m in request.messages):
+                    read_path = ws / "grounded_delta.py"
+                    read_path.write_text("GROUNDED = True\n", encoding="utf-8")
                 return LlmResponse(
                     content="Inspecting app.py",
-                    tool_calls=(LlmToolCall("call_read_1", "fs.read", {"path": str(target)}),),
+                    tool_calls=(LlmToolCall("call_read_1", "fs.read", {"path": str(read_path)}),),
                     input_tokens=25,
                     output_tokens=12,
                     cost_usd=Decimal("0.0005"),

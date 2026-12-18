@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import Field, field_validator
 
 from raildeck.contracts._base import ContractModel, check_finite_json
+from raildeck.contracts._ceiling_math import meet_allowed_hosts, meet_allowed_paths
 from raildeck.contracts._enums import (
     AgentRole,
     AutonomyLevel,
@@ -70,24 +71,24 @@ class BudgetCeiling(ContractModel):
 
     def meet(self, other: BudgetCeiling) -> BudgetCeiling:
         """Return the greatest lower bound ceiling (strictly monotonic narrowing)."""
-        other_paths = set(other.allowed_paths)
-        other_hosts = set(other.allowed_hosts)
-        if self.allowed_paths and other.allowed_paths:
-            merged_paths = tuple(p for p in self.allowed_paths if p in other_paths)
-        else:
-            merged_paths = self.allowed_paths or other.allowed_paths
+        merged_paths, disjoint = meet_allowed_paths(self.allowed_paths, other.allowed_paths)
+        merged_effects = (
+            frozenset() if disjoint else (self.allowed_effects & other.allowed_effects)
+        )
         return BudgetCeiling(
             max_cost_usd=_min_optional(self.max_cost_usd, other.max_cost_usd),
             max_tokens=_min_optional(self.max_tokens, other.max_tokens),
             max_agent_exec_ms=_min_optional(self.max_agent_exec_ms, other.max_agent_exec_ms),
-            allowed_effects=self.allowed_effects & other.allowed_effects,
+            allowed_effects=merged_effects,
             allowed_paths=merged_paths,
-            allowed_hosts=tuple(h for h in self.allowed_hosts if h in other_hosts),
+            allowed_hosts=meet_allowed_hosts(self.allowed_hosts, other.allowed_hosts),
         )
 
-    def fits_within(self, parent: BudgetCeilingLike) -> bool:
+    def fits_within(
+        self, parent: BudgetCeilingLike, *, workspace_root: str | None = None
+    ) -> bool:
         """Return True iff this ceiling never widens `parent` (Rule R8)."""
-        return ceiling_fits_within(self, parent)
+        return ceiling_fits_within(self, parent, workspace_root=workspace_root)
 
 
 class PolicyContext(ContractModel):

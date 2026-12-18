@@ -151,6 +151,8 @@ def _narrow_ceiling_by_pack(ceiling: BudgetCeiling, pack: GovernancePackSpec) ->
         max_tokens=tokens,
         max_agent_exec_ms=exec_ms,
         allowed_effects=effects,
+        allowed_paths=ceiling.allowed_paths,
+        allowed_hosts=ceiling.allowed_hosts,
     )
     return ceiling.meet(narrowing)
 

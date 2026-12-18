@@ -23,6 +23,11 @@ from raildeck.governance import is_read_protected_path
 from raildeck.kernel.okf_fts5 import OkfKnowledgeStore
 from raildeck.profiles.loader import expand_dag_to_tasks
 from raildeck.runtime.context.compiler import ContextCompiler
+from raildeck.runtime.loop._gate_checks import (
+    WorkspaceBaseline,
+    capture_workspace_baseline,
+    count_skip_markers,
+)
 
 _MAX_READ_TOOL_BYTES = 65_536
 _LLM_READ_BLOCKED_PREFIXES: tuple[str, ...] = (
@@ -39,6 +44,61 @@ class CommandCheckOptions:
     command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None
     allow_host_test_commands: bool = False
     docker_configured: bool = False
+
+
+def record_git_baseline(
+    outbox: rk.OutboxStore, evidence_store: rk.EvidenceStore, run_id: str, ws: Path
+) -> WorkspaceBaseline:
+    """Capture and seal workspace baseline commit + file manifest into outbox & EvidenceStore."""
+    baseline = capture_workspace_baseline(ws)
+    ev_id: str | None = None
+    if baseline.baseline_files:
+        rec = rc.EvidenceRecord(
+            subject={"run_id": run_id, "stage": "00-environment"},
+            provider="raildeck.runtime.loop.pipeline_driver",
+            predicate_type="raildeck.git_baseline.v1",
+            operation="capture_baseline",
+            parameters={"workspace_root": str(ws)},
+            normalized_result={
+                "baseline_commit": baseline.git_commit,
+                "files": dict(baseline.baseline_files),
+            },
+            authority=rc.EvidenceAuthority.CONTROLLED_REPLAY,
+            recorded_at=rc.utc_now(),
+        )
+        ev_id = evidence_store.put_record(rec, run_id=run_id).evidence_id
+    outbox.append(rk.OutboxEventInput(
+        run_id, "run.git_baseline", "pipeline-driver",
+        payload={
+            "baseline_commit": baseline.git_commit,
+            "baseline_evidence_id": ev_id,
+            "file_count": len(baseline.baseline_files),
+        },
+    ))
+    return baseline
+
+
+def load_persisted_baseline(
+    outbox: rk.OutboxStore, evidence_store: rk.EvidenceStore, run_id: str, ws: Path
+) -> WorkspaceBaseline:
+    """Reload persisted run baseline from outbox + EvidenceStore, falling back to live scan."""
+    for evt in reversed(outbox.list_events(run_id, after_seq=0)):
+        if evt.event_type != "run.git_baseline":
+            continue
+        raw_commit = evt.payload.get("baseline_commit")
+        commit = str(raw_commit) if isinstance(raw_commit, str) and raw_commit else None
+        ev_id = evt.payload.get("baseline_evidence_id")
+        files: dict[str, str] = {}
+        if isinstance(ev_id, str) and ev_id:
+            try:
+                rec = evidence_store.get_record(ev_id)
+                raw_files = rec.normalized_result.get("files")
+                if isinstance(raw_files, Mapping):
+                    files = {str(k): str(v) for k, v in raw_files.items()}
+            except Exception:  # noqa: BLE001
+                files = {}
+        return WorkspaceBaseline(git_commit=commit, baseline_files=files)
+    return capture_workspace_baseline(ws)
 
 
 def make_context_compiler(
@@ -112,8 +172,8 @@ def _detect_skipped_test_reason(ws: Path, options: CommandCheckOptions) -> str |
     )
 
 
-def _snapshot_test_files(ws: Path) -> dict[str, tuple[str, int]]:
-    snap: dict[str, tuple[str, int]] = {}
+def _snapshot_test_files(ws: Path) -> dict[str, tuple[str, int, int]]:
+    snap: dict[str, tuple[str, int, int]] = {}
     if not ws.is_dir():
         return snap
     for p in sorted(ws.rglob("*.py")):
@@ -131,17 +191,19 @@ def _snapshot_test_files(ws: Path) -> dict[str, tuple[str, int]]:
             continue
         text = raw.decode("utf-8", errors="ignore")
         asserts = sum(1 for ln in text.splitlines() if ln.lstrip().startswith("assert "))
-        snap[rel] = (rc.sha256_hex(raw), asserts)
+        snap[rel] = (rc.sha256_hex(raw), asserts, count_skip_markers(text))
     return snap
 
 
 def _check_test_tampering(
-    ws: Path, baseline: Mapping[str, tuple[str, int]]
+    ws: Path, baseline: Mapping[str, tuple[str, int] | tuple[str, int, int]]
 ) -> tuple[str, ...] | None:
     if not baseline:
         return None
     issues: list[str] = []
-    for rel, (_sha, base_asserts) in baseline.items():
+    for rel, entry in baseline.items():
+        base_asserts = entry[1]
+        base_skips = entry[2] if len(entry) >= 3 else 0
         p = ws / rel
         if not p.is_file():
             issues.append(f"deleted_test_file:{rel}")
@@ -154,6 +216,9 @@ def _check_test_tampering(
         cur_asserts = sum(1 for ln in text.splitlines() if ln.lstrip().startswith("assert "))
         if cur_asserts < base_asserts:
             issues.append(f"weakened_test_file:{rel}:{base_asserts}->{cur_asserts}")
+        cur_skips = count_skip_markers(text)
+        if cur_skips > base_skips:
+            issues.append(f"injected_test_skip:{rel}:{base_skips}->{cur_skips}")
     return tuple(issues) if issues else None
 
 
@@ -215,12 +280,19 @@ class _StageValidatorBackend:
         self, runner: rl.StageValidatorRunner,
         command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
         *, docker_backend: rr.DockerValidatorBackend | None = None,
-        test_guard: tuple[str | None, Mapping[str, tuple[str, int]]] | None = None,
+        test_guard: tuple[
+            str | None,
+            Mapping[str, tuple[str, int] | tuple[str, int, int]],
+            WorkspaceBaseline | None,
+            str,
+        ] | None = None,
     ) -> None:
         self._runner, self._command_checks = runner, command_checks or {}
         self._docker_backend = docker_backend
         self._skipped_test_reason = None if test_guard is None else test_guard[0]
         self._test_baseline = {} if test_guard is None else dict(test_guard[1])
+        self._ws_baseline = None if test_guard is None else test_guard[2]
+        self._exec_mode = "external" if test_guard is None else test_guard[3]
 
     async def validate(self, req: rr.ValidationRequest) -> rr.ValidationOutcome:
         args = req.action.arguments if req.action else {}
@@ -238,10 +310,13 @@ class _StageValidatorBackend:
         res = await self._runner.validate(rl.StageValidationInput(
             req.run_id, req.task_id, stg, body, req.workspace_dir, host_cmds, req.timeout_seconds,
             policy_ctx=req.policy_ctx, unrun_checks=unrun,
+            baseline_commit=None if self._ws_baseline is None else self._ws_baseline.git_commit,
+            baseline_files=None if self._ws_baseline is None else self._ws_baseline.baseline_files,
+            execution_mode=self._exec_mode,
         ))
         tamper_issues = (
             _check_test_tampering(req.workspace_dir, self._test_baseline)
-            if stg == "08-testing" and stage_cmds else None
+            if stg == "08-testing" and self._test_baseline else None
         )
         dout: list[rr.ValidationOutcome] = []
         if self._docker_backend is not None and stage_cmds:

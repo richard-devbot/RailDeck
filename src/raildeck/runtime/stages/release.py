@@ -26,7 +26,7 @@ from raildeck.kernel.approvals import (
 )
 from raildeck.kernel.attestation import build_flight_recorder_bundle, verify_flight_recorder_bundle
 from raildeck.kernel.db import KernelDatabase
-from raildeck.kernel.ed25519 import Ed25519KeyPair, load_or_create_operator_key
+from raildeck.kernel.ed25519 import Ed25519KeyPair, load_or_create_attestation_key
 from raildeck.kernel.evidence import EvidenceStore
 from raildeck.kernel.outbox import OutboxEventInput, OutboxStore
 
@@ -239,7 +239,7 @@ class ReleaseExecutor:
         release_id: str,
         commit_sha: str,
     ) -> tuple[dict[str, Any], str]:
-        signing_key = request.signing_key or load_or_create_operator_key()
+        signing_key = request.signing_key or load_or_create_attestation_key()
         bundle = build_flight_recorder_bundle(
             db=self._db,
             evidence=self._evidence,

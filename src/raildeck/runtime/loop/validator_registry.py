@@ -39,6 +39,11 @@ from raildeck.playbooks.loader import (
     load_stage_rubric,
     normalize_stage_id,
 )
+from raildeck.runtime.loop._gate_checks import (
+    evaluate_code_diff,
+    evaluate_verdict_signals,
+    parse_explicit_verdict,
+)
 from raildeck.runtime.process_tree import run_process_tree
 
 _LOG, _V, _HEX64 = logging.getLogger(__name__), ValidationVerdict, re.compile(r"^[0-9a-f]{64}$")
@@ -56,6 +61,7 @@ _PRIO = {stage: idx for idx, stage in enumerate(STAGE_PRIORITY_ORDER)}
 _DEF_CHECKS = ("rubric_loaded", "output_contract", "evidence_integrity")
 _DEF_FIELDS = ("summary", "evidence_refs")
 _SONNET = {"12-security-threat-model", "13-compliance-checker", "06-architecture", "07-code"}
+_CODE_DIFF_STAGES = frozenset({"07-code"})
 _VAL_PREDICATES = frozenset({"raildeck.validation.v1", "raildeck.stage_validation.v1"})
 _NON_SUBSTANTIVE_KEYS = frozenset({
     "summary", "evidence_refs", "artifact_digest", "kind", "status", "stage", "stage_id",
@@ -78,6 +84,7 @@ class ValidatorProfile:
     required_checks: tuple[str, ...] = _DEF_CHECKS
     rubric_uri: str = ""
     output_contract_fields: tuple[str, ...] = _DEF_FIELDS
+    require_code_diff: bool = False
 
     def __post_init__(self) -> None:
         if self.read_only is not True:
@@ -109,6 +116,9 @@ class StageValidationInput:
     caller_role: str = "validator"
     policy_ctx: PolicyContext | None = None
     unrun_checks: Mapping[str, str] = field(default_factory=dict)
+    baseline_commit: str | None = None
+    baseline_files: Mapping[str, str] | None = None
+    execution_mode: str = "external"
 
 @dataclass(frozen=True)
 class StageValidationResult:
@@ -134,6 +144,7 @@ DEFAULT_VALIDATOR_PROFILES: Mapping[str, ValidatorProfile] = {
     s: ValidatorProfile(
         s, f"validator.{s}", "sonnet" if s in _SONNET else "haiku",
         True, _DEF_CHECKS, f"raildeck://playbook/rubric/{s}", _DEF_FIELDS,
+        s in _CODE_DIFF_STAGES,
     )
     for s in CANONICAL_STAGE_IDS
 }
@@ -157,18 +168,25 @@ def _str_tup(val: Any, fallback: tuple[str, ...]) -> tuple[str, ...]:
     return fallback
 def _merge_profile(base: ValidatorProfile, override: Mapping[str, Any]) -> ValidatorProfile:
     _reject_read_only_flip(base.stage_id, override)
+    if base.require_code_diff and override.get("require_code_diff") is False:
+        raise ValidatorSecurityError(
+            f"Override for {base.stage_id!r} cannot disable require_code_diff"
+        )
     vid = override.get("validator_id") or override.get("validator") or base.validator_id
     m = _deep_merge({
         "validator_id": base.validator_id, "model_hint": base.model_hint, "read_only": True,
         "required_checks": list(base.required_checks), "rubric_uri": base.rubric_uri,
         "output_contract_fields": list(base.output_contract_fields),
+        "require_code_diff": base.require_code_diff,
     }, {**override, "validator_id": vid})
+    req_diff = base.require_code_diff or bool(m.get("require_code_diff", False))
     return ValidatorProfile(
         base.stage_id, str(m["validator_id"] or base.validator_id),
         str(m["model_hint"] or base.model_hint), bool(m.get("read_only", True)),
         _str_tup(m.get("required_checks"), base.required_checks),
         str(m["rubric_uri"] or base.rubric_uri),
         _str_tup(m.get("output_contract_fields"), base.output_contract_fields),
+        req_diff,
     )
 
 class ValidatorRegistry:
@@ -242,15 +260,31 @@ def _check_contract(profile: ValidatorProfile, output: Mapping[str, Any]) -> Che
         iss = tuple(f"missing_contract_field:{n}" for n in missing)
         return CheckResult("output_contract", _V.FAIL, f"Missing: {', '.join(missing)}", iss)
     return CheckResult("output_contract", _V.PASS, "All contract fields present")
+def _verdict_issues(payload: Any, ev_id: str) -> list[str]:
+    if not isinstance(payload, (Mapping, list, tuple, str)):
+        return []
+    ev_v, ev_blk, ev_toks = parse_explicit_verdict(payload)
+    if ev_v not in {_V.FAIL, _V.UNAVAILABLE}:
+        return []
+    tag = "explicit_verdict_block" if ev_blk else f"explicit_verdict_{ev_v.value}"
+    return [f"{tag}:{ev_id}:{','.join(ev_toks) or ev_v.value}"]
+
+
 def _inspect_evidence_blob(
     ev_id: str, raw: bytes, run_id: str | None
 ) -> tuple[bool, list[str]]:
+    if b"\x00" in raw:
+        return True, []
     try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
         return True, []
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return True, _verdict_issues(text, ev_id)
     if not isinstance(parsed, Mapping) or "predicate_type" not in parsed:
-        return True, []
+        return True, _verdict_issues(parsed, ev_id)
     issues: list[str] = []
     if run_id is not None:
         subj = parsed.get("subject")
@@ -263,7 +297,7 @@ def _inspect_evidence_blob(
         verdict_val = str(norm.get("verdict") or "").lower() if isinstance(norm, Mapping) else ""
         if verdict_val in {"fail", "unavailable"} or verdict_val not in {"pass", "warn"}:
             issues.append(f"evidence_validation_failed:{ev_id}:{verdict_val or 'missing'}")
-        return True, issues
+    issues.extend(_verdict_issues(norm, ev_id))
     if ptype == "raildeck.worker_attempt.v1":
         out = norm.get("output") if isinstance(norm, Mapping) else None
         if not isinstance(out, Mapping):
@@ -417,7 +451,8 @@ def _retry_rec(verdict: ValidationVerdict, issues: Sequence[str]) -> RetryRecomm
     if verdict is _V.UNAVAILABLE:
         return "block"
     joined = " ".join(issues).lower()
-    return "block" if ("tamper" in joined or "security" in joined) else "retry_builder"
+    is_block = "tamper" in joined or "security" in joined or "block" in joined
+    return "block" if is_block else "retry_builder"
 
 class StageValidatorRunner:
     """Real executable Maker/Checker validator enforcing #483 rubrics and fail-dominant verdicts."""
@@ -449,7 +484,11 @@ class StageValidatorRunner:
             CheckResult("rubric_loaded", _V.PASS, f"Loaded {rubric.uri}"),
             _check_contract(profile, request.builder_output),
             _check_evidence(request.builder_output, self._evidence_store, run_id=request.run_id),
+            CheckResult(*evaluate_verdict_signals(request.builder_output)),
         ]
+        if profile.require_code_diff or "+ workspace diff" in rubric.content.lower():
+            diff_res = await evaluate_code_diff(request, self._evidence_store, self._redactor)
+            checks.append(CheckResult(*diff_res))
         cmd_deps = (self._redactor, self._broker, self._okf_db_path)
         for check_name, argv in request.command_checks.items():
             checks.append(await _run_cmd(check_name, argv, request, cmd_deps))

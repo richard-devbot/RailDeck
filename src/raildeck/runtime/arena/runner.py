@@ -44,7 +44,7 @@ from raildeck.kernel.attestation import (
     verify_flight_recorder_bundle,
 )
 from raildeck.kernel.db import dt_to_iso
-from raildeck.kernel.ed25519 import load_or_create_operator_key
+from raildeck.kernel.ed25519 import load_or_create_attestation_key
 from raildeck.kernel.os_compat import atomic_write_bytes
 from raildeck.runtime.arena.worktree import ArenaPatch, ArenaWorkspaceManager, ArenaWorktree
 from raildeck.runtime.mutation_oracle import (
@@ -286,11 +286,16 @@ def _default_policy_ctx(run_id: str, workspace_root: Path) -> PolicyContext:
 def _narrow_ctx_for_worktree(base_ctx: PolicyContext, worktree: ArenaWorktree) -> PolicyContext:
     wt_root = str(worktree.path)
     narrowed = base_ctx.budget_ceiling.model_copy(update={"allowed_paths": (wt_root,)})
+    parent = (
+        base_ctx.parent_ceiling.model_copy(update={"allowed_paths": (wt_root,)})
+        if base_ctx.parent_ceiling is not None
+        else narrowed
+    )
     return base_ctx.model_copy(
         update={
             "task_id": f"arena:{worktree.contender_id}", "actor_id": worktree.contender_id,
             "workspace_root": wt_root, "budget_ceiling": narrowed,
-            "parent_ceiling": base_ctx.budget_ceiling,
+            "parent_ceiling": parent,
             "registered_tools": base_ctx.registered_tools | _ARENA_TOOLS,
         }
     )
@@ -371,7 +376,7 @@ def _record_kernel_promotion(
     key = (
         handles.signing_key
         if handles.signing_key is not None
-        else load_or_create_operator_key()
+        else load_or_create_attestation_key()
     )
     bundle = build_flight_recorder_bundle(
         db=handles.db, evidence=handles.evidence, run_id=config.run_id, signing_key=key,

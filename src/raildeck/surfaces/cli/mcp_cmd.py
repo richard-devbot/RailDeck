@@ -12,6 +12,17 @@ _AUTONOMY_LEVELS = ("read_only_recon", "supervised_writes", "auto_pilot")
 
 
 def _handle_mcp(args: argparse.Namespace) -> int:
+    if str(args.autonomy) == "auto_pilot":
+        import sys
+
+        from raildeck.kernel._system_pin import require_pinned_operator_public_key
+
+        try:
+            require_pinned_operator_public_key(context="auto_pilot")
+        except PermissionError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     # Lazy dynamic import preserves Law 2 startup isolation across phases.
     server = importlib.import_module("raildeck.surfaces.mcp.server")
 

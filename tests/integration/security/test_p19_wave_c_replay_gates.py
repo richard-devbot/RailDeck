@@ -68,7 +68,6 @@ from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.delivery import DeliveryBudgeter
 from raildeck.kernel.ed25519 import (
     Ed25519KeyPair,
-    default_operator_key_path,
     load_or_create_operator_key,
     verify_signature,
 )
@@ -123,11 +122,20 @@ _ALL_SIX_PILLARS: tuple[str, ...] = (
 class _StubLlmTransport:
     """Deterministic offline LLM transport stub for verifying `--mode llm` gates."""
 
+    def __init__(self, workspace: Path | None = None) -> None:
+        self._workspace = workspace
+
     async def complete(self, request: LlmRequest) -> LlmResponse:
         if not any(m.role == "tool" for m in request.messages):
+            read_target = "main.py"
+            is_code = any("07-code" in m.content for m in request.messages)
+            if self._workspace is not None and is_code:
+                delta = self._workspace / "wave_c_delta.py"
+                delta.write_text("WAVE_C = True\n", encoding="utf-8")
+                read_target = "wave_c_delta.py"
             return LlmResponse(
                 content="Inspecting main.py",
-                tool_calls=(LlmToolCall("call_wc_read", "fs.read", {"path": "main.py"}),),
+                tool_calls=(LlmToolCall("call_wc_read", "fs.read", {"path": read_target}),),
                 input_tokens=16,
                 output_tokens=8,
                 cost_usd=Decimal("0.0002"),
@@ -193,10 +201,14 @@ async def test_pipeline_driver_export_deterministic_and_6_pillar_replay_verify_c
     assert rc1 == 0
     _ = capsys.readouterr()
 
-    # Persisted operator key was automatically created under RDK_HOME/keys/operator.json.
-    op_key_path = default_operator_key_path()
-    assert op_key_path == rdk_home.resolve() / "keys" / "operator.json"
-    assert op_key_path.is_file()
+    # Persisted attestation key was automatically created under RDK_HOME/keys/attestation.json
+    # (isolated from human-presence operator approval custody).
+    from raildeck.kernel.ed25519 import default_attestation_key_path
+
+    att_key_path = default_attestation_key_path()
+    assert att_key_path == rdk_home.resolve() / "keys" / "attestation.json"
+    assert att_key_path.is_file()
+    assert not (rdk_home.resolve() / "keys" / "operator.json").exists()
 
     # Re-export MUST produce byte-identical statementDigest (deterministic generated_at + key).
     rc2 = cli_main([
@@ -682,7 +694,7 @@ async def test_fail_closed_deployment_and_suspension_kind_resume_guard(
                 run_id="run-llm-fc",
                 express=True,
                 mode="llm",
-                llm_transport=_StubLlmTransport(),
+                llm_transport=_StubLlmTransport(ws),
                 llm_config=LlmExecutorConfig(model="stub-model", max_infra_retries=0),
             )
         )

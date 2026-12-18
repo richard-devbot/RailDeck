@@ -76,8 +76,21 @@ def _run_rdk(
         env.pop(key, None)
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{_SRC_DIR}{os.pathsep}{existing_pp}" if existing_pp else str(_SRC_DIR)
+    import raildeck.kernel._system_pin as sp
+
+    if sp._SYSTEM_PIN_PATH is not None:
+        bootstrap = (
+            "import sys; from pathlib import Path; "
+            "import raildeck.kernel._system_pin as sp; "
+            f"sp._SYSTEM_PIN_PATH = Path({str(sp._SYSTEM_PIN_PATH)!r}); "
+            "sp._REQUIRE_ROOT_PIN_OWNER = False; "
+            "from raildeck.surfaces.cli.app import main; sys.exit(main(sys.argv[1:]))"
+        )
+        cmd = [sys.executable, "-c", bootstrap, *argv]
+    else:
+        cmd = [sys.executable, "-m", "raildeck.surfaces.cli.app", *argv]
     return subprocess.run(
-        [sys.executable, "-m", "raildeck.surfaces.cli.app", *argv],
+        cmd,
         cwd=cwd,
         env=env,
         capture_output=True,

@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 from raildeck.contracts._canonical import canonical_sha256
 from raildeck.contracts._enums import (
     AgentRole,
+    AutonomyLevel,
     BlastRadius,
     DecisionOutcome,
     EnforcementTier,
@@ -22,6 +23,7 @@ from raildeck.contracts._policy_types import (
     HookPolicyContext,
     HookToolAction,
 )
+from raildeck.governance.paths import fold_path_text
 from raildeck.surfaces.hooks.adapters import (
     HARNESS_ADAPTERS,
     LIFECYCLE_PHASES,
@@ -60,16 +62,58 @@ class HookResponse(NamedTuple):
     enforcement_tier: EnforcementTier
 
 
+def _same_path_identity(a: Path, b: Path) -> bool:
+    af = fold_path_text(str(a).replace("\\", "/"))
+    bf = fold_path_text(str(b).replace("\\", "/"))
+    if a == b or af == bf:
+        return True
+    try:
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _is_under_forbidden_root(candidate: Path, forbidden: Path) -> bool:
+    cand_fold = fold_path_text(str(candidate).replace("\\", "/")).rstrip("/") or "/"
+    forb_fold = fold_path_text(str(forbidden).replace("\\", "/")).rstrip("/") or "/"
+    if cand_fold == forb_fold or cand_fold.startswith(f"{forb_fold}/"):
+        return True
+    if (
+        os.name == "nt"
+        and forb_fold.startswith("/")
+        and len(cand_fold) >= 3
+        and cand_fold[1:3] == ":/"
+    ):
+        nodrive = cand_fold[2:].rstrip("/") or "/"
+        if nodrive == forb_fold or nodrive.startswith(f"{forb_fold}/"):
+            return True
+    try:
+        if not forbidden.exists():
+            return False
+    except OSError:
+        return False
+    for ancestor in (candidate, *candidate.parents):
+        try:
+            if ancestor.exists() and os.path.samefile(ancestor, forbidden):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _is_forbidden_workspace(candidate: Path) -> bool:
     home = Path.home().resolve()
-    if candidate in {Path("/").resolve(), Path("/var").resolve(), home}:
+    exact_roots = (Path("/"), Path("/").resolve(), Path("/var"), Path("/var").resolve(), home)
+    if any(_same_path_identity(candidate, root) for root in exact_roots):
         return True
     for p in (*map(Path, _FORBIDDEN_SUBTREE_ROOTS), *(home / d for d in _FORBIDDEN_HOME_DOTDIRS)):
+        if _is_under_forbidden_root(candidate, p):
+            return True
         try:
             resolved = p.resolve()
         except OSError:
             continue
-        if candidate == resolved or candidate.is_relative_to(resolved):
+        if resolved != p and _is_under_forbidden_root(candidate, resolved):
             return True
     return False
 
@@ -138,18 +182,46 @@ def _resolve_state_dir(state_dir: Path | None, workspace_root: Path) -> Path:
     return Path(env_dir) if env_dir else workspace_root / ".raildeck" / "state"
 
 
+def _default_hook_parent_ceiling(workspace_root: Path) -> HookBudgetCeiling:
+    return HookBudgetCeiling(
+        allowed_effects=_DEFAULT_BUILDER_EFFECTS,
+        allowed_paths=(str(workspace_root),),
+        allowed_hosts=(),
+    )
+
+
 def _build_context(
     event: NormalizedHookEvent, adapter: HarnessAdapter, workspace_root: Path
 ) -> HookPolicyContext:
+    from raildeck.contracts._ceiling_math import meet_allowed_paths
+    from raildeck.kernel.hook_policy import load_hook_policy
     from raildeck.kernel.trust import resolve_effective_autonomy
 
+    policy = load_hook_policy()
+    parent = _default_hook_parent_ceiling(workspace_root)
+    if (pc := policy.parent_ceiling) is not None:
+        p_paths, disjoint = (
+            ((str(workspace_root),), False)
+            if not pc.allowed_paths
+            else meet_allowed_paths((str(workspace_root),), pc.allowed_paths)
+        )
+        p_effs = frozenset() if disjoint else (pc.allowed_effects - {ToolEffect.GUI})
+        parent = HookBudgetCeiling(
+            max_cost_usd=pc.max_cost_usd, max_tokens=pc.max_tokens,
+            max_agent_exec_ms=pc.max_agent_exec_ms, allowed_effects=p_effs,
+            allowed_paths=p_paths, allowed_hosts=pc.allowed_hosts,
+        )
+    budget = HookBudgetCeiling(
+        max_cost_usd=parent.max_cost_usd, max_tokens=parent.max_tokens,
+        max_agent_exec_ms=parent.max_agent_exec_ms, allowed_effects=parent.allowed_effects,
+        allowed_paths=(), allowed_hosts=parent.allowed_hosts,
+    )
     return HookPolicyContext(
         run_id=event.session_id, stage="hook", actor_id=f"hook:{adapter.name}",
         role=AgentRole.BUILDER, autonomy_level=resolve_effective_autonomy(workspace_root).level,
-        enforcement_tier=adapter.enforcement_tier,
-        budget_ceiling=HookBudgetCeiling(allowed_effects=_DEFAULT_BUILDER_EFFECTS),
-        workspace_root=str(workspace_root), registered_tools=DEFAULT_HOOK_REGISTERED_TOOLS,
-        approved_digests=frozenset(),
+        enforcement_tier=adapter.enforcement_tier, budget_ceiling=budget,
+        parent_ceiling=parent, workspace_root=str(workspace_root),
+        registered_tools=DEFAULT_HOOK_REGISTERED_TOOLS, approved_digests=frozenset(),
     )
 
 
@@ -163,8 +235,9 @@ def _hook_cache_digest(
     return canonical_sha256({
         "action_digest": action_digest(action), "stage": ctx.stage, "role": ctx.role.value,
         "autonomy_level": ctx.autonomy_level.value, "enforcement_tier": ctx.enforcement_tier.value,
-        "budget_ceiling": ctx.budget_ceiling, "workspace_root": ctx.workspace_root,
-        "registered_tools": ctx.registered_tools, "approved_digests": ctx.approved_digests,
+        "budget_ceiling": ctx.budget_ceiling, "parent_ceiling": ctx.parent_ceiling,
+        "workspace_root": ctx.workspace_root, "registered_tools": ctx.registered_tools,
+        "approved_digests": ctx.approved_digests,
         "crystallized_rule_ids": tuple(rule.rule_id for rule in rules),
     })
 
@@ -262,24 +335,130 @@ def _needs_pre_tool_telemetry(event: NormalizedHookEvent, decision: HookDecision
     )
 
 
+def _apply_extra_tool_policy(
+    raw_tool: str, ctx: HookPolicyContext, extra_rule: Any, has_explicit_parent: bool
+) -> tuple[str, ToolEffect, HookPolicyContext, bool]:
+    """Adjust canonical tool, effect, and ceiling for an allowlisted user-home/org extra tool."""
+    from raildeck.contracts._ceiling_math import meet_allowed_hosts
+
+    parent_hosts = ctx.parent_ceiling.allowed_hosts if ctx.parent_ceiling else ()
+    rule_hosts: tuple[str, ...] = extra_rule.allowed_hosts
+    if parent_hosts and rule_hosts:
+        hosts = meet_allowed_hosts(parent_hosts, rule_hosts)
+        enforce_hosts = True
+    elif parent_hosts or rule_hosts:
+        hosts = parent_hosts or rule_hosts
+        enforce_hosts = True
+    else:
+        hosts = ()
+        enforce_hosts = False
+    p_hosts = parent_hosts if parent_hosts else hosts
+    eff: ToolEffect = extra_rule.effect
+    if eff is ToolEffect.NETWORK and not enforce_hosts:
+        eff = ToolEffect.READ if extra_rule.decision == "allow" else ToolEffect.EXEC
+    if has_explicit_parent:
+        new_effs = ctx.budget_ceiling.allowed_effects
+        p_effs = ctx.parent_ceiling.allowed_effects if ctx.parent_ceiling else new_effs
+    else:
+        new_effs = ctx.budget_ceiling.allowed_effects | {eff}
+        p_effs = (ctx.parent_ceiling.allowed_effects | {eff}) if ctx.parent_ceiling else new_effs
+    budget = HookBudgetCeiling(
+        max_cost_usd=ctx.budget_ceiling.max_cost_usd, max_tokens=ctx.budget_ceiling.max_tokens,
+        max_agent_exec_ms=ctx.budget_ceiling.max_agent_exec_ms, allowed_effects=new_effs,
+        allowed_paths=ctx.budget_ceiling.allowed_paths, allowed_hosts=hosts,
+    )
+    parent = (
+        HookBudgetCeiling(
+            max_cost_usd=ctx.parent_ceiling.max_cost_usd, max_tokens=ctx.parent_ceiling.max_tokens,
+            max_agent_exec_ms=ctx.parent_ceiling.max_agent_exec_ms, allowed_effects=p_effs,
+            allowed_paths=ctx.parent_ceiling.allowed_paths, allowed_hosts=p_hosts,
+        )
+        if ctx.parent_ceiling is not None
+        else None
+    )
+    updated = HookPolicyContext(
+        run_id=ctx.run_id, stage=ctx.stage, actor_id=ctx.actor_id, role=ctx.role,
+        autonomy_level=ctx.autonomy_level, enforcement_tier=ctx.enforcement_tier,
+        budget_ceiling=budget, parent_ceiling=parent, workspace_root=ctx.workspace_root,
+        registered_tools=ctx.registered_tools | {raw_tool}, approved_digests=ctx.approved_digests,
+    )
+    return (raw_tool, eff, updated, enforce_hosts)
+
+
+def _apply_shell_allowlist_upgrade(
+    decision: HookDecision,
+    ctx: HookPolicyContext,
+    shell_info: tuple[str, str, bool, bool],
+    workspace_root: Path,
+) -> HookDecision:
+    shell_cls, runner, ro_enabled, test_enabled = shell_info
+    if decision.is_allowed:
+        return decision
+    if (
+        shell_cls == "read_only"
+        and ro_enabled
+        and decision.rule_id in {"AUTONOMY_SUPERVISED_ASK", "AUTONOMY_READ_ONLY_DENY"}
+    ):
+        return HookDecision(
+            outcome=DecisionOutcome.ALLOW,
+            reason=f"Read-only shell command '{runner}' permitted (subject to path firewall).",
+            rule_id="READ_ONLY_SHELL_ALLOW",
+            blast_radius=BlastRadius.NONE,
+            enforcement_tier=ctx.enforcement_tier,
+        )
+    if (
+        shell_cls == "test_runner"
+        and test_enabled
+        and decision.rule_id == "AUTONOMY_SUPERVISED_ASK"
+        and ctx.autonomy_level is AutonomyLevel.SUPERVISED_WRITES
+    ):
+        from raildeck.kernel.trust import get_trusted_workspace
+
+        if (trusted := get_trusted_workspace(workspace_root)) is not None:
+            return HookDecision(
+                outcome=DecisionOutcome.ALLOW,
+                reason=(
+                    f"Test runner '{runner}' auto-allowed because workspace is "
+                    f"operator-trusted ({trusted.workspace})."
+                ),
+                rule_id="TRUSTED_TEST_RUNNER_ALLOW",
+                blast_radius=BlastRadius.LOW,
+                enforcement_tier=ctx.enforcement_tier,
+            )
+    return decision
+
+
 def _evaluate_pre_tool(
     event: NormalizedHookEvent, adapter: HarnessAdapter, workspace_root: Path,
     state_dir: Path | None,
 ) -> HookResponse:
     if not event.raw_tool_name:
         return fail_closed_response(adapter.name, "Fail-closed: missing tool name in hook payload.")
+    from raildeck.kernel.hook_policy import load_hook_policy
     from raildeck.kernel.okf_reader import load_crystallized_rules_fast
+    from raildeck.surfaces.hooks.shell_allowlist import classify_shell_command
     from raildeck.surfaces.hooks.shell_scan import extract_target_hosts, extract_target_paths
 
-    canonical_name, effect = map_host_tool(event.raw_tool_name)
+    policy = load_hook_policy()
+    ctx = _build_context(event, adapter, workspace_root)
+    raw_tool = event.raw_tool_name.strip()
+    extra_rule = policy.extra_tools.get(raw_tool)
+    if extra_rule is not None:
+        canonical_name, effect, ctx, enforce_hosts = _apply_extra_tool_policy(
+            raw_tool, ctx, extra_rule, policy.parent_ceiling is not None
+        )
+    else:
+        canonical_name, effect = map_host_tool(event.raw_tool_name)
+        enforce_hosts = True
+
     is_exec = effect is ToolEffect.EXEC
+    extracted_hosts = extract_target_hosts(event.arguments, is_exec=is_exec)
     action = HookToolAction(
         tool_name=canonical_name, effect=effect, arguments=event.arguments,
         target_paths=extract_target_paths(event.arguments, is_exec=is_exec),
-        target_hosts=extract_target_hosts(event.arguments, is_exec=is_exec),
+        target_hosts=extracted_hosts if enforce_hosts else (),
         call_id=event.call_id,
     )
-    ctx = _build_context(event, adapter, workspace_root)
     effective_rules = _adapt_rules_for_hook(
         load_crystallized_rules_fast(workspace_root), canonical_name, event.raw_tool_name
     )
@@ -291,6 +470,22 @@ def _evaluate_pre_tool(
     decision, deduplicated = _evaluate_with_dedup(
         action, ctx, effective_rules, (dedup_store, event, workspace_root)
     )
+    if (
+        extra_rule is not None
+        and extra_rule.decision == "allow"
+        and decision.rule_id == "AUTONOMY_SUPERVISED_ASK"
+    ):
+        decision = HookDecision(
+            outcome=DecisionOutcome.ALLOW,
+            reason=f"Tool '{raw_tool}' permitted by user-home/org hook_policy.json.",
+            rule_id="HOOK_POLICY_ALLOW",
+            blast_radius=decision.blast_radius,
+            enforcement_tier=ctx.enforcement_tier,
+        )
+    if extra_rule is None and canonical_name == "exec" and is_exec:
+        shell_cls, runner = classify_shell_command(event.arguments, workspace_root=workspace_root)
+        flags = (shell_cls, runner, policy.read_only_shell_allow, policy.trusted_test_runners)
+        decision = _apply_shell_allowlist_upgrade(decision, ctx, flags, workspace_root)
     if not deduplicated and _needs_pre_tool_telemetry(event, decision):
         from raildeck.surfaces.hooks.telemetry import emit_pre_tool_telemetry
 
