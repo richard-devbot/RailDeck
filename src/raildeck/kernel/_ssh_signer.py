@@ -158,6 +158,15 @@ def run_ssh_keygen_sign(resolved_key: Path, payload: bytes) -> tuple[str, str, s
     """Run `ssh-keygen -Y sign` with ssh-agent/askpass stripped so `/dev/tty` or touch is forced."""
     env = {k: v for k, v in os.environ.items() if k not in _STRIP_SSH_ENV}
     env["SSH_ASKPASS_REQUIRE"] = "never"
+    creationflags = 0
+    if os.name == "nt":
+        import sys
+
+        if sys.stdin is None or not sys.stdin.isatty():
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+            )
     with tempfile.TemporaryDirectory(prefix="rdk-sshsig-") as tmp_dir:
         os.chmod(tmp_dir, 0o700)
         msg_path = Path(tmp_dir) / "payload.bin"
@@ -168,6 +177,7 @@ def run_ssh_keygen_sign(resolved_key: Path, payload: bytes) -> tuple[str, str, s
                 "-n", SSH_NAMESPACE, str(msg_path),
             ],
             env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30,
+            creationflags=creationflags,
         )
         if proc.returncode != 0:
             raise PermissionError(f"ssh-keygen signing failed (rc={proc.returncode})")

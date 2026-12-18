@@ -99,10 +99,12 @@ def test_a2c_trusted_workspace_replay_and_field_tampering_rejected(
     trust_workspace(ws_a, autonomy=AutonomyLevel.SUPERVISED_WRITES, allow_repo_config=False)
     assert get_trusted_workspace(ws_a) is not None
 
+    from raildeck.governance.paths import normalize_path
+
     reg_path = trusted_workspaces_path(rdk_home)
     raw = json.loads(reg_path.read_text(encoding="utf-8"))
-    ws_a_key = str(ws_a.resolve())
-    ws_b_key = str(ws_b.resolve())
+    ws_a_key = normalize_path(str(ws_a))
+    ws_b_key = normalize_path(str(ws_b))
     signed_a = dict(raw["workspaces"][ws_a_key])
     assert signed_a.get("operator_key_id")
     assert signed_a.get("operator_sig_hex")

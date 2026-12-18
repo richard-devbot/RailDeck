@@ -63,7 +63,9 @@ class HookResponse(NamedTuple):
 
 
 def _same_path_identity(a: Path, b: Path) -> bool:
-    if a == b or fold_path_text(str(a)) == fold_path_text(str(b)):
+    af = fold_path_text(str(a).replace("\\", "/"))
+    bf = fold_path_text(str(b).replace("\\", "/"))
+    if a == b or af == bf:
         return True
     try:
         return a.exists() and b.exists() and os.path.samefile(a, b)
@@ -72,10 +74,19 @@ def _same_path_identity(a: Path, b: Path) -> bool:
 
 
 def _is_under_forbidden_root(candidate: Path, forbidden: Path) -> bool:
-    cand_fold = fold_path_text(str(candidate)).rstrip("/") or "/"
-    forb_fold = fold_path_text(str(forbidden)).rstrip("/") or "/"
+    cand_fold = fold_path_text(str(candidate).replace("\\", "/")).rstrip("/") or "/"
+    forb_fold = fold_path_text(str(forbidden).replace("\\", "/")).rstrip("/") or "/"
     if cand_fold == forb_fold or cand_fold.startswith(f"{forb_fold}/"):
         return True
+    if (
+        os.name == "nt"
+        and forb_fold.startswith("/")
+        and len(cand_fold) >= 3
+        and cand_fold[1:3] == ":/"
+    ):
+        nodrive = cand_fold[2:].rstrip("/") or "/"
+        if nodrive == forb_fold or nodrive.startswith(f"{forb_fold}/"):
+            return True
     try:
         if not forbidden.exists():
             return False

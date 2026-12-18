@@ -225,7 +225,12 @@ def _has_tampered_trust_entry(workspace_root: Path | str, *, home: Path | None =
     registry = _load_trust_registry_raw(root)
     if registry is None:
         return True
-    return canonical_ws in registry and _parse_entry(canonical_ws, registry[canonical_ws]) is None
+    if canonical_ws in registry and _parse_entry(canonical_ws, registry[canonical_ws]) is None:
+        return True
+    return any(
+        normalize_path(k) == canonical_ws and _parse_entry(canonical_ws, v) is None
+        for k, v in registry.items()
+    )
 
 
 def trust_workspace(

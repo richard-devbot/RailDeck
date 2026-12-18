@@ -207,7 +207,11 @@ def _entry_matches_id(entry: os.DirEntry[str], target_id: tuple[int, int]) -> bo
     try:
         if entry.inode() != target_id[1]:
             return False
-        est = entry.stat(follow_symlinks=False)
+        est = (
+            os.stat(entry.path, follow_symlinks=False)
+            if os.name == "nt"
+            else entry.stat(follow_symlinks=False)
+        )
     except OSError:
         return False
     return (est.st_dev, est.st_ino) == target_id
