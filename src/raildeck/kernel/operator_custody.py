@@ -23,6 +23,7 @@ from raildeck.kernel._ssh_signer import (
     run_ssh_keygen_sign,
     sshsig_signed_data,
 )
+from raildeck.kernel._system_pin import OperatorCustodyError, require_pinned_operator_public_key
 
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 16_384, 8, 1
 _ENC_ALG = "ed25519-scrypt-v1"
@@ -36,10 +37,6 @@ _CUSTODY_FIX_HINT = (
     "set RDK_OPERATOR_SSH_KEY (passphrase-protected or -sk SSH key), "
     "or run 'rdk trust init-key' / 'rdk trust migrate-key'."
 )
-
-
-class OperatorCustodyError(PermissionError):
-    """Raised when human-presence operator signing is unconfigured, invalid, or non-TTY."""
 
 
 class OperatorKeyStatus(NamedTuple):
@@ -550,14 +547,19 @@ def sign_operator_payload(payload: bytes, *, home: Path | None = None) -> tuple[
 
 
 def authorize_trust_grant(workspace: str, autonomy: str, *, home: Path) -> tuple[str, str]:
-    """Verify live human-presence signing for `auto_pilot` or external-signer key pinning."""
+    """Verify live human-presence signing against root-owned pin (auto_pilot) or staging key."""
+    pinned = (
+        require_pinned_operator_public_key(context="auto_pilot")
+        if autonomy == "auto_pilot"
+        else None
+    )
     payload = _TRUST_GRANT_SIG_DOMAIN + canonical_json_bytes({
         "workspace": workspace, "autonomy": autonomy,
     })
     kid, sig_hex = sign_operator_payload(payload, home=home)
-    pub = load_public_key_from_home(home)
+    pub = pinned if pinned is not None else load_public_key_from_home(home)
     if pub is None or not hmac.compare_digest(pub[0], kid):
-        raise OperatorCustodyError("Operator public key unavailable after trust authorization")
+        raise OperatorCustodyError("Operator public key does not match root-owned system pin")
     if not verify_operator_signature(kid, pub[1], payload, sig_hex):
         raise OperatorCustodyError("Invalid operator signature on workspace trust grant")
     return kid, sig_hex
@@ -566,17 +568,17 @@ def authorize_trust_grant(workspace: str, autonomy: str, *, home: Path) -> tuple
 def authorize_principal_mutation(
     action: str, principal_id: str, db_path: Path, *, roles: tuple[str, ...] = ()
 ) -> tuple[str, str]:
-    """Require and verify a human-presence operator signature for principal add/deactivate."""
+    """Require and verify a human-presence operator signature against the root-owned pin."""
     root = resolve_home_dir()
+    pinned = require_pinned_operator_public_key(context="principal mutation")
     payload = _PRINCIPAL_SIG_DOMAIN + canonical_json_bytes({
         "action": action, "principal_id": principal_id,
         "db_path": normalize_path(str(db_path)), "roles": list(roles),
     })
     kid, sig_hex = sign_operator_payload(payload, home=root)
-    pub = load_public_key_from_home(root)
-    if pub is None or not hmac.compare_digest(pub[0], kid):
-        raise OperatorCustodyError("Operator public key unavailable to verify principal mutation")
-    if not verify_operator_signature(kid, pub[1], payload, sig_hex):
+    if not hmac.compare_digest(pinned[0], kid):
+        raise OperatorCustodyError("Operator signer key_id does not match root-owned system pin")
+    if not verify_operator_signature(kid, pinned[1], payload, sig_hex):
         raise OperatorCustodyError("Invalid operator signature on principal mutation")
     return kid, sig_hex
 

@@ -8,7 +8,9 @@ import csv
 import hashlib
 import io
 import os
+import re
 import tempfile
+import tokenize
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ from typing import Any
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 _DOC_OWNER_NODES = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+_CODING_RE = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_FSTRING_MIDDLE = getattr(tokenize, "FSTRING_MIDDLE", -1)
 _JS_REGEX_PREV_CHARS = frozenset("=([{,;:!?&|^+-*%<>~\n")
 _JS_REGEX_PREV_WORDS = frozenset({
     "return", "case", "throw", "in", "of", "typeof", "void", "delete",
@@ -83,6 +87,68 @@ def strip_non_module_docstrings(raw: bytes, filename: str) -> bytes:
         if idx in replace_lines or idx not in remove_lines
     ]
     cleaned = "".join(out)
+    compile(cleaned, filename, "exec")
+    return cleaned.encode("utf-8")
+
+
+def _strip_line_comments(line: str, ranges: list[tuple[int, int]]) -> tuple[str, str]:
+    modified = line
+    for scol, ecol in sorted(ranges, reverse=True):
+        modified = modified[:scol] + modified[ecol:]
+    if modified.endswith("\r\n"):
+        return modified[:-2].rstrip(" \t"), "\r\n"
+    if modified.endswith("\n"):
+        return modified[:-1].rstrip(" \t"), "\n"
+    return modified.rstrip(" \t"), ""
+
+
+def _collect_py_token_info(
+    tokens: list[tokenize.TokenInfo], orig_lines: list[str]
+) -> tuple[dict[int, list[tuple[int, int]]], set[int]]:
+    keep_header: set[int] = set()
+    if orig_lines and orig_lines[0].startswith("#!"):
+        keep_header.add(1)
+    for idx in (1, 2):
+        if len(orig_lines) >= idx and _CODING_RE.match(orig_lines[idx - 1]):
+            keep_header.add(idx)
+    comments: dict[int, list[tuple[int, int]]] = {}
+    str_lines: set[int] = set()
+    for tok in tokens:
+        if tok.type == tokenize.COMMENT and tok.start[0] not in keep_header:
+            comments.setdefault(tok.start[0], []).append((tok.start[1], tok.end[1]))
+        elif tok.type in (tokenize.STRING, _FSTRING_MIDDLE):
+            str_lines.update(range(tok.start[0], tok.end[0] + 1))
+    return comments, str_lines
+
+
+def strip_py_comments_and_blanks(raw: bytes, filename: str) -> bytes:
+    """Strip `#` comments and blank lines via `tokenize` with exact AST/compile parity."""
+    try:
+        src = raw.decode("utf-8")
+        orig_tree = ast.parse(src, filename=filename)
+        tokens = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except (UnicodeDecodeError, SyntaxError, tokenize.TokenError, IndentationError):
+        return raw
+    orig_lines = src.splitlines(keepends=True)
+    comments, str_lines = _collect_py_token_info(tokens, orig_lines)
+    out: list[str] = []
+    for lineno, line in enumerate(orig_lines, start=1):
+        if lineno in comments:
+            body, nl = _strip_line_comments(line, comments[lineno])
+            if body or lineno in str_lines:
+                out.append(body + nl)
+        elif lineno in str_lines:
+            out.append(line)
+        elif line.strip():
+            body, nl = _strip_line_comments(line, [])
+            out.append(body + nl)
+
+    cleaned = "".join(out)
+    new_tree = ast.parse(cleaned, filename=filename)
+    orig_dump = ast.dump(orig_tree, include_attributes=False)
+    new_dump = ast.dump(new_tree, include_attributes=False)
+    if orig_dump != new_dump or ast.get_docstring(orig_tree) != ast.get_docstring(new_tree):
+        return raw
     compile(cleaned, filename, "exec")
     return cleaned.encode("utf-8")
 
@@ -261,6 +327,7 @@ def optimize_wheel(wheel_path: Path) -> None:
             data = src_zip.read(info.filename)
             if info.filename.endswith(".py"):
                 data = strip_non_module_docstrings(data, info.filename)
+                data = strip_py_comments_and_blanks(data, info.filename)
             elif info.filename.endswith(".js"):
                 data = compact_js(data)
             entries.append((_clone_zip_info(info), data))

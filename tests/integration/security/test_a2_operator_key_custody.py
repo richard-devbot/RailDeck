@@ -297,8 +297,11 @@ def test_a2_scripted_non_tty_principal_add_and_skill_approve_blocked(
         f"skill approve succeeded without signer: {proc_approve.stdout}"
     )
 
-    # 3. With a valid external human-presence signer, both `principal add` and `skill approve` pass.
-    signer_cmd, _ = _make_external_signer(tmp_path)
+    # 3. With a valid external human-presence signer + root-pinned key, both succeed.
+    from raildeck.kernel._system_pin import pin_operator_public_key
+
+    signer_cmd, kp = _make_external_signer(tmp_path)
+    pin_operator_public_key(pubkey_hex=kp.public_key_hex, key_id=kp.key_id)
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", signer_cmd)
     rc_add_ok = cli_main([
         "principal", "add", "bob",
@@ -355,8 +358,11 @@ def test_a2_principal_deactivate_requires_operator_signature(
     with KernelDatabase(db_path) as db:
         assert ApprovalStore(db).get_principal("alice").active is True
 
-    # 3. With valid signer -> succeeds, alice deactivated.
-    signer_cmd, _ = _make_external_signer(tmp_path)
+    # 3. With valid signer + root-pinned key -> succeeds, alice deactivated.
+    from raildeck.kernel._system_pin import pin_operator_public_key
+
+    signer_cmd, kp = _make_external_signer(tmp_path)
+    pin_operator_public_key(pubkey_hex=kp.public_key_hex, key_id=kp.key_id)
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", signer_cmd)
     rc_ok = cli_main(["principal", "deactivate", "alice", "--db", str(db_path), "--json"])
     assert rc_ok == 0
@@ -405,8 +411,11 @@ def test_a2_auto_pilot_refused_without_human_presence_signer(
     with pytest.raises(PermissionError, match="invalid signature"):
         trust_workspace(ws, autonomy=AutonomyLevel.AUTO_PILOT)
 
-    # 4. With valid human-presence signer (`RDK_OPERATOR_SIGNER_CMD`), `auto_pilot` succeeds!
-    signer_cmd, _ = _make_external_signer(tmp_path)
+    # 4. With valid human-presence signer + root-pinned key, `auto_pilot` succeeds!
+    from raildeck.kernel._system_pin import pin_operator_public_key
+
+    signer_cmd, kp = _make_external_signer(tmp_path)
+    pin_operator_public_key(pubkey_hex=kp.public_key_hex, key_id=kp.key_id)
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", signer_cmd)
     rc_ok = cli_main(["trust", str(ws), "--autonomy", "auto_pilot", "--json"])
     assert rc_ok == 0
@@ -482,7 +491,12 @@ def test_a2_migrate_legacy_plaintext_operator_json_removes_seed_and_preserves_ve
     if os.name == "posix":
         assert stat.S_IMODE(enc_path.stat().st_mode) == 0o600
 
-    # Pre-migration signed approval STILL verifies via operator.pub.json!
+    # Pre-migration signed approval MUST NOT trust unpinned RDK_HOME/keys/operator.pub.json,
+    # and STILL verifies cleanly once pinned via `rdk trust pin-key`!
+    from raildeck.kernel._system_pin import pin_operator_public_key
+
+    assert has_verified_approval(ws, digest) is False
+    pin_operator_public_key(from_home=rdk_home)
     assert load_operator_public_key() == (legacy_kp.key_id, legacy_kp.public_key_hex)
     assert has_verified_approval(ws, digest) is True
 

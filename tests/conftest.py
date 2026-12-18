@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
 import pytest
+
+_TEST_OPERATOR_SEED_HEX = "a2" * 32
 
 _TEST_SIGNER_CODE = """
 import base64, json, sys
@@ -27,8 +31,16 @@ def _test_operator_signer_cmd(tmp_path_factory: pytest.TempPathFactory) -> str:
     signer_dir = tmp_path_factory.mktemp("rdk_test_signer")
     script = signer_dir / "operator_signer.py"
     script.write_text(_TEST_SIGNER_CODE + "\n", encoding="utf-8")
-    seed_hex = "a2" * 32
-    return f"{sys.executable} {script} {seed_hex}"
+    return f"{sys.executable} {script} {_TEST_OPERATOR_SEED_HEX}"
+
+
+@pytest.fixture(scope="session")
+def _test_operator_pubkey() -> tuple[str, str]:
+    """Return `(key_id, public_key_hex)` matching `_test_operator_signer_cmd`."""
+    from raildeck.kernel.ed25519 import Ed25519KeyPair
+
+    kp = Ed25519KeyPair(bytes.fromhex(_TEST_OPERATOR_SEED_HEX))
+    return kp.key_id, kp.public_key_hex
 
 
 @pytest.fixture(autouse=True)
@@ -36,9 +48,33 @@ def _isolate_rdk_home(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
     _test_operator_signer_cmd: str,
+    _test_operator_pubkey: tuple[str, str],
 ) -> Path:
-    """Isolate `RDK_HOME` per test and wire a real out-of-process external operator signer."""
+    """Isolate `RDK_HOME` + in-process system pin per test (never via production env vars)."""
+    from raildeck.kernel import _system_pin
+
     rdk_home = tmp_path_factory.mktemp("rdk_home")
+    pin_dir = tmp_path_factory.mktemp("rdk_sys_pin").resolve()
+    pin_file = pin_dir / "operator.pub.json"
+    kid, pub_hex = _test_operator_pubkey
+    pin_file.write_text(
+        json.dumps(
+            {
+                "alg": "ed25519",
+                "key_id": kid,
+                "public_key_hex": pub_hex,
+                "pinned_by": "pytest_conftest",
+                "schema_version": 1,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if os.name == "posix":
+        os.chmod(pin_dir, 0o755)
+        os.chmod(pin_file, 0o644)
+    monkeypatch.setattr(_system_pin, "_SYSTEM_PIN_PATH", pin_file)
+    monkeypatch.setattr(_system_pin, "_REQUIRE_ROOT_PIN_OWNER", False)
     monkeypatch.setenv("RDK_HOME", str(rdk_home))
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", _test_operator_signer_cmd)
     monkeypatch.delenv("RDK_OPERATOR_SSH_KEY", raising=False)

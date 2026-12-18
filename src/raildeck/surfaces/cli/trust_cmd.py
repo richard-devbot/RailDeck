@@ -114,6 +114,7 @@ def _handle_revoke(target_path: Path, *, as_json: bool) -> int:
 
 def _handle_status(target_path: Path, *, as_json: bool) -> int:
     from raildeck.governance.paths import normalize_path
+    from raildeck.kernel._system_pin import system_pin_path
     from raildeck.kernel.operator_custody import get_operator_custody_status
     from raildeck.kernel.trust import (
         load_operator_public_key,
@@ -127,6 +128,7 @@ def _handle_status(target_path: Path, *, as_json: bool) -> int:
         op_pub = load_operator_public_key()
         custody = get_operator_custody_status()
         reg_path = str(trusted_workspaces_path())
+        pin_path = str(system_pin_path())
     except (OSError, PermissionError, ValueError) as exc:
         return _emit_error(str(exc), as_json=as_json)
 
@@ -155,6 +157,8 @@ def _handle_status(target_path: Path, *, as_json: bool) -> int:
         "operator_custody": custody.mode,
         "human_presence_ready": custody.human_presence_ready,
         "legacy_plaintext_present": custody.legacy_plaintext_present,
+        "system_pin_path": pin_path,
+        "system_pin_ready": op_pub is not None,
         "trusted_entry": None if res.trusted_entry is None else res.trusted_entry.to_dict(),
         "ignored_repo_config": (
             None if res.ignored_repo_config is None else res.ignored_repo_config.value
@@ -245,6 +249,59 @@ def _handle_migrate_key(*, as_json: bool) -> int:
     )
 
 
+def _handle_pin_key(args: argparse.Namespace) -> int:
+    import os
+    import tempfile
+
+    from raildeck.kernel._system_pin import (
+        _default_staging_home,
+        _read_staging_pubkey_from_home,
+        _require_privileged_writer,
+        pin_operator_public_key,
+    )
+    from raildeck.kernel.operator_custody import sign_operator_payload
+
+    as_json = bool(args.as_json)
+    try:
+        from_home: Path | None = args.from_home
+        if (
+            from_home is None
+            and args.pubkey_hex is None
+            and _read_staging_pubkey_from_home(_default_staging_home()) is None
+            and (
+                os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()
+                or os.environ.get("RDK_OPERATOR_SSH_KEY", "").strip()
+            )
+        ):
+            _require_privileged_writer()
+            with tempfile.TemporaryDirectory(prefix="rdk-pin-probe-") as tmp_dir:
+                probe_home = Path(tmp_dir)
+                sign_operator_payload(b"raildeck.pin_key.v1\x00", home=probe_home)
+                res = pin_operator_public_key(from_home=probe_home)
+        else:
+            res = pin_operator_public_key(
+                from_home=from_home,
+                pubkey_hex=args.pubkey_hex,
+                key_id=args.key_id,
+                algorithm=args.algorithm,
+            )
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "pin-key",
+        "key_id": res.key_id,
+        "public_key_hex": res.public_key_hex,
+        "algorithm": res.algorithm,
+        "pin_path": str(res.pin_path),
+    }
+    return _emit_payload(
+        payload,
+        as_json=as_json,
+        lines=[f"[OK] Pinned root-owned operator public key: {res.key_id} -> {res.pin_path}"],
+    )
+
+
 def _handle_trust(args: argparse.Namespace) -> int:
     as_json = bool(args.as_json)
     target = args.target
@@ -256,6 +313,8 @@ def _handle_trust(args: argparse.Namespace) -> int:
         return _handle_init_key(as_json=as_json)
     if target == "migrate-key":
         return _handle_migrate_key(as_json=as_json)
+    if target == "pin-key":
+        return _handle_pin_key(args)
     if target == "revoke":
         return _handle_revoke(_resolve_target_dir(args.path), as_json=as_json)
     if target == "status":
@@ -276,7 +335,7 @@ def register(subparsers: Any) -> None:
         "target",
         nargs="?",
         default=None,
-        help="Subcommand (revoke|status|list|init-key|migrate-key) or path (default: '.').",
+        help="Subcommand (revoke|status|list|init-key|migrate-key|pin-key) or path (default: '.').",
     )
     p.add_argument(
         "path",
@@ -284,6 +343,31 @@ def register(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Target workspace directory for revoke/status (default: '.').",
+    )
+    p.add_argument(
+        "--from-home",
+        type=Path,
+        default=None,
+        dest="from_home",
+        help="Source RDK_HOME directory for 'rdk trust pin-key'.",
+    )
+    p.add_argument(
+        "--pubkey-hex",
+        default=None,
+        dest="pubkey_hex",
+        help="Explicit 64-hex Ed25519 public key for 'rdk trust pin-key'.",
+    )
+    p.add_argument(
+        "--key-id",
+        default=None,
+        dest="key_id",
+        help="Expected operator key_id for 'rdk trust pin-key'.",
+    )
+    p.add_argument(
+        "--algorithm",
+        choices=("ed25519", "ssh-ed25519"),
+        default=None,
+        help="Public key algorithm for 'rdk trust pin-key --pubkey-hex' (default: ed25519).",
     )
     p.add_argument(
         "--autonomy",

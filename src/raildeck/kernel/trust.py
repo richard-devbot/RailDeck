@@ -15,13 +15,16 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from raildeck.contracts._canonical import canonical_json_bytes, utc_now
 from raildeck.contracts._enums import AutonomyLevel
 from raildeck.governance.paths import normalize_path
+from raildeck.kernel._system_pin import (
+    load_pinned_operator_public_key,
+    require_pinned_operator_public_key,
+)
 from raildeck.kernel.operator_custody import (
     OperatorCustodyError,
     _decrypt_seed_record,
     _read_tty_passphrase,
     authorize_trust_grant,
     legacy_operator_key_path,
-    load_public_key_from_home,
     operator_enc_path,
     operator_pub_path,
     require_human_presence_signer,
@@ -179,6 +182,7 @@ def trust_workspace(
     canonical_ws = normalize_path(str(workspace_root))
     if autonomy is AutonomyLevel.AUTO_PILOT:
         require_human_presence_signer(home, context="auto_pilot")
+        require_pinned_operator_public_key(context="auto_pilot")
         authorize_trust_grant(canonical_ws, autonomy.value, home=home)
     elif (
         os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()
@@ -250,16 +254,34 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
         else None
     )
     trusted = get_trusted_workspace(workspace_root) if workspace_root is not None else None
+    pin_ready: bool | None = None
+
+    def _has_root_pin() -> bool:
+        nonlocal pin_ready
+        if pin_ready is None:
+            pin_ready = load_pinned_operator_public_key() is not None
+        return pin_ready
+
     raw_env = os.environ.get("RDK_AUTONOMY_LEVEL")
     if raw_env is not None and raw_env.strip():
         env_level = AutonomyLevel(raw_env.strip().lower())
-        if trusted is not None and _AUTONOMY_RANK[env_level] > _AUTONOMY_RANK[trusted.autonomy]:
-            return AutonomyResolution(trusted.autonomy, "env_clamped", trusted, repo_cfg)
+        if trusted is not None:
+            ceil = (
+                AutonomyLevel.SUPERVISED_WRITES
+                if trusted.autonomy is AutonomyLevel.AUTO_PILOT and not _has_root_pin()
+                else trusted.autonomy
+            )
+            if _AUTONOMY_RANK[env_level] > _AUTONOMY_RANK[ceil]:
+                return AutonomyResolution(ceil, "env_clamped", trusted, repo_cfg)
         return AutonomyResolution(
             env_level, "env", trusted,
             repo_cfg if trusted is None else None,
         )
     if trusted is not None:
+        if trusted.autonomy is AutonomyLevel.AUTO_PILOT and not _has_root_pin():
+            return AutonomyResolution(
+                AutonomyLevel.SUPERVISED_WRITES, "pin_missing_clamped", trusted, repo_cfg
+            )
         if trusted.allow_repo_config and repo_cfg is not None:
             if _AUTONOMY_RANK[repo_cfg] <= _AUTONOMY_RANK[trusted.autonomy]:
                 return AutonomyResolution(repo_cfg, "repo_config_clamped", trusted, None)
@@ -267,6 +289,10 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
         return AutonomyResolution(trusted.autonomy, "trusted_workspace", trusted, repo_cfg)
     home_cfg = _read_home_config_autonomy()
     if home_cfg is not None:
+        if home_cfg is AutonomyLevel.AUTO_PILOT and not _has_root_pin():
+            return AutonomyResolution(
+                AutonomyLevel.SUPERVISED_WRITES, "pin_missing_clamped", None, repo_cfg
+            )
         return AutonomyResolution(home_cfg, "user_home_config", None, repo_cfg)
     return AutonomyResolution(AutonomyLevel.SUPERVISED_WRITES, "default", None, repo_cfg)
 
@@ -298,12 +324,21 @@ def ensure_operator_key() -> Ed25519KeyPair:
 
 
 def load_operator_public_key() -> tuple[str, str] | None:
-    """Pure-stdlib read of `(key_id, public_key_hex)` from operator pub/enc/legacy key file."""
+    """Load `(key_id, public_key_hex)` strictly from the root-owned system pin (fail-closed)."""
+    pinned = load_pinned_operator_public_key()
+    if pinned is None:
+        return None
+    # Fail closed if RDK_HOME holds an unmigrated plaintext key or overly-permissive encrypted key.
     try:
         home = resolve_raildeck_home()
+        enc_path, legacy_path = operator_enc_path(home), legacy_operator_key_path(home)
+        _check_home_chain(home, enc_path)
+        _check_home_chain(home, legacy_path)
     except (OSError, PermissionError, ValueError):
         return None
-    return load_public_key_from_home(home)
+    if legacy_path.exists():
+        return None
+    return pinned
 
 
 def canonical_approval_signing_bytes(record: Mapping[str, str]) -> bytes:
