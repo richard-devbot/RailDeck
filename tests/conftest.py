@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+_OPTIONAL_EXTRA_PREFIXES: tuple[str, ...] = ("raildeck_studio3d", "raildeck_packs")
 _TEST_OPERATOR_SEED_HEX = "a2" * 32
 
 _TEST_SIGNER_CODE = """
@@ -79,3 +82,25 @@ def _isolate_rdk_home(
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", _test_operator_signer_cmd)
     monkeypatch.delenv("RDK_OPERATOR_SSH_KEY", raising=False)
     return rdk_home
+
+
+def _is_optional_extra_mod(name: str) -> bool:
+    return any(name == p or name.startswith(f"{p}.") for p in _OPTIONAL_EXTRA_PREFIXES)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_optional_extra_modules() -> Iterator[None]:
+    """Evict optional extras loaded via `syspath_prepend` from `sys.modules` on teardown."""
+    before = {name for name in sys.modules if _is_optional_extra_mod(name)}
+    try:
+        yield
+    finally:
+        leaked = [
+            name
+            for name in list(sys.modules)
+            if name not in before and _is_optional_extra_mod(name)
+        ]
+        for name in leaked:
+            sys.modules.pop(name, None)
+        if leaked:
+            importlib.invalidate_caches()

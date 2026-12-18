@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import secrets
 import socket
@@ -720,7 +721,16 @@ async def test_route_auto_discovery_and_optional_studio3d_hook(
         assert missing_s3d.status_code == 404
     finally:
         hub.close()
-        sys.modules.pop("raildeck_studio3d", None)
+        for mod_name in [
+            k
+            for k in list(sys.modules)
+            if k == "raildeck_studio3d"
+            or k.startswith("raildeck_studio3d.")
+            or k == "synth_routes"
+            or k.startswith("synth_routes.")
+        ]:
+            sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
 
 
 def test_sep1865_mcp_apps_ui_resources_and_csp(tmp_path: Path) -> None:
@@ -927,3 +937,31 @@ async def test_missing_run_404_missing_field_400_verified_attestation_and_discon
         assert err is not None and err["error"]["code"] == -32602
     finally:
         mcp.close()
+
+
+def test_optional_studio3d_sys_modules_isolation_step1_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Import synthetic optional extra modules to verify conftest evicts them after teardown."""
+    (tmp_path / "raildeck_studio3d.py").write_text("MARKER = 'temp-extra'\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    mod = importlib.import_module("raildeck_studio3d")
+    assert getattr(mod, "MARKER", None) == "temp-extra"
+    assert "raildeck_studio3d" in sys.modules
+
+
+async def test_optional_studio3d_sys_modules_isolation_step2_clean(tmp_path: Path) -> None:
+    """Verify prior test's optional `raildeck_studio3d` import does not pollute subsequent tests."""
+    assert not any(
+        k == "raildeck_studio3d" or k.startswith("raildeck_studio3d.") for k in sys.modules
+    )
+    hub = HubServer(tmp_path)
+    try:
+        _seed_run_and_principals(hub)
+        cookie = await _login_cookie(hub)
+        resp = await hub.handle_http_request(
+            HttpRequest("GET", "/studio3d", {"host": "127.0.0.1:8770", "cookie": cookie})
+        )
+        assert resp.status_code == 404
+    finally:
+        hub.close()

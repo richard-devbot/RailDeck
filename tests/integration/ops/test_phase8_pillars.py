@@ -390,41 +390,69 @@ def test_phase8_pillar4_packs_spdx_clean_and_studio3d_option_a_glb(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`raildeck-packs` is SPDX-clean (0 Anthropic ARR) & Studio3D Option A GLB fallback works."""
+    import importlib
+    import sys
+
     monkeypatch.syspath_prepend(str(REPO_ROOT / "packages/packs/src"))
     monkeypatch.syspath_prepend(str(REPO_ROOT / "packages/studio3d/src"))
-    import raildeck_packs
-    import raildeck_studio3d
+    try:
+        import raildeck_packs
+        import raildeck_studio3d
 
-    report = raildeck_packs.verify_spdx_clean()
-    assert report["ok"] is True
-    assert report["pack_count"] == 8
-    assert report["skill_count"] == 21
-    assert report["specialist_count"] == 31
-    assert report["practice_count"] == 8
-    skill_ids = {s["id"] for s in raildeck_packs.list_skills()}
-    assert skill_ids.isdisjoint({"docx", "pdf", "pptx", "xlsx", "gstack-upgrade", "canvas-design"})
-    assert {"docx", "pdf", "pptx", "xlsx"}.issubset(set(raildeck_packs.excluded_skills()))
+        report = raildeck_packs.verify_spdx_clean()
+        assert report["ok"] is True
+        assert report["pack_count"] == 8
+        assert report["skill_count"] == 21
+        assert report["specialist_count"] == 31
+        assert report["practice_count"] == 8
+        skill_ids = {s["id"] for s in raildeck_packs.list_skills()}
+        assert skill_ids.isdisjoint(
+            {"docx", "pdf", "pptx", "xlsx", "gstack-upgrade", "canvas-design"}
+        )
+        assert {"docx", "pdf", "pptx", "xlsx"}.issubset(set(raildeck_packs.excluded_skills()))
 
-    asset_cache = tmp_path / "studio3d-cache"
-    assert raildeck_studio3d.load_glb_manifest(asset_cache) == {"mode": "procedural", "assets": {}}
-    proc_scene = raildeck_studio3d.build_scene_graph({"run_id": "run-3d"}, asset_dir=asset_cache)
-    assert proc_scene["glb_manifest"]["mode"] == "procedural"
+        asset_cache = tmp_path / "studio3d-cache"
+        assert raildeck_studio3d.load_glb_manifest(asset_cache) == {
+            "mode": "procedural",
+            "assets": {},
+        }
+        proc_scene = raildeck_studio3d.build_scene_graph(
+            {"run_id": "run-3d"}, asset_dir=asset_cache
+        )
+        assert proc_scene["glb_manifest"]["mode"] == "procedural"
 
-    src_dir = tmp_path / "glb-dropin"
-    src_dir.mkdir()
-    (src_dir / "manager.glb").write_bytes(_make_glb_v2(64))
-    imported = raildeck_studio3d.import_glb_assets(src_dir, target_dir=asset_cache)
-    assert imported["mode"] == "local_glb"
-    assert imported["imported_count"] == 1
-    assert imported["assets"]["manager"]["license"] == "CC-BY-4.0"
+        src_dir = tmp_path / "glb-dropin"
+        src_dir.mkdir()
+        (src_dir / "manager.glb").write_bytes(_make_glb_v2(64))
+        imported = raildeck_studio3d.import_glb_assets(src_dir, target_dir=asset_cache)
+        assert imported["mode"] == "local_glb"
+        assert imported["imported_count"] == 1
+        assert imported["assets"]["manager"]["license"] == "CC-BY-4.0"
 
-    glb_scene = raildeck_studio3d.build_scene_graph({"run_id": "run-3d"}, asset_dir=asset_cache)
-    assert glb_scene["glb_manifest"]["mode"] == "local_glb"
-    assert glb_scene["glb_manifest"]["bundle_status"] == "local_drop_in"
+        glb_scene = raildeck_studio3d.build_scene_graph({"run_id": "run-3d"}, asset_dir=asset_cache)
+        assert glb_scene["glb_manifest"]["mode"] == "local_glb"
+        assert glb_scene["glb_manifest"]["bundle_status"] == "local_drop_in"
 
-    # Corrupting cached GLB causes clean procedural fallback.
-    (asset_cache / "manager.glb").write_bytes(b"NOPE" + b"\x00" * 32)
-    assert raildeck_studio3d.load_glb_manifest(asset_cache) == {"mode": "procedural", "assets": {}}
+        # Corrupting cached GLB causes clean procedural fallback.
+        (asset_cache / "manager.glb").write_bytes(b"NOPE" + b"\x00" * 32)
+        assert raildeck_studio3d.load_glb_manifest(asset_cache) == {
+            "mode": "procedural",
+            "assets": {},
+        }
 
-    raildeck_studio3d.clear_glb_assets(asset_cache)
-    assert raildeck_studio3d.load_glb_manifest(asset_cache) == {"mode": "procedural", "assets": {}}
+        raildeck_studio3d.clear_glb_assets(asset_cache)
+        assert raildeck_studio3d.load_glb_manifest(asset_cache) == {
+            "mode": "procedural",
+            "assets": {},
+        }
+    finally:
+        for mod_name in [
+            k
+            for k in list(sys.modules)
+            if k == "raildeck_studio3d"
+            or k.startswith("raildeck_studio3d.")
+            or k == "raildeck_packs"
+            or k.startswith("raildeck_packs.")
+        ]:
+            sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
