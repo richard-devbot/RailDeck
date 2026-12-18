@@ -331,13 +331,26 @@ def _try_fast_lifecycle(
 
 
 def _has_custom_hook_policy() -> bool:
+    import sys
+
     env_home = os.environ.get("RDK_HOME", "").strip()
     home = (
         os.path.expanduser(env_home)
         if env_home
         else os.path.join(os.path.expanduser("~"), ".raildeck")
     )
-    org = os.environ.get("RDK_ORG_POLICY_PATH", "").strip() or "/etc/raildeck/hook_policy.json"
+    plat = str(sys.platform)
+    if plat == "darwin":
+        org = "/Library/Application Support/Raildeck/hook_policy.json"
+    elif plat == "win32" or os.name == "nt":
+        org = r"C:\ProgramData\Raildeck\hook_policy.json"
+    else:
+        org = "/etc/raildeck/hook_policy.json"
+    hp_mod = sys.modules.get("raildeck.kernel.hook_policy")
+    if hp_mod is not None:
+        patched = getattr(hp_mod, "_ORG_POLICY_PATH", None)
+        if patched is not None:
+            org = str(patched)
     return os.path.lexists(os.path.join(home, "hook_policy.json")) or os.path.lexists(org)
 
 

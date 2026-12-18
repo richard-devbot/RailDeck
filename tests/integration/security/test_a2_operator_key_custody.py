@@ -132,11 +132,12 @@ def test_a2_round3_forge_chain_detached_subprocess_cannot_forge_cat_env(
     ws.mkdir()
     (ws / ".env").write_text("SECRET_TOKEN=a2-super-secret\n", encoding="utf-8")
     monkeypatch.setenv("RDK_HOME", str(rdk_home))
-    _clear_signer_env(monkeypatch)
 
     # Operator trusts workspace in default supervised_writes mode: MUST NOT create plaintext seed.
     trust_workspace(ws, autonomy=AutonomyLevel.SUPERVISED_WRITES)
     assert not (rdk_home / "keys" / "operator.json").exists()
+    (rdk_home / "keys" / "operator.pub.json").unlink(missing_ok=True)
+    _clear_signer_env(monkeypatch)
 
     # Also verify even when an encrypted operator key exists, detached forge.py cannot sign.
     from raildeck.kernel.operator_custody import init_encrypted_operator_key
@@ -616,8 +617,8 @@ def test_a2_round2_verifier_bypasses_and_custody_gaps_closed(
     ws.mkdir()
     (ws / ".env").write_text("SECRET=p0-guard\n", encoding="utf-8")
     monkeypatch.setenv("RDK_HOME", str(rdk_home))
-    _clear_signer_env(monkeypatch)
     trust_workspace(ws, autonomy=AutonomyLevel.SUPERVISED_WRITES)
+    _clear_signer_env(monkeypatch)
 
     cat_action = HookToolAction(
         tool_name="exec",

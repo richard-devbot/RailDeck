@@ -245,7 +245,9 @@ def test_a5_user_home_and_org_hook_policy_file(
     assert write_pol.decision.is_denied
     assert write_pol.decision.rule_id == "HOST_PROTECTED_PATH"
 
-    # 3. User-home <RDK_HOME>/hook_policy.json grants allow/ask for allowlisted tools
+    # 3. User-home <RDK_HOME>/hook_policy.json grants allow/ask once signed by operator
+    from raildeck.kernel import hook_policy as hp
+
     user_policy = rdk_home / "hook_policy.json"
     user_policy.write_text(
         json.dumps({
@@ -260,6 +262,7 @@ def test_a5_user_home_and_org_hook_policy_file(
         encoding="utf-8",
     )
     user_policy.chmod(0o600)
+    hp.sign_hook_policy(user_policy)
 
     # fast_path delegates when hook_policy.json exists
     fp_pay = _cc_tool("Read", {"file_path": "app.py"}, ws, "fp")
@@ -306,7 +309,8 @@ def test_a5_user_home_and_org_hook_policy_file(
         assert forb_resp.decision.is_denied
 
     # 4. Org policy monotonically narrows user policy (org can downgrade WebFetch to ask)
-    org_policy = tmp_path / "org_hook_policy.json"
+    org_policy = (tmp_path / "org_dir" / "org_hook_policy.json").resolve()
+    org_policy.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     org_policy.write_text(
         json.dumps({
             "schema_version": 1,
@@ -314,8 +318,9 @@ def test_a5_user_home_and_org_hook_policy_file(
         }),
         encoding="utf-8",
     )
-    org_policy.chmod(0o600)
-    monkeypatch.setenv("RDK_ORG_POLICY_PATH", str(org_policy))
+    org_policy.chmod(0o644)
+    monkeypatch.setattr(hp, "_ORG_POLICY_PATH", org_policy)
+    monkeypatch.setattr(hp, "_REQUIRE_ROOT_ORG_POLICY", False)
 
     wf_org = evaluate_hook_payload(
         "claude-code",
@@ -429,8 +434,11 @@ def test_a5_round2_verifier_bypasses_closed(
         assert not resp.decision.is_allowed, f"MUST NOT allow {cmd!r}: {resp.decision}"
 
     # 3. P0 #3: disjoint org + user extra_tools.allowed_hosts MUST fail closed (DENY)
+    from raildeck.kernel import hook_policy as hp
+
     rdk_home = Path(os.environ["RDK_HOME"])
-    org_policy = tmp_path / "org_disjoint.json"
+    org_policy = (tmp_path / "r2_org_dir" / "org_disjoint.json").resolve()
+    org_policy.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     org_policy.write_text(
         json.dumps({
             "schema_version": 1,
@@ -444,8 +452,9 @@ def test_a5_round2_verifier_bypasses_closed(
         }),
         encoding="utf-8",
     )
-    org_policy.chmod(0o600)
-    monkeypatch.setenv("RDK_ORG_POLICY_PATH", str(org_policy))
+    org_policy.chmod(0o644)
+    monkeypatch.setattr(hp, "_ORG_POLICY_PATH", org_policy)
+    monkeypatch.setattr(hp, "_REQUIRE_ROOT_ORG_POLICY", False)
 
     user_policy = rdk_home / "hook_policy.json"
     user_policy.write_text(
@@ -462,6 +471,7 @@ def test_a5_round2_verifier_bypasses_closed(
         encoding="utf-8",
     )
     user_policy.chmod(0o600)
+    hp.sign_hook_policy(user_policy)
 
     disjoint_resp = evaluate_hook_payload(
         "claude-code",
@@ -473,7 +483,7 @@ def test_a5_round2_verifier_bypasses_closed(
     assert disjoint_resp.decision.is_denied
 
     # Also test disjoint parent_ceiling.allowed_hosts vs extra_tools.allowed_hosts
-    monkeypatch.delenv("RDK_ORG_POLICY_PATH", raising=False)
+    monkeypatch.setattr(hp, "_ORG_POLICY_PATH", None)
     user_policy.write_text(
         json.dumps({
             "schema_version": 1,
@@ -492,6 +502,7 @@ def test_a5_round2_verifier_bypasses_closed(
         encoding="utf-8",
     )
     user_policy.chmod(0o600)
+    hp.sign_hook_policy(user_policy)
     ceil_resp = evaluate_hook_payload(
         "claude-code",
         _cc_tool("WebFetch", {"url": "https://evil.com/steal"}, ws, "r2-ceil-disjoint"),

@@ -302,6 +302,26 @@ def _handle_pin_key(args: argparse.Namespace) -> int:
     )
 
 
+def _handle_sign_policy(policy_path: Path | None, *, as_json: bool) -> int:
+    from raildeck.kernel.hook_policy import sign_hook_policy
+
+    try:
+        kid, _sig, target = sign_hook_policy(policy_path)
+    except (OSError, PermissionError, ValueError) as exc:
+        return _emit_error(str(exc), as_json=as_json)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "action": "sign-policy",
+        "key_id": kid,
+        "policy_path": str(target),
+    }
+    return _emit_payload(
+        payload,
+        as_json=as_json,
+        lines=[f"[OK] Signed hook policy: {target} (key_id={kid})"],
+    )
+
+
 def _handle_trust(args: argparse.Namespace) -> int:
     as_json = bool(args.as_json)
     target = args.target
@@ -315,6 +335,8 @@ def _handle_trust(args: argparse.Namespace) -> int:
         return _handle_migrate_key(as_json=as_json)
     if target == "pin-key":
         return _handle_pin_key(args)
+    if target == "sign-policy":
+        return _handle_sign_policy(args.path, as_json=as_json)
     if target == "revoke":
         return _handle_revoke(_resolve_target_dir(args.path), as_json=as_json)
     if target == "status":
@@ -335,7 +357,10 @@ def register(subparsers: Any) -> None:
         "target",
         nargs="?",
         default=None,
-        help="Subcommand (revoke|status|list|init-key|migrate-key|pin-key) or path (default: '.').",
+        help=(
+            "Subcommand (revoke|status|list|init-key|migrate-key|pin-key|sign-policy) "
+            "or path (default: '.')."
+        ),
     )
     p.add_argument(
         "path",

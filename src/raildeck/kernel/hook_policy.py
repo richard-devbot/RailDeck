@@ -1,25 +1,46 @@
-"""User-home & org hook policy loader under `RDK_HOME` (never repo `.raildeck/`, Layer 3)."""
+"""Signed user-home & root-owned org hook policy loader (never repo `.raildeck/`, Layer 3)."""
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import stat
+import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from decimal import Decimal
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
+from raildeck.contracts._canonical import canonical_json_bytes
 from raildeck.contracts._ceiling_math import meet_allowed_hosts, meet_allowed_paths
 from raildeck.contracts._enums import ToolEffect
 from raildeck.contracts._policy_types import HookBudgetCeiling
 from raildeck.governance.policy_core import HUMAN_ONLY_ACTIONS
-from raildeck.kernel.operator_custody import check_home_chain
-from raildeck.kernel.trust import resolve_raildeck_home
+from raildeck.kernel._system_pin import (
+    OperatorCustodyError,
+    _check_ancestor_dir,
+    _iter_path_chain,
+    require_pinned_operator_public_key,
+)
+from raildeck.kernel.operator_custody import (
+    atomic_write_json_fast,
+    check_home_chain,
+    sign_operator_payload,
+    verify_operator_signature,
+)
+from raildeck.kernel.trust import load_operator_public_key, resolve_raildeck_home
 
+# In-process Python-only test hooks. NEVER read org policy path from os.environ!
+_ORG_POLICY_PATH: Path | None = None
+_REQUIRE_ROOT_ORG_POLICY: bool = True
+
+HOOK_POLICY_SIG_DOMAIN = b"raildeck.hook_policy.v1\x00"
+_POLICY_SIG_FIELDS: frozenset[str] = frozenset({"operator_key_id", "operator_sig_hex"})
 _FORBIDDEN_TOOLS: frozenset[str] = frozenset({"gui", "computer", "computer_use"})
 _ALLOWED_POLICY_EFFECTS: frozenset[str] = frozenset({"read", "write", "exec", "network"})
-_ORG_DEFAULT_PATH = Path("/etc/raildeck/hook_policy.json")
+_READ_CAP = 262_144
 
 
 class ExtraToolRule(NamedTuple):
@@ -40,6 +61,21 @@ class HookPolicyConfig(NamedTuple):
     loaded_paths: tuple[str, ...] = ()
 
 
+def default_org_policy_path() -> Path:
+    """Return the platform-native root/Administrator-owned org hook policy path."""
+    plat = str(sys.platform)
+    if plat == "darwin":
+        return Path("/Library/Application Support/Raildeck/hook_policy.json")
+    if plat == "win32" or os.name == "nt":
+        return Path(r"C:\ProgramData\Raildeck\hook_policy.json")
+    return Path("/etc/raildeck/hook_policy.json")
+
+
+def resolve_org_policy_path() -> Path:
+    """Return the active org hook policy path (hardcoded platform constant unless test-patched)."""
+    return _ORG_POLICY_PATH if _ORG_POLICY_PATH is not None else default_org_policy_path()
+
+
 def _norm_tool_key(name: str) -> str:
     return name.strip().lower().replace("-", "_").rsplit(".", maxsplit=1)[-1]
 
@@ -54,21 +90,73 @@ def _is_forbidden_tool(name: str) -> bool:
     )
 
 
-def _check_org_file(path: Path) -> bool:
-    if path.is_symlink() or path.parent.is_symlink():
-        raise PermissionError(f"Refusing symlinked org hook policy: {path}")
-    if not path.exists():
-        return False
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode):
+def _check_org_file_stat(st: os.stat_result, path: Path) -> None:
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         raise PermissionError(f"Org hook policy must be a regular file: {path}")
-    if os.name == "posix":
-        euid = os.geteuid()
-        if st.st_uid not in {0, euid}:
-            raise PermissionError(f"Foreign owner on org hook policy: {path}")
-        if st.st_mode & 0o022:
-            raise PermissionError(f"Group/world-writable org hook policy: {path}")
-    return True
+    if os.name != "posix":
+        return
+    if _REQUIRE_ROOT_ORG_POLICY and st.st_uid != 0:
+        raise PermissionError(f"Refusing non-root-owned org hook policy {path} (uid={st.st_uid})")
+    if st.st_mode & 0o022:
+        raise PermissionError(
+            f"Refusing group/world-writable org hook policy {path} "
+            f"(mode={stat.S_IMODE(st.st_mode):04o})"
+        )
+
+
+def _read_verified_org_policy_bytes(org_path: Path) -> bytes | None:
+    chain = _iter_path_chain(org_path)
+    ancestors = chain[:-1]
+    try:
+        for idx, anc in enumerate(ancestors):
+            _check_ancestor_dir(
+                anc,
+                is_direct_parent=(idx == len(ancestors) - 1),
+                require_root=_REQUIRE_ROOT_ORG_POLICY,
+            )
+    except FileNotFoundError:
+        return None
+    if os.path.islink(org_path):
+        raise PermissionError(f"Refusing symlinked org hook policy: {org_path}")
+    try:
+        leaf_st = os.lstat(org_path)
+    except FileNotFoundError:
+        return None
+    _check_org_file_stat(leaf_st, org_path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(org_path), flags)
+    try:
+        fst = os.fstat(fd)
+        _check_org_file_stat(fst, org_path)
+        if os.name == "posix" and (fst.st_ino, fst.st_dev) != (leaf_st.st_ino, leaf_st.st_dev):
+            raise PermissionError(f"Org hook policy changed concurrently during read: {org_path}")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read(_READ_CAP)
+    finally:
+        if fd >= 0:
+            with suppress(OSError):
+                os.close(fd)
+
+
+def canonical_hook_policy_signing_bytes(data: Mapping[str, Any]) -> bytes:
+    """Build domain-separated canonical bytes binding every policy field excluding signature."""
+    body = {k: v for k, v in data.items() if k not in _POLICY_SIG_FIELDS}
+    return HOOK_POLICY_SIG_DOMAIN + canonical_json_bytes(body)
+
+
+def verify_hook_policy_data(data: Mapping[str, Any]) -> bool:
+    """Verify a user-home `hook_policy.json` dict against the root-owned operator pin."""
+    key_id = data.get("operator_key_id")
+    sig_hex = data.get("operator_sig_hex")
+    if not isinstance(key_id, str) or not key_id or not isinstance(sig_hex, str) or not sig_hex:
+        return False
+    pinned = load_operator_public_key()
+    if pinned is None or not hmac.compare_digest(pinned[0], key_id):
+        return False
+    return verify_operator_signature(
+        key_id, pinned[1], canonical_hook_policy_signing_bytes(data), sig_hex
+    )
 
 
 def _parse_extra_tools(raw: object) -> tuple[dict[str, ExtraToolRule], bool]:
@@ -151,16 +239,15 @@ def meet_hook_ceilings(a: HookBudgetCeiling, b: HookBudgetCeiling) -> HookBudget
     )
 
 
-def _parse_policy_file(path: Path) -> tuple[HookPolicyConfig, bool]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+def _parse_policy_dict(data: object, source: Path) -> tuple[HookPolicyConfig, bool]:
     if not isinstance(data, dict) or data.get("schema_version") != 1:
-        raise ValueError(f"Invalid hook_policy.json schema in {path}")
+        raise ValueError(f"Invalid hook_policy.json schema in {source}")
     ro_allow = bool(data.get("read_only_shell_allow", True))
     test_allow = bool(data.get("trusted_test_runners", True))
     extra, has_extra = _parse_extra_tools(data.get("extra_tools") or data.get("allowed_tools"))
     ceiling = _parse_ceiling(data.get("parent_ceiling"))
     return (
-        HookPolicyConfig(ro_allow, test_allow, extra, ceiling, (str(path),)),
+        HookPolicyConfig(ro_allow, test_allow, extra, ceiling, (str(source),)),
         has_extra,
     )
 
@@ -203,21 +290,45 @@ def _merge_org_and_user(
     )
 
 
-def resolve_org_policy_path() -> Path:
-    env_org = os.environ.get("RDK_ORG_POLICY_PATH", "").strip()
-    return Path(env_org).expanduser() if env_org else _ORG_DEFAULT_PATH
+def sign_hook_policy(
+    policy_path: Path | None = None, *, home: Path | None = None
+) -> tuple[str, str, Path]:
+    """Sign `<RDK_HOME>/hook_policy.json` (or explicit path) with human-presence operator key."""
+    root = resolve_raildeck_home() if home is None else home
+    target = (root / "hook_policy.json") if policy_path is None else policy_path.expanduser()
+    check_home_chain(root, target)
+    if not target.is_file():
+        raise FileNotFoundError(f"Hook policy file not found: {target}")
+    data = json.loads(target.read_text(encoding="utf-8"))
+    _parse_policy_dict(data, target)
+    pinned = require_pinned_operator_public_key(context="sign-policy")
+    body = {k: v for k, v in data.items() if k not in _POLICY_SIG_FIELDS}
+    payload = HOOK_POLICY_SIG_DOMAIN + canonical_json_bytes(body)
+    kid, sig_hex = sign_operator_payload(payload, home=root)
+    if not hmac.compare_digest(pinned[0], kid) or not verify_operator_signature(
+        kid, pinned[1], payload, sig_hex
+    ):
+        raise OperatorCustodyError(
+            "Operator signer key does not match root-owned system pin for sign-policy"
+        )
+    signed = {**body, "operator_key_id": kid, "operator_sig_hex": sig_hex}
+    atomic_write_json_fast(root, target, signed)
+    return kid, sig_hex, target
 
 
 def load_hook_policy() -> HookPolicyConfig:
-    """Load and monotonically merge optional org + `<RDK_HOME>/hook_policy.json` (fail-closed)."""
+    """Load and monotonically merge root-owned org + signed `<RDK_HOME>/hook_policy.json`."""
     fail_closed = HookPolicyConfig(False, False, {}, None, ("__fail_closed__",))
     org_cfg: HookPolicyConfig | None = None
     org_has_extra = False
     try:
         org_path = resolve_org_policy_path()
-        if _check_org_file(org_path):
-            org_cfg, org_has_extra = _parse_policy_file(org_path)
-    except (OSError, PermissionError, ValueError):
+        raw_org = _read_verified_org_policy_bytes(org_path)
+        if raw_org is not None:
+            org_cfg, org_has_extra = _parse_policy_dict(
+                json.loads(raw_org.decode("utf-8")), org_path
+            )
+    except (OSError, PermissionError, UnicodeDecodeError, ValueError):
         return fail_closed
 
     user_cfg: HookPolicyConfig | None = None
@@ -226,8 +337,11 @@ def load_hook_policy() -> HookPolicyConfig:
         user_path = home / "hook_policy.json"
         check_home_chain(home, user_path)
         if user_path.is_file():
-            user_cfg, _ = _parse_policy_file(user_path)
-    except (OSError, PermissionError, ValueError):
+            user_data = json.loads(user_path.read_text(encoding="utf-8"))
+            if not isinstance(user_data, dict) or not verify_hook_policy_data(user_data):
+                return fail_closed
+            user_cfg, _ = _parse_policy_dict(user_data, user_path)
+    except (OSError, PermissionError, UnicodeDecodeError, ValueError):
         return fail_closed
 
     if org_cfg is not None and user_cfg is not None:

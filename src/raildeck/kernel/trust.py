@@ -23,10 +23,8 @@ from raildeck.kernel.operator_custody import (
     OperatorCustodyError,
     _decrypt_seed_record,
     _read_tty_passphrase,
-    authorize_trust_grant,
     legacy_operator_key_path,
     operator_enc_path,
-    operator_pub_path,
     require_human_presence_signer,
     sign_operator_payload,
     verify_operator_signature,
@@ -48,6 +46,7 @@ if TYPE_CHECKING:
     from raildeck.kernel.ed25519 import Ed25519KeyPair
 
 TRUST_SCHEMA_VERSION = 1
+TRUST_ENTRY_SIG_DOMAIN = b"raildeck.trusted_workspace.v1\x00"
 APPROVAL_SIG_DOMAIN = b"raildeck.approval.v1\x00"
 _APPROVAL_BUSY_MS = 250
 _CONFIG_AUTONOMY_KEYS: tuple[str, ...] = ("autonomy", "autonomy_profile", "autonomy_level")
@@ -104,18 +103,61 @@ def operator_key_path(home: Path | None = None) -> Path:
     return legacy_operator_key_path(resolve_raildeck_home() if home is None else home)
 
 
-def _parse_entry(canonical_ws: str, raw: object) -> TrustedWorkspaceEntry | None:
+def canonical_trust_entry_signing_bytes(
+    workspace: str,
+    autonomy: str,
+    allow_repo_config: bool,
+    trusted_at: str,
+) -> bytes:
+    """Build domain-separated canonical bytes binding a trust entry to exact workspace & level."""
+    return TRUST_ENTRY_SIG_DOMAIN + canonical_json_bytes({
+        "workspace": normalize_path(workspace),
+        "autonomy": autonomy,
+        "allow_repo_config": bool(allow_repo_config),
+        "trusted_at": trusted_at,
+    })
+
+
+def verify_trust_entry_dict(canonical_ws: str, raw: object) -> bool:
+    """Verify a `trusted_workspaces.json` entry's Ed25519/SSHSIG signature against the root pin."""
     if not isinstance(raw, dict):
-        return None
+        return False
     raw_autonomy, allow_repo = raw.get("autonomy"), raw.get("allow_repo_config", False)
-    if not isinstance(raw_autonomy, str) or not isinstance(allow_repo, bool):
-        return None
+    trusted_at = raw.get("trusted_at")
+    key_id, sig_hex = raw.get("operator_key_id"), raw.get("operator_sig_hex")
+    if (
+        not isinstance(raw_autonomy, str)
+        or not isinstance(allow_repo, bool)
+        or not isinstance(trusted_at, str)
+        or not isinstance(key_id, str)
+        or not key_id
+        or not isinstance(sig_hex, str)
+        or not sig_hex
+    ):
+        return False
     try:
         autonomy = AutonomyLevel(raw_autonomy.strip().lower())
     except ValueError:
+        return False
+    pinned = load_operator_public_key()
+    if pinned is None or not hmac.compare_digest(pinned[0], key_id):
+        return False
+    try:
+        payload = canonical_trust_entry_signing_bytes(
+            canonical_ws, autonomy.value, allow_repo, trusted_at
+        )
+    except (OSError, ValueError):
+        return False
+    return verify_operator_signature(key_id, pinned[1], payload, sig_hex)
+
+
+def _parse_entry(canonical_ws: str, raw: object) -> TrustedWorkspaceEntry | None:
+    if not isinstance(raw, dict) or not verify_trust_entry_dict(canonical_ws, raw):
         return None
+    autonomy = AutonomyLevel(str(raw["autonomy"]).strip().lower())
     return TrustedWorkspaceEntry(
-        workspace=canonical_ws, autonomy=autonomy, allow_repo_config=allow_repo,
+        workspace=canonical_ws, autonomy=autonomy,
+        allow_repo_config=bool(raw.get("allow_repo_config", False)),
         trusted_at=str(raw.get("trusted_at", "")),
         trusted_by=str(raw.get("trusted_by", "operator")), note=str(raw.get("note", "")),
     )
@@ -170,6 +212,22 @@ def list_trusted_workspaces(*, home: Path | None = None) -> list[TrustedWorkspac
     )
 
 
+def _has_tampered_trust_entry(workspace_root: Path | str, *, home: Path | None = None) -> bool:
+    """Return True if `trusted_workspaces.json` exists and is corrupt or has an invalid entry."""
+    try:
+        root = resolve_raildeck_home() if home is None else home
+        path = trusted_workspaces_path(root)
+        if not os.path.lexists(path):
+            return False
+        canonical_ws = normalize_path(str(workspace_root))
+    except (OSError, PermissionError, ValueError):
+        return True
+    registry = _load_trust_registry_raw(root)
+    if registry is None:
+        return True
+    return canonical_ws in registry and _parse_entry(canonical_ws, registry[canonical_ws]) is None
+
+
 def trust_workspace(
     workspace_root: Path | str,
     *,
@@ -177,26 +235,34 @@ def trust_workspace(
     allow_repo_config: bool = False,
     note: str = "",
 ) -> TrustedWorkspaceEntry:
-    """Grant operator trust atomically; require human-presence signer for auto_pilot."""
+    """Grant and sign operator workspace trust atomically (verified against root-owned pin)."""
     home = resolve_raildeck_home()
     canonical_ws = normalize_path(str(workspace_root))
-    if autonomy is AutonomyLevel.AUTO_PILOT:
-        require_human_presence_signer(home, context="auto_pilot")
-        require_pinned_operator_public_key(context="auto_pilot")
-        authorize_trust_grant(canonical_ws, autonomy.value, home=home)
-    elif (
-        os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()
-        and not operator_pub_path(home).exists()
-    ):
-        authorize_trust_grant(canonical_ws, autonomy.value, home=home)
+    require_human_presence_signer(home, context=autonomy.value)
+    pinned = require_pinned_operator_public_key(context=autonomy.value)
     _check_home_chain(home, trusted_workspaces_path(home))
     existing = _load_trust_registry_raw(home)
     workspaces: dict[str, dict[str, Any]] = {} if existing is None else dict(existing)
+    trusted_at = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = canonical_trust_entry_signing_bytes(
+        canonical_ws, autonomy.value, bool(allow_repo_config), trusted_at
+    )
+    kid, sig_hex = sign_operator_payload(payload, home=home)
+    if not hmac.compare_digest(pinned[0], kid) or not verify_operator_signature(
+        kid, pinned[1], payload, sig_hex
+    ):
+        raise OperatorCustodyError(
+            "Operator signer key does not match root-owned system pin for workspace trust grant"
+        )
     entry = TrustedWorkspaceEntry(
         workspace=canonical_ws, autonomy=autonomy, allow_repo_config=bool(allow_repo_config),
-        trusted_at=utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"), trusted_by="operator", note=note,
+        trusted_at=trusted_at, trusted_by="operator", note=note,
     )
-    workspaces[canonical_ws] = entry.to_dict()
+    workspaces[canonical_ws] = {
+        **entry.to_dict(),
+        "operator_key_id": kid,
+        "operator_sig_hex": sig_hex,
+    }
     _write_trust_registry(home, workspaces)
     return entry
 
@@ -254,6 +320,10 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
         else None
     )
     trusted = get_trusted_workspace(workspace_root) if workspace_root is not None else None
+    if workspace_root is not None and trusted is None and _has_tampered_trust_entry(workspace_root):
+        return AutonomyResolution(
+            AutonomyLevel.READ_ONLY_RECON, "invalid_trust_entry", None, repo_cfg
+        )
     pin_ready: bool | None = None
 
     def _has_root_pin() -> bool:
@@ -289,9 +359,9 @@ def resolve_effective_autonomy(workspace_root: Path | str | None = None) -> Auto
         return AutonomyResolution(trusted.autonomy, "trusted_workspace", trusted, repo_cfg)
     home_cfg = _read_home_config_autonomy()
     if home_cfg is not None:
-        if home_cfg is AutonomyLevel.AUTO_PILOT and not _has_root_pin():
+        if home_cfg is AutonomyLevel.AUTO_PILOT:
             return AutonomyResolution(
-                AutonomyLevel.SUPERVISED_WRITES, "pin_missing_clamped", None, repo_cfg
+                AutonomyLevel.SUPERVISED_WRITES, "user_home_config_clamped", None, repo_cfg
             )
         return AutonomyResolution(home_cfg, "user_home_config", None, repo_cfg)
     return AutonomyResolution(AutonomyLevel.SUPERVISED_WRITES, "default", None, repo_cfg)
