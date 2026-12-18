@@ -153,6 +153,41 @@ def strip_py_comments_and_blanks(raw: bytes, filename: str) -> bytes:
     return cleaned.encode("utf-8")
 
 
+def compact_py_indentation(raw: bytes, filename: str) -> bytes:
+    """Compact 4-space indentation to 1-space on non-string lines with strict AST/compile parity."""
+    try:
+        src = raw.decode("utf-8")
+        orig_tree = ast.parse(src, filename=filename)
+        tokens = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except (UnicodeDecodeError, SyntaxError, tokenize.TokenError, IndentationError):
+        return raw
+    str_interior: set[int] = set()
+    for tok in tokens:
+        if tok.type in (tokenize.STRING, _FSTRING_MIDDLE) and tok.end[0] > tok.start[0]:
+            str_interior.update(range(tok.start[0] + 1, tok.end[0] + 1))
+    out: list[str] = []
+    for lineno, line in enumerate(src.splitlines(keepends=True), start=1):
+        if lineno in str_interior:
+            out.append(line)
+            continue
+        stripped = line.lstrip(" ")
+        lead = len(line) - len(stripped)
+        out.append((" " * (lead // 4) + stripped) if (lead >= 4 and lead % 4 == 0) else line)
+    cleaned = "".join(out)
+    try:
+        new_tree = ast.parse(cleaned, filename=filename)
+    except SyntaxError:
+        return raw
+    if (
+        ast.dump(orig_tree, include_attributes=False)
+        != ast.dump(new_tree, include_attributes=False)
+        or ast.get_docstring(orig_tree) != ast.get_docstring(new_tree)
+    ):
+        return raw
+    compile(cleaned, filename, "exec")
+    return cleaned.encode("utf-8")
+
+
 def _scan_js_quoted(src: str, start: int, quote: str) -> int:
     i, n = start + 1, len(src)
     while i < n:
@@ -328,6 +363,7 @@ def optimize_wheel(wheel_path: Path) -> None:
             if info.filename.endswith(".py"):
                 data = strip_non_module_docstrings(data, info.filename)
                 data = strip_py_comments_and_blanks(data, info.filename)
+                data = compact_py_indentation(data, info.filename)
             elif info.filename.endswith(".js"):
                 data = compact_js(data)
             entries.append((_clone_zip_info(info), data))

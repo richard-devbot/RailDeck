@@ -227,7 +227,11 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
                 run_id="run-loop-1",
                 task_id="run-loop-1:07-code",
                 stage_id="07-code.initial",
-                builder_output={"summary": "Implemented API", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Implemented API",
+                    "evidence_refs": [ev_id],
+                    "files_created": ["api.py"],
+                },
                 workspace_dir=ws,
                 command_checks={"smoke": [sys.executable, "-c", "print('ok')"]},
                 baseline_files=baseline_files,
@@ -283,7 +287,11 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
                 run_id="run-loop-1",
                 task_id="run-loop-1:07-code",
                 stage_id="07-code",
-                builder_output={"summary": "Implemented", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Implemented",
+                    "evidence_refs": [ev_id],
+                    "files_created": ["api.py"],
+                },
                 command_checks={"unit": [sys.executable, "-c", "import sys; sys.exit(2)"]},
             )
         )
@@ -316,7 +324,11 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
                 run_id="run-loop-1",
                 task_id="run-loop-1:07-code",
                 stage_id="07-code",
-                builder_output={"summary": "Implemented", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Implemented",
+                    "evidence_refs": [ev_id],
+                    "files_created": ["api.py"],
+                },
                 workspace_dir=ws,
                 baseline_files=baseline_files,
             )
@@ -334,7 +346,11 @@ async def test_stage_validator_runner_pass_fail_unrun_tamper_and_483(tmp_path: P
                 run_id="run-loop-1",
                 task_id="run-loop-1:07-code",
                 stage_id="07-code",
-                builder_output={"summary": "Implemented", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Implemented",
+                    "evidence_refs": [ev_id],
+                    "files_created": ["api.py"],
+                },
             )
         )
         assert tampered.verdict is ValidationVerdict.FAIL

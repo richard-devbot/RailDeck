@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import difflib
 import json
 import os
@@ -23,6 +25,15 @@ from raildeck.contracts import (
 )
 from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.evidence import AccessScope, EvidenceStore
+from raildeck.runtime.loop._semantic_diff import (
+    EMPTY_SEMANTIC_DIGEST,
+    collect_blob_references,
+    collect_ev_ids,
+    extract_declared_paths,
+    find_unreferenced_paths,
+    has_semantic_diff,
+    semantic_digest,
+)
 from raildeck.runtime.process_tree import run_process_tree
 
 GateCheckTuple = tuple[str, ValidationVerdict, str, tuple[str, ...]]
@@ -113,20 +124,20 @@ def _is_code_rel_path(rel_posix: str) -> bool:
     return bool(parts) and parts[0] not in {".raildeck", ".git"}
 
 
-def _hash_regular_file(path: Path) -> str | None:
+def _hash_regular_file(path: Path, rel_posix: str = "") -> str | None:
     try:
         st = path.lstat()
         if path.is_symlink() or not path.is_file():
             return None
         if st.st_size > _MAX_HASH_BYTES:
             return f"size:{st.st_size}:{st.st_mtime_ns}"
-        return sha256_hex(path.read_bytes())
+        return semantic_digest(rel_posix or path.name, path.read_bytes())
     except OSError:
         return None
 
 
 def snapshot_workspace_files(ws: Path) -> dict[str, str]:
-    """Snapshot regular non-`.raildeck`/`.git` files under `ws` as `{rel_posix: sha256}`."""
+    """Snapshot regular non-`.raildeck`/`.git` files under `ws` as `{rel_posix: semantic_sha}`."""
     snap: dict[str, str] = {}
     if not ws.is_dir():
         return snap
@@ -139,13 +150,14 @@ def snapshot_workspace_files(ws: Path) -> dict[str, str]:
             if count >= _MAX_SCAN_FILES:
                 return snap
             path = cur / name
-            digest = _hash_regular_file(path)
+            rel = path.relative_to(root).as_posix()
+            if not _is_code_rel_path(rel):
+                continue
+            digest = _hash_regular_file(path, rel)
             if digest is None:
                 continue
-            rel = path.relative_to(root).as_posix()
-            if _is_code_rel_path(rel):
-                snap[rel] = digest
-                count += 1
+            snap[rel] = digest
+            count += 1
     return snap
 
 
@@ -220,6 +232,60 @@ def _untracked_unified_diff(ws: Path, rel_paths: Sequence[str]) -> str:
     return "".join(chunks)
 
 
+async def _run_git_bytes(ws: Path, *args: str) -> tuple[int | None, bytes]:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", *args,
+            cwd=ws, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_GIT_TIMEOUT_S)
+        return proc.returncode, stdout
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError, UnboundLocalError):
+            proc.kill()
+            await proc.wait()
+        return None, b""
+    except OSError:
+        return None, b""
+
+
+def _read_new_or_large(target: Path) -> tuple[bytes, bool]:
+    if target.is_symlink():
+        return b"", False
+    if not target.exists():
+        return b"", True
+    try:
+        if not target.is_file():
+            return b"", False
+        if target.lstat().st_size > _MAX_HASH_BYTES:
+            return b"__large__", True
+        return target.read_bytes(), True
+    except OSError:
+        return b"", False
+
+
+async def _filter_semantic_git(
+    ws: Path, base: str, tracked: Sequence[str], untracked: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    sem_t: list[str] = []
+    for rel in tracked:
+        new_raw, ok = _read_new_or_large(ws / rel)
+        if not ok:
+            continue
+        if new_raw == b"__large__":
+            sem_t.append(rel)
+            continue
+        rc, old_raw = await _run_git_bytes(ws, "show", f"{base}:{rel}") if base else (1, b"")
+        if has_semantic_diff(rel, old_raw if rc == 0 else b"", new_raw):
+            sem_t.append(rel)
+    sem_u = [
+        rel for rel in untracked
+        if (pair := _read_new_or_large(ws / rel))[1]
+        and (pair[0] == b"__large__" or has_semantic_diff(rel, b"", pair[0]))
+    ]
+    return sem_t, sem_u
+
+
 def _filter_unchanged_from_baseline(
     ws: Path, candidates: Sequence[str], baseline_files: Mapping[str, str] | None
 ) -> list[str]:
@@ -227,8 +293,8 @@ def _filter_unchanged_from_baseline(
         return list(candidates)
     changed: list[str] = []
     for rel in candidates:
-        cur_sha = _hash_regular_file(ws / rel)
-        base_sha = baseline_files.get(rel)
+        cur_sha = _hash_regular_file(ws / rel, rel) or EMPTY_SEMANTIC_DIGEST
+        base_sha = baseline_files.get(rel, EMPTY_SEMANTIC_DIGEST)
         if cur_sha != base_sha:
             changed.append(rel)
     return changed
@@ -236,7 +302,7 @@ def _filter_unchanged_from_baseline(
 
 async def _collect_git_diff(
     ws: Path, baseline_commit: str | None, baseline_files: Mapping[str, str] | None
-) -> tuple[str, list[str], str]:
+) -> tuple[str, list[str], str, bool]:
     base = baseline_commit
     if not base:
         rc_h, out_h = await _run_git(ws, "rev-parse", "--verify", "HEAD")
@@ -252,15 +318,17 @@ async def _collect_git_diff(
     )
     tracked_kept = _filter_unchanged_from_baseline(ws, tracked, baseline_files)
     untracked_kept = _filter_unchanged_from_baseline(ws, untracked, baseline_files)
+    had_raw = bool(tracked_kept or untracked_kept)
+    sem_tracked, sem_untracked = await _filter_semantic_git(ws, base, tracked_kept, untracked_kept)
     diff_parts: list[str] = []
-    if base and tracked_kept:
-        rc_d, out_d = await _run_git(ws, "diff", "--no-color", base, "--", *tracked_kept)
+    if base and sem_tracked:
+        rc_d, out_d = await _run_git(ws, "diff", "--no-color", base, "--", *sem_tracked)
         if rc_d == 0 and out_d:
             diff_parts.append(out_d)
-    if untracked_kept:
-        diff_parts.append(_untracked_unified_diff(ws, untracked_kept))
-    changed = sorted(dict.fromkeys((*tracked_kept, *untracked_kept)))
-    return base, changed, "".join(diff_parts)
+    if sem_untracked:
+        diff_parts.append(_untracked_unified_diff(ws, sem_untracked))
+    changed = sorted(dict.fromkeys((*sem_tracked, *sem_untracked)))
+    return base, changed, "".join(diff_parts), had_raw
 
 
 def _collect_non_git_diff(
@@ -268,7 +336,10 @@ def _collect_non_git_diff(
 ) -> tuple[list[str], str]:
     current = snapshot_workspace_files(ws)
     all_keys = sorted(set(baseline_files) | set(current))
-    changed = [k for k in all_keys if baseline_files.get(k) != current.get(k)]
+    changed = [
+        k for k in all_keys
+        if baseline_files.get(k, EMPTY_SEMANTIC_DIGEST) != current.get(k, EMPTY_SEMANTIC_DIGEST)
+    ]
     if not changed:
         return [], ""
     added_or_mod = [k for k in changed if k in current]
@@ -309,6 +380,23 @@ def _has_verified_diff_evidence(
     return None
 
 
+def _find_unreferenced_changed(
+    req: _DiffReqLike, store: EvidenceStore | None, ws: Path, changed: Sequence[str]
+) -> list[str]:
+    declared = extract_declared_paths(req.builder_output, ws)
+    texts: list[str] = []
+    if store is not None:
+        for ev_id in collect_ev_ids(req.builder_output):
+            try:
+                raw = store.get_bytes(ev_id)
+            except Exception:  # noqa: BLE001
+                continue
+            blob_paths, blob_texts = collect_blob_references(raw, req.run_id, ws)
+            declared.update(blob_paths)
+            texts.extend(blob_texts)
+    return find_unreferenced_paths(changed, declared, texts)
+
+
 def _seal_diff_evidence(
     req: _DiffReqLike,
     store: EvidenceStore | None,
@@ -332,6 +420,7 @@ def _seal_diff_evidence(
         normalized_result={
             "baseline_commit": base_ref or "snapshot",
             "changed_files": list(changed),
+            "semantic_diff": True,
             "diff_sha256": diff_sha,
             "diff_bytes": len(redacted.encode("utf-8")),
             "diff_preview": redacted[:_MAX_DIFF_PREVIEW_BYTES],
@@ -347,46 +436,59 @@ def _seal_diff_evidence(
     return diff_sha, stored.evidence_id
 
 
-async def evaluate_code_diff(
+def _pass_or_unref_fail(
     req: _DiffReqLike,
-    store: EvidenceStore | None,
-    redactor: SecretRedactor,
+    deps: tuple[EvidenceStore | None, SecretRedactor, Path],
+    meta: tuple[str, list[str], str],
+    label: str,
 ) -> GateCheckTuple:
-    """Enforce non-empty workspace git/file diff vs baseline for code-producing stages (A4)."""
+    store, redactor, ws = deps
+    _, changed, _ = meta
+    if unref := _find_unreferenced_changed(req, store, ws, changed):
+        msg = "Unreferenced semantically changed file(s): " + ", ".join(unref[:5])
+        return (
+            "code_diff_present", _V.FAIL, msg, tuple(f"unreferenced_code_diff:{r}" for r in unref)
+        )
+    sha, ev_id = _seal_diff_evidence(req, store, redactor, meta)
+    tag = f", ev={ev_id}" if ev_id else ""
+    msg = f"Verified {label} diff ({len(changed)} file(s), sha256={sha[:12]}{tag})"
+    return ("code_diff_present", _V.PASS, msg, ())
+
+
+async def evaluate_code_diff(
+    req: _DiffReqLike, store: EvidenceStore | None, redactor: SecretRedactor
+) -> GateCheckTuple:
+    """Enforce semantic code-diff + evidence reference vs baseline for code stages (A4/A4b)."""
     if req.execution_mode == "dry-run":
         return ("code_diff_present", _V.PASS, "Simulated dry-run mode: code diff check skipped", ())
     ws = Path(req.workspace_dir).resolve() if req.workspace_dir is not None else None
     if ws is not None and ws.is_dir():
         if await _is_git_root(ws):
-            base_ref, changed, diff_text = await _collect_git_diff(
+            base_ref, changed, diff_text, had_raw = await _collect_git_diff(
                 ws, req.baseline_commit, req.baseline_files
             )
             if changed and diff_text.strip():
-                meta = (base_ref, changed, diff_text)
-                sha, ev_id = _seal_diff_evidence(req, store, redactor, meta)
-                tag = f", ev={ev_id}" if ev_id else ""
-                msg = f"Verified git diff ({len(changed)} file(s), sha256={sha[:12]}{tag})"
-                return ("code_diff_present", _V.PASS, msg, ())
-            return (
-                "code_diff_present", _V.FAIL,
-                "Code-producing stage produced empty git diff vs baseline commit",
-                (f"empty_code_diff:{req.stage_id}",),
+                return _pass_or_unref_fail(
+                    req, (store, redactor, ws), (base_ref, changed, diff_text), "git"
+                )
+            code = f"non_semantic_code_diff:{req.stage_id}" if had_raw else f"empty_code_diff:{req.stage_id}"  # noqa: E501
+            msg = (
+                "Code-producing stage produced only comment/whitespace changes"
+                if had_raw else "Code-producing stage produced empty git diff vs baseline commit"
             )
+            return ("code_diff_present", _V.FAIL, msg, (code,))
         if req.baseline_files is not None:
             changed, diff_text = _collect_non_git_diff(ws, req.baseline_files)
             if changed and diff_text.strip():
-                meta = ("snapshot", changed, diff_text)
-                sha, ev_id = _seal_diff_evidence(req, store, redactor, meta)
-                tag = f", ev={ev_id}" if ev_id else ""
-                msg = f"Verified workspace diff ({len(changed)} file(s), sha256={sha[:12]}{tag})"
-                return ("code_diff_present", _V.PASS, msg, ())
+                return _pass_or_unref_fail(
+                    req, (store, redactor, ws), ("snapshot", changed, diff_text), "workspace"
+                )
             return (
                 "code_diff_present", _V.FAIL,
                 "Code-producing stage produced empty workspace diff vs baseline",
                 (f"empty_code_diff:{req.stage_id}",),
             )
-    existing_ev = _has_verified_diff_evidence(req.builder_output, store, req.run_id)
-    if existing_ev is not None:
+    if (existing_ev := _has_verified_diff_evidence(req.builder_output, store, req.run_id)) is not None:  # noqa: E501
         return ("code_diff_present", _V.PASS, f"Verified diff evidence {existing_ev}", ())
     return (
         "code_diff_present", _V.FAIL,

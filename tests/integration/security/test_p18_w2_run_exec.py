@@ -44,15 +44,18 @@ class _StubLlmTransport:
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         if not any(m.role == "tool" for m in request.messages):
+            read_target = "README.md"
+            is_code = any("07-code" in m.content for m in request.messages)
+            if self._workspace is not None and is_code:
+                (self._workspace / "stub_delta.py").write_text("STUB = True\n", encoding="utf-8")
+                read_target = "stub_delta.py"
             return LlmResponse(
                 content="Reading workspace README",
-                tool_calls=(LlmToolCall("call_ro_1", "fs.read", {"path": "README.md"}),),
+                tool_calls=(LlmToolCall("call_ro_1", "fs.read", {"path": read_target}),),
                 input_tokens=20,
                 output_tokens=5,
                 cost_usd=Decimal("0.0005"),
             )
-        if self._workspace is not None and any("07-code" in m.content for m in request.messages):
-            (self._workspace / "stub_delta.py").write_text("STUB = True\n", encoding="utf-8")
         return LlmResponse(
             content="Read-only analysis complete",
             input_tokens=20,

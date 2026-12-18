@@ -171,7 +171,11 @@ async def test_a4_real_git_diff_07_code_passes_and_seals_diff_evidence(tmp_path:
                 run_id="run-a4-mod",
                 task_id="run-a4-mod:07-code",
                 stage_id="07-code",
-                builder_output={"summary": "Updated greet()", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Updated greet()",
+                    "evidence_refs": [ev_id],
+                    "files_modified": ["app.py"],
+                },
                 workspace_dir=repo_a,
             )
         )
@@ -207,7 +211,11 @@ async def test_a4_real_git_diff_07_code_passes_and_seals_diff_evidence(tmp_path:
                 run_id="run-a4-new",
                 task_id="run-a4-new:07-code",
                 stage_id="07-code",
-                builder_output={"summary": "Added feature.py", "evidence_refs": [ev_id]},
+                builder_output={
+                    "summary": "Added feature.py",
+                    "evidence_refs": [ev_id],
+                    "files_created": ["feature.py"],
+                },
                 workspace_dir=repo_b,
             )
         )
@@ -218,16 +226,18 @@ async def test_a4_real_git_diff_07_code_passes_and_seals_diff_evidence(tmp_path:
     _init_git_repo(repo_c)
 
     def _real_code_provider(assignment: dict[str, Any]) -> ExternalHarnessSubmission:
+        arts: dict[str, Any] = {"stage_result": f"done:{assignment['stage']}"}
         if assignment["stage"] == "07-code":
             (repo_c / "app.py").write_text(
                 "def greet(name: str = '') -> str:\n    return 'hello' if not name else name\n",
                 encoding="utf-8",
             )
+            arts["files_modified"] = ["app.py"]
         return ExternalHarnessSubmission(
             assignment_id=str(assignment["assignment_id"]),
             harness_id="antigravity",
             summary=f"Completed {assignment['stage']}",
-            artifacts={"stage_result": f"done:{assignment['stage']}"},
+            artifacts=arts,
             succeeded=True,
         )
 

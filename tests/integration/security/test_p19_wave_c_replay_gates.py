@@ -127,15 +127,19 @@ class _StubLlmTransport:
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
         if not any(m.role == "tool" for m in request.messages):
+            read_target = "main.py"
+            is_code = any("07-code" in m.content for m in request.messages)
+            if self._workspace is not None and is_code:
+                delta = self._workspace / "wave_c_delta.py"
+                delta.write_text("WAVE_C = True\n", encoding="utf-8")
+                read_target = "wave_c_delta.py"
             return LlmResponse(
                 content="Inspecting main.py",
-                tool_calls=(LlmToolCall("call_wc_read", "fs.read", {"path": "main.py"}),),
+                tool_calls=(LlmToolCall("call_wc_read", "fs.read", {"path": read_target}),),
                 input_tokens=16,
                 output_tokens=8,
                 cost_usd=Decimal("0.0002"),
             )
-        if self._workspace is not None and any("07-code" in m.content for m in request.messages):
-            (self._workspace / "wave_c_delta.py").write_text("WAVE_C = True\n", encoding="utf-8")
         return LlmResponse(
             content="Stage analysis completed",
             input_tokens=16,

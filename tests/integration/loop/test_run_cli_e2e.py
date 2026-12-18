@@ -47,7 +47,12 @@ class _FlakyThenOkLlmTransport:
         if self.calls == 1:
             raise LlmTransportError("Service temporarily unavailable", status_code=503)
         if not any(m.role == "tool" for m in request.messages):
-            read_call = LlmToolCall(f"call_read_{self.calls}", "fs.read", {"path": "README.md"})
+            read_target = "README.md"
+            is_code = any("07-code" in m.content for m in request.messages)
+            if self._workspace is not None and is_code:
+                (self._workspace / "llm_delta.py").write_text("DELTA = True\n", encoding="utf-8")
+                read_target = "llm_delta.py"
+            read_call = LlmToolCall(f"call_read_{self.calls}", "fs.read", {"path": read_target})
             return LlmResponse(
                 content="Reading workspace README",
                 tool_calls=(read_call,),
@@ -55,8 +60,6 @@ class _FlakyThenOkLlmTransport:
                 output_tokens=20,
                 cost_usd=Decimal("0.0020"),
             )
-        if self._workspace is not None and any("07-code" in m.content for m in request.messages):
-            (self._workspace / "llm_delta.py").write_text("DELTA = True\n", encoding="utf-8")
         return LlmResponse(
             content=f"Completed via fake LLM (call #{self.calls})",
             input_tokens=60,
@@ -256,13 +259,15 @@ async def test_pipeline_driver_setup_needs_blocks_stage_and_resume_skips_succeed
 
 def _make_ext_provider(ws: Path) -> Any:
     def _provider(assignment: dict[str, Any]) -> ExternalHarnessSubmission:
+        arts: dict[str, Any] = {"stage_result": f"completed:{assignment['stage']}"}
         if assignment["stage"] == "07-code":
             (ws / "ext_delta.py").write_text("EXT = True\n", encoding="utf-8")
+            arts["files_created"] = ["ext_delta.py"]
         return ExternalHarnessSubmission(
             assignment_id=str(assignment["assignment_id"]),
             harness_id="antigravity",
             summary=f"Harness completed {assignment['stage']}",
-            artifacts={"stage_result": f"completed:{assignment['stage']}"},
+            artifacts=arts,
             succeeded=True,
             input_tokens=50,
             output_tokens=20,
