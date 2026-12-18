@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -28,16 +29,40 @@ _SENSITIVE_SEGMENTS = frozenset({
     ".npmrc", ".pypirc", ".env", "hook_policy.json", "trusted_workspaces.json",
     "operator.json", "operator.enc.json", "operator.pub.json", "attestation.json",
 })
-_GIT_RO_SUBCMDS = frozenset({
-    "status", "log", "diff", "show", "rev-parse", "describe",
-    "ls-files", "ls-tree", "rev-list", "merge-base", "shortlog",
+_GIT_SHOW_SAFE_REV_RE = re.compile(
+    r"^(?:(?:HEAD|FETCH_HEAD|ORIG_HEAD|MERGE_HEAD)"
+    r"|refs/(?:heads|remotes)/[A-Za-z0-9._/@+-]+)(?:[~^]\d*)*$"
+)
+_GIT_META_ONLY_SUBCMDS = frozenset({
+    "rev-parse", "describe", "ls-files", "ls-tree", "rev-list", "merge-base", "shortlog",
 })
 _GIT_FORBIDDEN_FLAGS = frozenset({
     "-c", "--config-env", "--exec-path", "--git-dir", "--work-tree",
     "--namespace", "--super-prefix", "--upload-pack", "--ext-diff",
     "--textconv", "--output", "--no-index", "--exec", "-O",
-    "--open-files-in-pager",
+    "--open-files-in-pager", "--paginate", "--stdin",
 })
+_GIT_CONTENT_FLAGS = frozenset({
+    "-p", "--patch", "--patch-with-stat", "--patch-with-raw", "--no-no-patch",
+    "-u", "-U", "--unified", "-L", "--raw", "-W", "--function-context",
+    "-c", "--cc", "--dd", "-m", "--remerge-diff", "--diff-merges", "--combined-all-paths",
+    "-S", "-G", "--pickaxe-all", "--pickaxe-regex",
+    "--word-diff", "--word-diff-regex", "--color-words",
+    "--check", "--full-diff", "--binary", "--text", "-a",
+    "--inter-hunk-context", "--output-indicator-new",
+    "--output-indicator-old", "--output-indicator-context",
+})
+_GIT_DIFF_META_FLAGS = frozenset({
+    "--stat", "--name-only", "--name-status", "--numstat", "--shortstat", "--summary",
+})
+_GIT_SHOW_META_FLAGS = _GIT_DIFF_META_FLAGS | frozenset({"--no-patch", "-s"})
+_GIT_STATUS_SAFE_FLAGS = frozenset({
+    "-s", "--short", "-b", "--branch", "--show-stash", "--porcelain", "--long",
+    "-u", "--untracked-files", "--ignored", "-z",
+    "--renames", "--no-renames", "--ahead-behind", "--no-ahead-behind",
+    "--no-column", "--column",
+})
+_GIT_STATUS_SHORT_CHARS = frozenset("sbuz")
 _GIT_BRANCH_SAFE_FLAGS = frozenset({
     "-a", "--all", "-r", "--remotes", "--list", "--show-current", "-v", "-vv", "--verbose",
 })
@@ -111,6 +136,45 @@ def _has_forbidden_flag(tokens: list[str], bad: frozenset[str]) -> bool:
     return False
 
 
+def _split_git_args(args: list[str]) -> tuple[list[str], list[str]]:
+    if "--" in args:
+        cut = args.index("--")
+        return args[:cut], args[cut + 1 :]
+    return args, []
+
+
+def _is_git_status_safe(opt_args: list[str]) -> bool:
+    for tok in opt_args:
+        if not tok.startswith("-"):
+            continue
+        head = tok.split("=", 1)[0]
+        if head in _GIT_STATUS_SAFE_FLAGS:
+            continue
+        if tok.startswith("-u") and tok[2:] in {"no", "normal", "all"}:
+            continue
+        if (
+            not tok.startswith("--")
+            and len(tok) > 1
+            and all(ch in _GIT_STATUS_SHORT_CHARS for ch in tok[1:])
+        ):
+            continue
+        return False
+    return True
+
+
+def _has_git_meta_flag(opt_args: list[str], meta_flags: frozenset[str]) -> bool:
+    return any(tok in meta_flags or tok.startswith("--stat=") for tok in opt_args)
+
+
+def _are_git_show_revs_safe(opt_args: list[str]) -> bool:
+    for tok in opt_args:
+        if tok.startswith("-"):
+            continue
+        if ":" in tok or ".." in tok or not _GIT_SHOW_SAFE_REV_RE.match(tok):
+            return False
+    return True
+
+
 def _classify_git(rest: list[str], ws_str: str | None) -> ShellClass:
     idx = 0
     while idx < len(rest) and rest[idx].startswith("-"):
@@ -120,14 +184,28 @@ def _classify_git(rest: list[str], ws_str: str | None) -> ShellClass:
     if idx >= len(rest):
         return "mutating"
     sub, args = rest[idx].lower(), rest[idx + 1 :]
-    if _has_forbidden_flag(args, _GIT_FORBIDDEN_FLAGS):
+    opt_args, path_args = _split_git_args(args)
+    if _has_forbidden_flag(opt_args, _GIT_FORBIDDEN_FLAGS) or any(
+        a.lower().startswith("--no-no-") for a in opt_args
+    ):
         return "mutating"
-    if any(_touches_sensitive_path(a, ws_str) for a in args if not a.startswith("-")):
+    if any(_touches_sensitive_path(a, ws_str) for a in path_args) or any(
+        _touches_sensitive_path(a, ws_str) for a in opt_args if not a.startswith("-")
+    ):
         return "mutating"
-    if sub in _GIT_RO_SUBCMDS:
-        return "read_only"
+    if sub == "status":
+        return "read_only" if _is_git_status_safe(opt_args) else "mutating"
     if sub == "branch":
         return "read_only" if all(a in _GIT_BRANCH_SAFE_FLAGS for a in args) else "mutating"
+    if _has_forbidden_flag(opt_args, _GIT_CONTENT_FLAGS):
+        return "mutating"
+    if sub in {"log"} | _GIT_META_ONLY_SUBCMDS:
+        return "read_only"
+    if sub == "diff":
+        return "read_only" if _has_git_meta_flag(opt_args, _GIT_DIFF_META_FLAGS) else "mutating"
+    if sub == "show":
+        ok = _has_git_meta_flag(opt_args, _GIT_SHOW_META_FLAGS)
+        return "read_only" if (ok and _are_git_show_revs_safe(opt_args)) else "mutating"
     return "mutating"
 
 
