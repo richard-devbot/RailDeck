@@ -84,7 +84,7 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
         assert isinstance(empty_meta.get("etag"), str) and empty_meta["etag"].startswith('"')
         assert {k: v for k, v in empty_meta.items() if k != "etag"} == {
             "sep": "SEP-1865",
-            "version": "2.2.0",
+            "version": "2.3.0a1",
             "humanOnly": True,
             "pendingCount": 0,
             "approvalCount": 0,
@@ -164,7 +164,7 @@ def test_mcp_gate_review_resource_renders_live_run_and_approvals_without_placeho
             assert "phase3-placeholder" not in html
             assert "phase3-placeholder" not in json.dumps(meta)
             assert meta["sep"] == "SEP-1865"
-            assert meta["version"] == "2.2.0"
+            assert meta["version"] == "2.3.0a1"
             assert meta["humanOnly"] is True
             assert meta["pendingCount"] == 1
             assert meta["approvalCount"] == 1

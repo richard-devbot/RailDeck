@@ -8,13 +8,13 @@
     "url": "https://github.com/richard-devbot/raildeck",
     "source": "github"
   },
-  "version": "2.2.0",
+  "version": "2.3.0a1",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "raildeck",
-      "version": "2.2.0",
+      "version": "2.3.0a1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
@@ -49,7 +49,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "raildeck",
-      "version": "2.2.0",
+      "version": "2.3.0a1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "streamable-http",

@@ -26,7 +26,8 @@ pytestmark = pytest.mark.integration
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 SKILL_MAX_BYTES = 12_288
-EXPECTED_VERSION = "2.2.0"
+EXPECTED_VERSION = "2.3.0a1"
+EXPECTED_SEMVER = "2.3.0-alpha.1"
 
 # (label, manifest_rel, mcp_rel, server_name, expected_profile)
 PLUGIN_BUNDLES: tuple[tuple[str, str, str, str, str], ...] = (
@@ -169,7 +170,7 @@ def test_all_6_plugin_bundles_manifests_skills_and_registry_parity() -> None:
     for label, manifest_rel, mcp_rel, server_name, expected_profile in PLUGIN_BUNDLES:
         manifest_path = plugins_root / manifest_rel
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        assert manifest["version"] == EXPECTED_VERSION, label
+        assert manifest["version"] == EXPECTED_SEMVER, label
         mcp_doc = json.loads((plugins_root / mcp_rel).read_text(encoding="utf-8"))
         entry = mcp_doc["mcpServers"][server_name]
         assert entry["command"] == "rdk" and entry["args"] == ["mcp", "--transport", "stdio"]
