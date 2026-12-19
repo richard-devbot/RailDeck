@@ -21,7 +21,11 @@ _PIN_SCHEMA_VERSION = 1
 _PIN_ALGS = frozenset({"ed25519", "ssh-ed25519", "sk-ssh-ed25519"})
 _STAGING_ALGS = frozenset({"ed25519", "ssh-ed25519", "sk-ssh-ed25519", "ed25519-scrypt-v1"})
 _READ_CAP = 65_536
-PIN_KEY_HINT = "Run 'sudo rdk trust pin-key' to install the root-owned operator public key pin."
+PIN_KEY_HINT = (
+    "Verify the root-owned operator key pin before proceeding "
+    "(see 'rdk trust pin-key --help' for initial one-time root setup; "
+    "never re-pin in response to an unexpected denial)."
+)
 
 
 class OperatorCustodyError(PermissionError):
@@ -198,7 +202,7 @@ def _require_privileged_writer() -> None:
         if euid != 0:
             raise PermissionError(
                 f"Refusing to write system operator pin without root privileges (euid={euid}). "
-                f"{PIN_KEY_HINT}"
+                "Re-run 'rdk trust pin-key' with root privileges (e.g. sudo)."
             )
         return
     if str(sys.platform) == "win32":
@@ -299,25 +303,6 @@ def _parse_explicit_pubkey(
     return alg, expected_kid, clean_hex
 
 
-def _resolve_pubkey_to_pin(
-    *,
-    from_home: Path | None,
-    pubkey_hex: str | None,
-    key_id: str | None,
-    algorithm: str | None,
-) -> tuple[str, str, str]:
-    if pubkey_hex is not None:
-        return _parse_explicit_pubkey(pubkey_hex, key_id, algorithm)
-    home_dir = from_home.expanduser() if from_home is not None else _default_staging_home()
-    found = _read_staging_pubkey_from_home(home_dir)
-    if found is not None:
-        return found
-    raise ValueError(
-        f"No valid operator public key found under {home_dir / 'keys'}. "
-        "Pass --from-home <RDK_HOME>, pass --pubkey-hex <64-hex>, or initialize a key first."
-    )
-
-
 def _atomic_write_pin(pin_path: Path, payload: Mapping[str, Any]) -> None:
     chain = _iter_path_chain(pin_path)
     parent = pin_path.parent
@@ -362,49 +347,12 @@ def _atomic_write_pin(pin_path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
-def pin_operator_public_key(
-    *,
-    from_home: Path | None = None,
-    pubkey_hex: str | None = None,
-    key_id: str | None = None,
-    algorithm: str | None = None,
-) -> PinKeyResult:
-    """Write the root-owned system operator public key pin (`sudo rdk trust pin-key`)."""
-    _require_privileged_writer()
-    alg, kid, pub_hex = _resolve_pubkey_to_pin(
-        from_home=from_home,
-        pubkey_hex=pubkey_hex,
-        key_id=key_id,
-        algorithm=algorithm,
-    )
-    pin_path = system_pin_path()
-    _atomic_write_pin(
-        pin_path,
-        {
-            "alg": alg,
-            "key_id": kid,
-            "public_key_hex": pub_hex,
-            "pinned_by": "rdk_trust_pin_key",
-            "schema_version": _PIN_SCHEMA_VERSION,
-        },
-    )
-    verified = load_pinned_operator_public_key()
-    if verified is None or not (
-        hmac.compare_digest(verified[0], kid) and hmac.compare_digest(verified[1], pub_hex)
-    ):
-        raise PermissionError(
-            f"System pin written to {pin_path} failed post-write verification."
-        )
-    return PinKeyResult(kid, pub_hex, alg, pin_path)
-
-
 __all__ = [
     "PIN_KEY_HINT",
     "OperatorCustodyError",
     "PinKeyResult",
     "default_system_pin_path",
     "load_pinned_operator_public_key",
-    "pin_operator_public_key",
     "require_pinned_operator_public_key",
     "system_pin_path",
 ]

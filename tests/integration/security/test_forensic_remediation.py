@@ -288,11 +288,15 @@ def test_f2_external_operator_signer_avoids_plaintext_seed_on_disk(
         "'sig_hex': sig}))\n",
         encoding="utf-8",
     )
-    from raildeck.kernel._system_pin import pin_operator_public_key
+    from raildeck.kernel import _pin_ceremony
+    from raildeck.kernel._pin_ceremony import PinKeyRequest, pin_operator_public_key
     from raildeck.kernel.ed25519 import Ed25519KeyPair
 
     kp = Ed25519KeyPair(bytes.fromhex(seed_hex))
-    pin_operator_public_key(pubkey_hex=kp.public_key_hex, key_id=kp.key_id)
+    monkeypatch.setattr(_pin_ceremony, "_read_tty_confirmation", lambda _p: kp.key_id)
+    pin_operator_public_key(
+        PinKeyRequest(pubkey_hex=kp.public_key_hex, key_id=kp.key_id, rotate=True)
+    )
     monkeypatch.setenv("RDK_HOME", str(rdk_home))
     monkeypatch.setenv("RDK_OPERATOR_SIGNER_CMD", f"{sys.executable} {signer}")
     trust_workspace(ws, autonomy=AutonomyLevel.SUPERVISED_WRITES)

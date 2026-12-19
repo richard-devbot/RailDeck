@@ -250,41 +250,19 @@ def _handle_migrate_key(*, as_json: bool) -> int:
 
 
 def _handle_pin_key(args: argparse.Namespace) -> int:
-    import os
-    import tempfile
-
-    from raildeck.kernel._system_pin import (
-        _default_staging_home,
-        _read_staging_pubkey_from_home,
-        _require_privileged_writer,
-        pin_operator_public_key,
-    )
-    from raildeck.kernel.operator_custody import sign_operator_payload
+    from raildeck.kernel._pin_ceremony import PinKeyRequest, pin_operator_public_key
 
     as_json = bool(args.as_json)
     try:
-        from_home: Path | None = args.from_home
-        if (
-            from_home is None
-            and args.pubkey_hex is None
-            and _read_staging_pubkey_from_home(_default_staging_home()) is None
-            and (
-                os.environ.get("RDK_OPERATOR_SIGNER_CMD", "").strip()
-                or os.environ.get("RDK_OPERATOR_SSH_KEY", "").strip()
-            )
-        ):
-            _require_privileged_writer()
-            with tempfile.TemporaryDirectory(prefix="rdk-pin-probe-") as tmp_dir:
-                probe_home = Path(tmp_dir)
-                sign_operator_payload(b"raildeck.pin_key.v1\x00", home=probe_home)
-                res = pin_operator_public_key(from_home=probe_home)
-        else:
-            res = pin_operator_public_key(
-                from_home=from_home,
+        res = pin_operator_public_key(
+            PinKeyRequest(
+                from_home=args.from_home,
                 pubkey_hex=args.pubkey_hex,
                 key_id=args.key_id,
                 algorithm=args.algorithm,
+                rotate=bool(args.rotate),
             )
+        )
     except (OSError, PermissionError, ValueError) as exc:
         return _emit_error(str(exc), as_json=as_json)
     payload: dict[str, Any] = {
@@ -393,6 +371,11 @@ def register(subparsers: Any) -> None:
         choices=("ed25519", "ssh-ed25519", "sk-ssh-ed25519"),
         default=None,
         help="Public key algorithm for 'rdk trust pin-key --pubkey-hex' (default: ed25519).",
+    )
+    p.add_argument(
+        "--rotate",
+        action="store_true",
+        help="Allow replacing an existing root-owned operator pin in 'rdk trust pin-key'.",
     )
     p.add_argument(
         "--autonomy",
