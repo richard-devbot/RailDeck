@@ -235,20 +235,22 @@ def test_a2b_missing_root_pin_fails_closed_for_approvals_skills_and_auto_pilot(
     }
     assert verify_workspace_skill_row(skill_row, ws) is False
 
-    # auto_pilot refused with clear error naming `sudo rdk trust pin-key`.
-    with pytest.raises(PermissionError, match="sudo rdk trust pin-key"):
+    # auto_pilot refused with clear root-pin error that does NOT nudge users to re-pin.
+    with pytest.raises(PermissionError, match="rdk trust pin-key --help"):
         trust_workspace(ws, autonomy=AutonomyLevel.AUTO_PILOT)
 
     rc_trust = cli_main(["trust", str(ws), "--autonomy", "auto_pilot", "--json"])
     assert rc_trust != 0
     err_body = json.loads(capsys.readouterr().out)
     assert err_body["ok"] is False
-    assert "sudo rdk trust pin-key" in err_body["error"]
+    assert "rdk trust pin-key --help" in err_body["error"]
+    assert "sudo rdk trust pin-key" not in err_body["error"]
 
     rc_mcp = cli_main(["mcp", "--workspace", str(ws), "--autonomy", "auto_pilot"])
     assert rc_mcp != 0
     captured = capsys.readouterr()
-    assert "sudo rdk trust pin-key" in (captured.err + captured.out)
+    assert "rdk trust pin-key --help" in (captured.err + captured.out)
+    assert "sudo rdk trust pin-key" not in (captured.err + captured.out)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and mode checks")
@@ -277,7 +279,7 @@ def test_a2b_non_root_owner_and_writable_modes_fail_closed(
         monkeypatch.setattr(_system_pin, "_REQUIRE_ROOT_PIN_OWNER", True)
         assert load_operator_public_key() is None
         assert has_verified_approval(ws, digest) is False
-        with pytest.raises(PermissionError, match="sudo rdk trust pin-key"):
+        with pytest.raises(PermissionError, match="rdk trust pin-key --help"):
             trust_workspace(ws, autonomy=AutonomyLevel.AUTO_PILOT)
 
     # Switch off root-uid requirement to test mode bits independently.
@@ -442,10 +444,10 @@ def test_a2b_pin_key_cli_refuses_non_root_and_creates_root_owned_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`rdk trust pin-key` fails clearly when non-root and writes 0o644/0o755 pin when root."""
-    from raildeck.kernel import _system_pin
+    from raildeck.kernel import _pin_ceremony, _system_pin
 
     rdk_home = tmp_path / "invoking_user_home"
-    kp = Ed25519KeyPair.generate()
+    kp = Ed25519KeyPair(bytes.fromhex("a2" * 32))
     home_pub = rdk_home / "keys" / "operator.pub.json"
     home_pub.parent.mkdir(mode=0o700, parents=True)
     home_pub.write_text(
@@ -466,10 +468,11 @@ def test_a2b_pin_key_cli_refuses_non_root_and_creates_root_owned_pin(
         assert rc_nonroot != 0
         nonroot_out = json.loads(capsys.readouterr().out)
         assert nonroot_out["ok"] is False
-        assert "sudo rdk trust pin-key" in nonroot_out["error"]
+        assert "root privileges" in nonroot_out["error"]
         assert not target_pin.exists()
 
     monkeypatch.setattr(_system_pin, "_REQUIRE_ROOT_PIN_OWNER", False)
+    monkeypatch.setattr(_pin_ceremony, "_read_tty_confirmation", lambda _prompt: kp.key_id)
     rc_home = cli_main(["trust", "pin-key", "--from-home", str(rdk_home), "--json"])
     assert rc_home == 0
     out_home = json.loads(capsys.readouterr().out)
@@ -481,10 +484,11 @@ def test_a2b_pin_key_cli_refuses_non_root_and_creates_root_owned_pin(
     assert load_operator_public_key() == (kp.key_id, kp.public_key_hex)
 
     kp2 = Ed25519KeyPair.generate()
+    monkeypatch.setattr(_pin_ceremony, "_read_tty_confirmation", lambda _prompt: kp2.key_id)
     rc_explicit = cli_main(
         [
             "trust", "pin-key", "--pubkey-hex", kp2.public_key_hex,
-            "--key-id", kp2.key_id, "--algorithm", "ed25519", "--json",
+            "--key-id", kp2.key_id, "--algorithm", "ed25519", "--rotate", "--json",
         ]
     )
     assert rc_explicit == 0
