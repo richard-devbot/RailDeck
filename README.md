@@ -8,7 +8,7 @@
 
 ## Verified Engineering Footprint
 
-Measured on the `2.2.0` release wheel and live repository CI:
+Measured on the `2.3.0a1` release wheel and live repository CI:
 
 | Metric | Verified Value |
 | :--- | :--- |
@@ -57,6 +57,7 @@ flowchart LR
 ### Enforcement Boundaries
 
 - **Policy decision gate vs. OS containment:** `rdk-hook` shell, path, and URL inspection is a **policy decision gate**, not OS-level containment (especially under `auto_pilot`). For adversarial or untrusted repositories, **Tier-2 container/sandbox isolation** (a container/VM or `rdk run start --docker-image <image>`) is the hard security boundary.
+- **`auto_pilot` root key pin:** Enabling `auto_pilot` (or verifying operator-signed approvals and trust entries) requires a one-time root-owned system operator public key pin installed via `sudo rdk trust pin-key` (elevated Administrator shell on Windows) after configuring a human-presence signer (`RDK_OPERATOR_SIGNER_CMD`, `RDK_OPERATOR_SSH_KEY`, or `rdk trust init-key`).
 - **Host test execution gating:** `rdk run` skips host-executed test commands on untrusted workspaces and in `--mode llm` (marking `08-testing` `UNAVAILABLE`) unless Docker validation is configured or the workspace is explicitly trusted (and `--allow-host-tests` is passed for `--mode llm`).
 - **Telemetry:** Zero vendor telemetry by default; outbound network calls occur only when you explicitly configure OpenTelemetry (`raildeck[otel]`), a remote LLM base URL (`RDK_LLM_BASE_URL` / `OPENAI_BASE_URL`), or a remote A2A peer.
 
@@ -229,8 +230,8 @@ Core Raildeck stays minimal by keeping domain packs, 3D visuals, and OTel SDK bi
 
 | Extra | Package(s) | Purpose |
 | :--- | :--- | :--- |
-| `raildeck[packs]` | `raildeck-packs>=2.2.0,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
-| `raildeck[studio3d]` | `raildeck-studio3d>=2.2.0,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
+| `raildeck[packs]` | `raildeck-packs>=2.3.0a1,<3` | SPDX-clean domain skill packs, specialist playbooks, and compliance catalogs (`rdk packs`). |
+| `raildeck[studio3d]` | `raildeck-studio3d>=2.3.0a1,<3` | Cutaway isometric WebGL2/2D Studio 3D renderer (`/studio3d`) + Option A local GLB asset loader (`rdk studio3d`). |
 | `raildeck[otel]` | `opentelemetry-api`, `opentelemetry-sdk` | Content-filtered OpenTelemetry outbox exporter (`rdk otel`). |
 
 ---

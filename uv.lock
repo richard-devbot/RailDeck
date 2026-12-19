@@ -542,7 +542,7 @@ wheels = [
 
 [[package]]
 name = "raildeck"
-version = "2.2.0"
+version = "2.3.0a1"
 source = { editable = "." }
 dependencies = [
     { name = "filelock" },
@@ -594,12 +594,12 @@ dev = [
 
 [[package]]
 name = "raildeck-packs"
-version = "2.2.0"
+version = "2.3.0a1"
 source = { editable = "packages/packs" }
 
 [[package]]
 name = "raildeck-studio3d"
-version = "2.2.0"
+version = "2.3.0a1"
 source = { editable = "packages/studio3d" }
 
 [[package]]

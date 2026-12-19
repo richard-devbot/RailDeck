@@ -99,8 +99,16 @@ def _check_server_json(root: Path, version: str) -> list[str]:
 def _check_release_please(root: Path, version: str) -> list[str]:
     errors: list[str] = []
     manifest = _load_json(root / ".release-please-manifest.json", errors)
-    if manifest is not None and manifest.get(".") != version:
-        errors.append(f".release-please-manifest.json '.'={manifest.get('.')!r} != {version!r}.")
+    expected_norm = generate_skills.normalize_version(version)
+    if manifest is not None:
+        raw_ver = manifest.get(".")
+        actual_norm = (
+            generate_skills.normalize_version(raw_ver) if isinstance(raw_ver, str) else None
+        )
+        if actual_norm != expected_norm:
+            errors.append(
+                f".release-please-manifest.json '.'={raw_ver!r} != {expected_norm!r} (normalized)."
+            )
     config = _load_json(root / "release-please-config.json", errors)
     if config is None:
         return errors
@@ -117,10 +125,16 @@ def _check_release_please(root: Path, version: str) -> list[str]:
 
 def _check_plugin_versions(root: Path, version: str) -> list[str]:
     errors: list[str] = []
+    expected_norm = generate_skills.normalize_version(version)
     for rel in VERSIONED_PLUGIN_JSONS:
         data = _load_json(root / rel, errors)
-        if data is not None and data.get("version") != version:
-            errors.append(f"{rel} version {data.get('version')!r} != {version!r}.")
+        if data is not None:
+            raw_ver = data.get("version")
+            actual_norm = (
+                generate_skills.normalize_version(raw_ver) if isinstance(raw_ver, str) else None
+            )
+            if actual_norm != expected_norm:
+                errors.append(f"{rel} version {raw_ver!r} != {expected_norm!r} (normalized).")
     market = _load_json(root / MARKETPLACE_PATH, errors)
     if market is not None:
         plugins = market.get("plugins")
@@ -129,8 +143,14 @@ def _check_plugin_versions(root: Path, version: str) -> list[str]:
             if isinstance(plugins, list) and plugins and isinstance(plugins[0], dict)
             else None
         )
-        if src_ver != version:
-            msg = f"{MARKETPLACE_PATH} plugins[0].source.version {src_ver!r} != {version!r}."
+        actual_src = (
+            generate_skills.normalize_version(src_ver) if isinstance(src_ver, str) else None
+        )
+        if actual_src != expected_norm:
+            msg = (
+                f"{MARKETPLACE_PATH} plugins[0].source.version "
+                f"{src_ver!r} != {expected_norm!r} (normalized)."
+            )
             errors.append(msg)
     return errors
 

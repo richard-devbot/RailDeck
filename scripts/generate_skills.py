@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import sys
 import tomllib
 from collections.abc import Callable
@@ -91,6 +92,31 @@ def _json_bytes(payload: dict[str, Any]) -> bytes:
     return (json.dumps(payload, indent=2) + "\n").encode("utf-8")
 
 
+_PEP440_PRE_RE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
+_SEMVER_PRE_RE = re.compile(r"^(\d+\.\d+\.\d+)-(alpha|beta|rc)\.(\d+)$")
+_PRE_TO_SEMVER = {"a": "alpha", "b": "beta", "rc": "rc"}
+_PRE_TO_PEP440 = {"alpha": "a", "beta": "b", "rc": "rc"}
+
+
+def pep440_to_semver(version: str) -> str:
+    """Convert PEP 440 pre-release (`2.3.0a1`) to SemVer (`2.3.0-alpha.1`) where required."""
+    match = _PEP440_PRE_RE.match(version.strip())
+    if match:
+        base, tag, num = match.groups()
+        return f"{base}-{_PRE_TO_SEMVER[tag]}.{num}"
+    return version.strip()
+
+
+def normalize_version(version: str) -> str:
+    """Normalize SemVer/PEP 440 pre-release versions to canonical PEP 440 for lockstep checks."""
+    clean = version.strip()
+    match = _SEMVER_PRE_RE.match(clean)
+    if match:
+        base, tag, num = match.groups()
+        return f"{base}{_PRE_TO_PEP440[tag]}{num}"
+    return clean
+
+
 def read_project_version(root: Path) -> str:
     """Read the canonical package version from pyproject.toml."""
     pyproject_path = root / "pyproject.toml"
@@ -157,10 +183,10 @@ def _agent_plugin_bundle(version: str) -> dict[str, bytes]:
     }
 
 
-def _claude_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
+def _claude_bundle(semver_version: str, pypi_version: str, skill_bytes: bytes) -> dict[str, bytes]:
     plugin_json: dict[str, Any] = {
         "name": "raildeck",
-        "version": version,
+        "version": semver_version,
         "description": DESCRIPTION,
         "author": {"name": "Raildeck", "url": REPO_URL},
         "homepage": REPO_URL,
@@ -180,7 +206,7 @@ def _claude_bundle(version: str, skill_bytes: bytes) -> dict[str, bytes]:
             {
                 "name": "raildeck",
                 "description": DESCRIPTION,
-                "source": {"source": "pypi", "package": "raildeck", "version": version},
+                "source": {"source": "pypi", "package": "raildeck", "version": pypi_version},
                 "category": "development",
             }
         ],
@@ -284,14 +310,15 @@ def build_plugin_files(root: Path) -> dict[str, bytes]:
     if not skill_path.is_file():
         raise FileNotFoundError(f"Missing single-source skill: {skill_path}")
     version = read_project_version(root)
+    semver_version = pep440_to_semver(version)
     skill_bytes = _compile_plugin_skill(skill_path.read_bytes())
     files: dict[str, bytes] = {}
-    files.update(_antigravity_bundle(version, skill_bytes))
-    files.update(_agent_plugin_bundle(version))
-    files.update(_claude_bundle(version, skill_bytes))
-    files.update(_codex_bundle(version, skill_bytes))
-    files.update(_cursor_bundle(version, skill_bytes))
-    files.update(_gemini_cli_bundle(version))
+    files.update(_antigravity_bundle(semver_version, skill_bytes))
+    files.update(_agent_plugin_bundle(semver_version))
+    files.update(_claude_bundle(semver_version, version, skill_bytes))
+    files.update(_codex_bundle(semver_version, skill_bytes))
+    files.update(_cursor_bundle(semver_version, skill_bytes))
+    files.update(_gemini_cli_bundle(semver_version))
     return files
 
 
