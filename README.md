@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Raildeck — Governed Software Delivery" src="docs/assets/raildeck-logo.png" width="460" />
+  <img alt="Raildeck — Governed Software Delivery" src="https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/raildeck-logo.png" width="460" />
 </p>
 
 # Raildeck (`rdk`)
