@@ -1,3 +1,7 @@
+<p align="center">
+  <img alt="Raildeck — Governed Software Delivery" src="docs/assets/raildeck-logo.png" width="460" />
+</p>
+
 # Raildeck (`rdk`)
 
 **Give coding agents guardrails and a flight recorder.**
