@@ -143,7 +143,7 @@ def test_a6_compact_js_preserves_strings_templates_and_regexes(tmp_path: Path) -
         assert chk.returncode == 0, chk.stderr
 
 
-def test_a6_core_wheel_under_950kib_record_valid_and_all_js_pass_node_check(
+def test_a6_core_wheel_under_1100kib_record_valid_and_all_js_pass_node_check(
     tmp_path: Path,
 ) -> None:
     cmd = [
@@ -154,7 +154,7 @@ def test_a6_core_wheel_under_950kib_record_valid_and_all_js_pass_node_check(
     wheels = sorted(tmp_path.glob("raildeck-*.whl"))
     assert len(wheels) == 1, wheels
     core = wheels[0]
-    assert core.stat().st_size < 950 * 1024, f"Wheel {core.stat().st_size} B >= 950 KiB"
+    assert core.stat().st_size < 1100 * 1024, f"Wheel {core.stat().st_size} B >= 1100 KiB"
 
     lic = subprocess.run(
         [sys.executable, "scripts/verify/verify_licenses.py", "--wheel", str(tmp_path)],

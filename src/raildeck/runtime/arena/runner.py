@@ -54,6 +54,11 @@ from raildeck.runtime.mutation_oracle import (
     run_diff_mutation_oracle,
 )
 from raildeck.runtime.process_tree import ProcessEnvSpec
+from raildeck.runtime.sandbox import (
+    SandboxRouter,
+    SandboxWiringConfig,
+    build_sandbox_validator_backend,
+)
 from raildeck.runtime.validator import (
     SubprocessValidatorBackend,
     ValidationRequest,
@@ -94,6 +99,9 @@ class ArenaConfig:
     cleanup_worktrees: bool = True
     apply_winner: bool = False
     env: Mapping[str, str] | ProcessEnvSpec | None = None
+    isolation_tier: IsolationTier | None = None
+    docker_image: str | None = None
+    fail_closed: bool = True
 
 
 @dataclass(frozen=True)
@@ -106,6 +114,7 @@ class ArenaDeps:
     signing_key: Ed25519KeyPair | None = None
     policy_ctx: PolicyContext | None = None
     validator_backends: tuple[ValidatorBackend, ...] | None = None
+    sandbox_router: SandboxRouter | None = None
 
 
 @dataclass(frozen=True)
@@ -412,9 +421,18 @@ class SpeculativeArenaRunner:
         db = self._deps.db or KernelDatabase(state_dir / "kernel.sqlite3")
         evidence = self._deps.evidence_store or EvidenceStore(state_dir / "evidence", db=db)
         broker = self._deps.broker or PolicyBroker()
-        backends = self._deps.validator_backends or (
-            SubprocessValidatorBackend(broker=broker, evidence_store=evidence),
+        sandbox_be = build_sandbox_validator_backend(
+            SandboxWiringConfig(
+                router=self._deps.sandbox_router, isolation_tier=config.isolation_tier,
+                docker_image=config.docker_image, fail_closed=config.fail_closed,
+            ),
+            broker=broker, evidence_store=evidence,
         )
+        default_be: ValidatorBackend = (
+            sandbox_be if sandbox_be is not None
+            else SubprocessValidatorBackend(broker=broker, evidence_store=evidence)
+        )
+        backends = self._deps.validator_backends or (default_be,)
         ctx = self._deps.policy_ctx or _default_policy_ctx(config.run_id, self._repo_root)
         return _RuntimeHandles(
             state_dir, db, owns_db, evidence, broker, ValidationRunner(backends), ctx,

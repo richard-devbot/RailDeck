@@ -1,0 +1,58 @@
+name: RailDeck PR Attestation Gate
+
+on:
+  workflow_call:
+    inputs:
+      attestation-path:
+        description: Path to the DSSE attestation bundle or PR Guard Receipt inside the repository.
+        required: true
+        type: string
+      mode:
+        description: Verification mode ('attest', 'guard', or 'replay').
+        required: false
+        default: guard
+        type: string
+      pubkey-hex:
+        description: Trusted 64-hex Ed25519 public key to pin offline verification against.
+        required: false
+        default: ""
+        type: string
+      db-path:
+        description: SQLite kernel database path (only used when mode is 'replay').
+        required: false
+        default: .raildeck/kernel.sqlite3
+        type: string
+      evidence-dir:
+        description: EvidenceStore directory (only used when mode is 'replay').
+        required: false
+        default: .raildeck/evidence
+        type: string
+      python-version:
+        description: Python version used to run offline verification.
+        required: false
+        default: "3.12"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify-raildeck-attestation:
+    name: Verify RailDeck Attestation (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout PR workspace
+        uses: actions/checkout@v4
+
+      - name: Verify DSSE attestation and publish step summary
+        uses: ./.github/actions/verify-attestation
+        with:
+          attestation-path: ${{ inputs.attestation-path }}
+          mode: ${{ inputs.mode }}
+          pubkey-hex: ${{ inputs.pubkey-hex }}
+          db-path: ${{ inputs.db-path }}
+          evidence-dir: ${{ inputs.evidence-dir }}
+          python-version: ${{ inputs.python-version }}
