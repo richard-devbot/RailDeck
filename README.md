@@ -30,7 +30,7 @@ These are the outcomes asserted by the sample against the production broker. Thi
 1. **Read the [brownfield walkthrough](examples/brownfield-feature-pr/README.md)** and [inspect the exact policy inputs and outcomes](examples/brownfield-feature-pr/verify_example.py#L41-L95).
 2. **Follow the [greenfield API walkthrough](examples/greenfield-fastapi-api/README.md)** to see workspace setup, a governed dry run, local API checks, and offline attestation verification. [Read the verification script](examples/greenfield-fastapi-api/verify_example.py).
 3. **Compare the [legacy invoice example](examples/legacy-migration-strangler/README.md)**, which illustrates routing one endpoint to a replacement implementation while the rest of the monolith stays in place.
-4. **Inspect the [CI workflow](.github/workflows/ci.yml)** for the cross-platform test matrix, 11/11 static Iron-Law gates, SPDX license verification, and `< 950 KiB` core wheel budget.
+4. **Inspect the [CI workflow](.github/workflows/ci.yml)** for the cross-platform test matrix, 11/11 static Iron-Law gates, SPDX license verification, and `< 1100 KiB` core wheel budget (`< 3 MB` hard limit).
 
 The billing example demonstrates action decisions; the separate greenfield example demonstrates the evidence path. Together they show what to evaluate in a pilot. They do not establish that every client exposes the same hooks or that RailDeck wrote and deployed an application autonomously.
 
@@ -163,7 +163,7 @@ The diagram shows the governed run concept. Enforcement depends on the client su
 
 The scheduler separates work that failed from validation that was unavailable (`UNAVAILABLE` is not a pass). The [context compiler](src/raildeck/runtime/context/compiler.py) enforces a 32 KiB delivery budget with progressive compaction and isolates `#483` validator rubrics from builder sessions.
 
-RailDeck enforces **5 strictly unidirectional Python layers** (`verify_boundaries.py` blocks upward imports and cycles): **L1 contracts → L2 governance → L3 kernel → L4 runtime → L5 client surfaces**. Optional domain playbooks (`packs`), `studio3d`, and `otel` stay outside the core wheel (`< 950 KiB` CI budget, 2 runtime deps: `pydantic` and `filelock`, 0 Node runtime, 95.10% upfront MCP byte cut via 5 hot / 24 cold tools).
+RailDeck enforces **5 strictly unidirectional Python layers** (`verify_boundaries.py` blocks upward imports and cycles): **L1 contracts → L2 governance → L3 kernel → L4 runtime → L5 client surfaces**. Optional domain playbooks (`packs`), `studio3d`, and `otel` stay outside the core wheel (`< 1100 KiB` CI budget / `< 3 MB` hard limit, 2 runtime deps: `pydantic` and `filelock`, 0 Node runtime, 95.10% upfront MCP byte cut via 5 hot / 24 cold tools).
 
 ### Peer-to-peer and A2A
 
@@ -181,7 +181,7 @@ See the [A2A dispatcher](src/raildeck/surfaces/a2a/rpc.py) and [federation coord
 | External harness executor | Dispatches a task through an inbox and waits for a matching submission; brokered actions are checked and tasks can suspend for input. | Not a universal unattended launcher for external coding agents. |
 | LLM / dry-run executors | Run with a configured model transport or simulate the flow deterministically. | Dry-run output is not a live-model benchmark or proof of a working deployment. |
 
-[Client setup guide](docs/QUICKSTART-HARNESSES.md) · [Hook adapter registry](src/raildeck/surfaces/hooks/adapters.py) · [Setup manifests](src/raildeck/surfaces/hooks/manifests.py) · [External harness executor](src/raildeck/runtime/executors/external_harness.py)
+[Client setup guide](docs/QUICKSTART-HARNESSES.md) · [Client enforcement matrix](docs/CLIENT-ENFORCEMENT-MATRIX.md) · [Hook adapter registry](src/raildeck/surfaces/hooks/adapters.py) · [Setup manifests](src/raildeck/surfaces/hooks/manifests.py) · [External harness executor](src/raildeck/runtime/executors/external_harness.py)
 
 ---
 
@@ -198,13 +198,17 @@ Subsystems marked **Experimental** lack live end-to-end tests against their targ
 | **15 SDLC Stages (`rdk run`)** | **Beta** | Real DAG, DoR, SoD `G2`/`G3`, git-diff & fail-dominant verdict E2E; headless external harness drivers and per-stage executable checks beyond `07-code`/`08-testing` are roadmap items. |
 | **Packs (`raildeck[packs]`)** | **Stable** | SHA-256 verified playbook & catalog package checked by CI `PB-001`..`PB-014` and SPDX gates across 101 MDs; guidance only, not compliance certification. |
 | **SkillSynthesizer (`rdk skill`)** | **Beta** | Real SQLite + disk propose/lint/TOCTOU/human-approve/MCP-route integration tests; `rdk goal verify` lessons emit proposals (`auto_enforced=False`) for human review. |
-| **Arenas (`rdk race`)** | **Beta** | Real git worktree, pytest, AST mutation oracle, and DSSE bundle E2E; contenders are deterministic callables in CI and Tier-1/2 sandbox wiring is pending. |
+| **Single-PR Guard & CI Gate (`rdk guard`)** | **Beta** | Zero-ceremony single-PR path (`PolicyBroker`), diff/untracked secret scan (`SecretRedactor`), scrubbed `--test-cmd`, Ed25519 DSSE receipt (`rdk guard verify`), and reusable GitHub Action PR gate (`.github/actions/verify-attestation`, `.github/workflows/raildeck-pr-gate.yml`). |
+| **Eval & Regression Tracking (`rdk eval`)** | **Beta** | Append-only SQLite `EvalLedger` (`run`/`compare`/`history`), unbiased `pass@k`/`pass^k`, R-7 `p50`/`p95`/`p99`, deterministic/trajectory/LLM-judge graders, honest unpriced CPPT, and CI regression gates. |
+| **Adversarial Red-Team (`rdk redteam`)** | **Beta** | `rdk redteam run`/`verify` with SARIF 2.1.0 output, bounded multi-turn `AdversarialLlmProbe`, and `McpSecurityProbe` (tool poisoning, SHA-256 rug-pull drift, cross-server shadowing). |
+| **OTLP Telemetry (`rdk otel`)** | **Beta** | Pure-stdlib OTLP/HTTP JSON v1 traces, metrics, and logs (`--signals`), OpenTelemetry GenAI SemConv (`--genai-semconv`), opt-in redacted content capture, SSRF endpoint guards, and live async `rdk otel watch`. |
+| **Arenas (`rdk race`)** | **Beta** | Real git worktree, pytest, AST mutation oracle, DSSE bundle, and fail-closed `SandboxRouter` contender validation (`UNAVAILABLE` when required sandbox is absent); contenders are deterministic callables in CI. |
 | **A2A Federation** | **Beta** | Loopback multi-Hub Ed25519 Agent Card + JSON-RPC 2.0 + merged DSSE E2E; no live multi-host network/TLS federation E2E yet. |
 | **Computer Use** | **Experimental** | Simulated desktop & socketpair CDP tests only (no live Chromium/OS desktop E2E); **excluded from security claims**. |
 | **Command Deck (`rdk deck`)** | **Beta** | Real HTTP/WS server E2E (auth, CSRF, CSP, XSS escaping, SSE/WS steering) + `node --check` on Hub JS; no headless browser DOM E2E yet. |
 | **Studio3D (`raildeck[studio3d]`)** | **Experimental** | HTML/JSON/JS syntax & GLB manifest tests only (no headless browser WebGL2 E2E); **excluded from security claims**. |
 | **`.rstack` Importer (`rdk import rstack`)** | **Beta** | Real CLI + isolated `live=0` SQLite shadow-audit E2E on synthetic fixtures; no production `.rstack` migration corpus test yet. |
-| **Sandbox Backends (`SandboxRouter`, MicroVM, Docker)** | **Experimental** | Single CI Docker `alpine` UID test + mock microVM command-builder tests; `SandboxRouter` is not yet wired into `PipelineDriver` and no live microVM/WASI E2E exists; **excluded from security claims**. |
+| **Sandbox Backends (`SandboxRouter`, MicroVM, Docker)** | **Experimental** | Fail-closed `SandboxRouter` wired into `PipelineDriver` and `SpeculativeArenaRunner` (`PolicyBroker` + `scrub_env`, `UNAVAILABLE` on missing backend) plus CI Docker `alpine` UID test; live MicroVM/WASI E2E remains pending; **excluded from security claims**. |
 
 ---
 
@@ -216,6 +220,8 @@ Subsystems marked **Experimental** lack live end-to-end tests against their targ
 | Inspect the run | Use `rdk run status` and `rdk deck --workspace .`. Treat the one-time launch URL as private. |
 | Manage team practices | Start with `rdk roles`, then `rdk packs list` and `rdk skill --help`. Review the exact skill SHA-256 digest before approving. |
 | Check evidence independently | Follow [examples/greenfield-fastapi-api/verify_example.py](examples/greenfield-fastapi-api/verify_example.py) and inspect `rdk attest export` / `rdk attest verify`. |
+| Check a single PR quickly | Run `rdk guard check --workspace . --allow-path "src/**" --test-cmd "pytest -q" --receipt pr-guard.json` and gate PRs in CI with `.github/workflows/raildeck-pr-gate.yml`. |
+| Run evals, red-team, or live OTLP | Use `rdk eval run`/`compare`/`history`, `rdk redteam run --format sarif`, or `rdk otel export --signals traces,metrics,logs --genai-semconv` / `rdk otel watch`. |
 | Move toward production | Keep protected Git refs, independent CI and existing release controls in place. Test rollback and reconciliation for the actual deployment target. |
 
 ## Enforcement Boundaries

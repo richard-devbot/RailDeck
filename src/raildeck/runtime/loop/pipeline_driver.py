@@ -14,15 +14,15 @@ import raildeck.kernel as rk
 import raildeck.runtime as rr
 import raildeck.runtime.executors as rx
 import raildeck.runtime.loop as rl
-import raildeck.runtime.loop.retry_scheduler as rrs
-import raildeck.runtime.loop.self_harden as rsh
+import raildeck.runtime.sandbox as rsb
 import raildeck.runtime.stages as rs
-import raildeck.runtime.stages.env_adopt as rea
 from raildeck.governance import PolicyBroker
 from raildeck.kernel.decisions import DecisionQueueStore
 from raildeck.kernel.metering import MeteringLedger
 from raildeck.kernel.okf_fts5 import OkfKnowledgeStore
 from raildeck.runtime.checkpoints.graph import CheckpointGraph
+from raildeck.runtime.loop import retry_scheduler as rrs
+from raildeck.runtime.loop import self_harden as rsh
 from raildeck.runtime.loop._pipeline_helpers import (
     CommandCheckOptions,
     _detect_skipped_test_reason,
@@ -38,6 +38,7 @@ from raildeck.runtime.loop._pipeline_helpers import (
     make_context_compiler,
     record_git_baseline,
 )
+from raildeck.runtime.stages import env_adopt as rea
 
 ExecutionMode = Literal["external", "llm", "dry-run"]
 VALID_MODES: frozenset[str] = frozenset({"external", "llm", "dry-run"})
@@ -79,6 +80,10 @@ class ResumeRunOptions:
     command_checks: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None
     allow_host_test_commands: bool = False
     docker_validator_config: rr.DockerValidatorConfig | None = None
+    isolation_tier: rc.IsolationTier | None = None
+    docker_image: str | None = None
+    sandbox_policy: rsb.SandboxExecutionPolicy | None = None
+    sandbox_router: rsb.SandboxRouter | None = None
 
 
 @dataclass(frozen=True)
@@ -211,26 +216,39 @@ class PipelineDriver:
         svr = rl.StageValidatorRunner(
             rl.ValidatorRegistry.from_workspace(ws), evidence_store=ev, checker=cfg.stage_checker,
         ).configure_policy(self._broker, self._okf_db_path)
-        docker_be = (
-            rr.DockerValidatorBackend(
-                cfg.docker_validator_config, broker=self._broker, evidence_store=ev
-            )
-            if cfg.docker_validator_config is not None else None
+        sandbox_be = rsb.build_sandbox_validator_backend(
+            rsb.SandboxWiringConfig(
+                policy=cfg.sandbox_policy,
+                router=cfg.sandbox_router,
+                isolation_tier=cfg.isolation_tier,
+                docker_image=cfg.docker_image,
+                docker_config=cfg.docker_validator_config,
+            ),
+            broker=self._broker,
+            evidence_store=ev,
         )
+        isolated_tier = sandbox_be is not None and sandbox_be.isolation_tier in {
+            rc.IsolationTier.TIER_1_LOCAL_MICROVM,
+            rc.IsolationTier.TIER_2_CONTAINER,
+        }
         cmd_opts = CommandCheckOptions(
             mode=cfg.mode or "external", command_checks=cfg.command_checks,
             allow_host_test_commands=cfg.allow_host_test_commands,
-            docker_configured=docker_be is not None,
+            docker_configured=isolated_tier,
         )
         cmd_checks = _detect_stage_command_checks(ws, cmd_opts)
         skipped_reason = _detect_skipped_test_reason(ws, cmd_opts)
         test_baseline = _snapshot_test_files(ws)
         val_be = _StageValidatorBackend(
-            svr, cmd_checks, docker_backend=docker_be,
+            svr, {} if sandbox_be is not None else cmd_checks,
             test_guard=(skipped_reason, test_baseline, baseline, cfg.mode or "external"),
         )
+        backends: tuple[rr.ValidatorBackend, ...] = (
+            (val_be, rsb.StageSandboxValidatorBackend(sandbox_be, cmd_checks))
+            if sandbox_be is not None else (val_be,)
+        )
         sch = rr.DagScheduler(
-            rr.SchedulerDeps(ts, wrk, rr.ValidationRunner((val_be,))),
+            rr.SchedulerDeps(ts, wrk, rr.ValidationRunner(backends)),
             max_concurrent=cfg.max_concurrent,
         )
         rel = rs.ReleaseExecutor(db, self.approvals, ev)
