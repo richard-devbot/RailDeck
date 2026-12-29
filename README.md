@@ -104,6 +104,17 @@ These are **illustrative pilot designs**, not customer deployments or compliance
 
 ## Greenfield, brownfield, and legacy
 
+[Watch the 24-second example recap](docs/assets/workflows/examples.mp4) · [Reproduce the checks and read the results](docs/assets/workflows/README.md)
+
+```mermaid
+flowchart LR
+    A[Existing billing service] --> B[Check edit scope] --> C[Regression tests]
+    D[New inventory API] --> E[Governed dry run] --> F{Operator signing}
+    F -->|Unavailable| G[Stop at deployment]
+    F -->|Run succeeds| H[API checks and attestation]
+    I[Legacy invoices] --> J[Characterize behavior] --> K[Compare old and new routes]
+```
+
 - **Greenfield:** Start with explicit task dependencies, validation, and approval gates. The sample is a governed **dry run** plus local checks, not proof of unattended delivery.
 - **Brownfield:** Use `rdk adopt .` (read-only) to identify the workspace stack, existing test commands, CI markers and a suggested profile. Then define one job's allowed paths and keep the team's normal review flow. The scan recommends; it does not prove that every discovered command is safe or supported.
 - **Legacy:** Start with read-only discovery and characterization of one slice. The strangler example illustrates a feature-flagged cutover with parity checks. Separately, `rdk import rstack ./.rstack --shadow` imports quiescent **legacy workflow records** into non-live storage and reports stage, approval, and quarantine blockers. It does not migrate application code or turn historical runs into live work.
