@@ -4,51 +4,52 @@
 
 # Raildeck (`rdk`)
 
-**Give coding agents guardrails and a flight recorder.**
+**Set boundaries for coding agents and review what happened.**
 
-RailDeck is a **Responsible Harness Agent-OS for Agentic Auto-SDLC** that governs the coding agents your team already uses (**Antigravity, Claude Code, Codex, Cursor, Gemini CLI, and `sh` / generic MCP**). Define what an agent can touch, require approval for sensitive changes, and retain evidence a reviewer can verify without sitting through the agent session.
+RailDeck checks proposed actions, pauses for approvals and records evidence. In this simulated run, five tasks finished before deployment failed.
 
-It runs alongside your existing repositories, coding agents, and review process. Start with one team and one kind of change. No full SDLC rollout is required.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/preview/command-deck.png">
+  <img src="docs/assets/preview/command-deck.gif" width="100%" alt="Command Deck shows 71% completion. The Agents table identifies the failed deployment.">
+</picture>
 
-[See a change before installing](#see-raildeck-before-installing) · [Industry examples](#same-controls-different-industries) · [Studio Hub](#studio-hub-see-the-run-not-just-the-logs) · [15-stage pipeline](#the-15-stage-contract-pipeline) · [Architecture](#what-happens-under-the-hood) · [Maturity](#subsystem-maturity) · [Quickstart](#quickstart)
+[▶ Watch with controls · 7s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/studio/command-deck.mp4)
+
+[Quickstart](#quickstart) · [Studio Hub](#studio-hub-see-the-run-not-just-the-logs) · [Workflows](#greenfield-brownfield-and-legacy) · [Architecture](#what-happens-under-the-hood) · [Maturity](#subsystem-maturity)
 
 ## See RailDeck before installing
 
-### A brownfield change: update billing discounts without touching authentication
+**Can a billing change touch authentication?** The sample broker denies that edit. The billing edit itself depends on the approval policy.
 
-A team asks its coding agent to change how an existing service applies discounts. It wants the agent to work in billing and update the relevant regression test, but not modify authentication or environment secrets.
+![Autopilot allows the scoped billing edit. Supervised writes require approval. Authentication and .env edits are denied.](docs/assets/preview/policy.png)
 
-![Policy broker decisions for billing, authentication and protected paths](docs/assets/rdk-policy.svg)
-
-| Proposed action | Expected decision in the sample | Why |
-| --- | --- | --- |
-| Edit `src/billing/discounts.py` | Allow in the configured autopilot policy | Billing is in scope. |
-| Edit the same file in supervised-write mode | Ask for approval | This mode requires a person to approve writes. |
-| Edit `src/auth/middleware.py` | Deny | Authentication is outside the task's path scope. |
-| Write to `.env` | Deny | The broker treats it as a protected path. |
-
-These are the outcomes asserted by the sample against the production broker. This is **not** a recording of an autonomous production run.
+<details>
+<summary>Reproduce the policy checks and inspect the examples</summary>
 
 1. **Read the [brownfield walkthrough](examples/brownfield-feature-pr/README.md)** and [inspect the exact policy inputs and outcomes](examples/brownfield-feature-pr/verify_example.py#L41-L95).
 2. **Follow the [greenfield API walkthrough](examples/greenfield-fastapi-api/README.md)** to see workspace setup, a governed dry run, local API checks, and offline attestation verification. [Read the verification script](examples/greenfield-fastapi-api/verify_example.py).
 3. **Compare the [legacy invoice example](examples/legacy-migration-strangler/README.md)**, which illustrates routing one endpoint to a replacement implementation while the rest of the monolith stays in place.
 4. **Inspect the [CI workflow](.github/workflows/ci.yml)** for the cross-platform test matrix, 11/11 static Iron-Law gates, SPDX license verification, and `< 950 KiB` core wheel budget.
 
-The billing example demonstrates action decisions; the separate greenfield example demonstrates the evidence path. Together they show what to evaluate in a pilot. They do not establish that every client exposes the same hooks or that RailDeck wrote and deployed an application autonomously.
+The sample evaluates proposed edits. Client enforcement depends on which actions reach a hook.
+
+</details>
 
 ## Studio Hub: see the run, not just the logs
 
-**Command Deck** is the local zero-Node 2D dashboard in core. **Studio 3D** is an optional, interactive view of the same workflow: the run occupies a virtual office, task desks show their status, review gates show where a person is needed, and an Evidence Vault links the view back to attestations. Neither view is a separate executor or security boundary.
+**Studio 3D** shows the same dry run as an office. Look for the deployment warning on the right. The summary stayed queued.
 
-### Watch a dry run stop at deployment
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/preview/studio-3d.png">
+  <img src="docs/assets/preview/studio-3d.gif" width="100%" alt="Studio 3D office with a tripped deployment breaker and five completed tasks out of seven.">
+</picture>
 
-Five of seven tasks completed. Compare the failed deployment in the Agents table with the warning in the 3D office. Select a preview to open its MP4.
+[▶ Watch with controls · 10s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/studio/studio-3d.mp4)
 
-| [Command Deck and Agents](docs/assets/studio/command-deck.mp4) | [Studio 3D](docs/assets/studio/studio-3d.mp4) |
-| --- | --- |
-| [![Command Deck showing 71% completion](docs/assets/studio/command-deck.jpg)](docs/assets/studio/command-deck.mp4) | [![Studio office showing a deployment warning](docs/assets/studio/studio-3d.jpg)](docs/assets/studio/studio-3d.mp4) |
+<details>
+<summary>Open the Hub guide, installation steps and recording notes</summary>
 
-[Read the walkthrough and see how both views get their data](docs/assets/studio/README.md)
+[Recording notes and MP4 files](docs/assets/studio/README.md)
 
 ### Explore the Hub
 
@@ -81,7 +82,18 @@ rdk deck --workspace .
 
 **Maturity:** Command Deck is beta and Studio 3D is experimental (excluded from security claims). The source links above are an inspectable, no-install path, not a hosted demo. The renderer is not required to evaluate RailDeck's core controls.
 
+</details>
+
 ## What teams get
+
+Connect a coding client to RailDeck over MCP to inspect runs. A client needs a separate pre-action check to enforce decisions.
+
+![Read-only MCP extension flow from connection through tool discovery, run status and review](docs/assets/preview/extension.png)
+
+<details>
+<summary>Client setup and industry examples</summary>
+
+RailDeck is a Responsible Harness Agent-OS for Agentic Auto-SDLC. See the [harness setup guide](docs/QUICKSTART-HARNESSES.md) for client-specific configuration.
 
 | Team | What RailDeck gives them | What to verify in a pilot |
 | --- | --- | --- |
@@ -102,22 +114,24 @@ These are **illustrative pilot designs**, not customer deployments or compliance
 | Retail and commerce | Change a promotion rule without touching payment or account code. | Limit edits to the promotion module and tests, route exceptions to a reviewer, and inspect the policy decisions for the run. |
 | Industrial or legacy enterprise IT | Replace one internal invoice endpoint behind a feature flag. | Keep the rest of the application on its existing path, compare old and new behavior, and leave cutover under existing release approval. |
 
+</details>
+
 ## Greenfield, brownfield, and legacy
 
-[Watch the 24-second example recap](docs/assets/workflows/examples.mp4) · [Reproduce the checks and read the results](docs/assets/workflows/README.md)
+![Three sample workflows. Billing scope and invoice parity checks passed. Greenfield stopped at operator signing.](docs/assets/preview/examples.gif)
 
-```mermaid
-flowchart LR
-    A[Existing billing service] --> B[Check edit scope] --> C[Regression tests]
-    D[New inventory API] --> E[Governed dry run] --> F{Operator signing}
-    F -->|Unavailable| G[Stop at deployment]
-    F -->|Run succeeds| H[API checks and attestation]
-    I[Legacy invoices] --> J[Characterize behavior] --> K[Compare old and new routes]
-```
+[▶ Watch with controls · 24s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/workflows/examples.mp4)
+
+<details>
+<summary>Compare the workflows and reproduce each result</summary>
+
+[Run the examples](docs/assets/workflows/README.md)
 
 - **Greenfield:** Start with explicit task dependencies, validation, and approval gates. The sample is a governed **dry run** plus local checks, not proof of unattended delivery.
 - **Brownfield:** Use `rdk adopt .` (read-only) to identify the workspace stack, existing test commands, CI markers and a suggested profile. Then define one job's allowed paths and keep the team's normal review flow. The scan recommends; it does not prove that every discovered command is safe or supported.
 - **Legacy:** Start with read-only discovery and characterization of one slice. The strangler example illustrates a feature-flagged cutover with parity checks. Separately, `rdk import rstack ./.rstack --shadow` imports quiescent **legacy workflow records** into non-live storage and reports stage, approval, and quarantine blockers. It does not migrate application code or turn historical runs into live work.
+
+</details>
 
 ## The 15-stage contract pipeline
 
@@ -165,6 +179,11 @@ flowchart TD
 
 ## What happens under the hood
 
+![RailDeck layers from agent interfaces through runtime, kernel and governance to contracts](docs/assets/preview/architecture.png)
+
+<details>
+<summary>Inspect the execution path, contracts and source files</summary>
+
 ```mermaid
 flowchart LR
     Client["Coding agent or CLI"] --> Surface["Native hook / MCP / external handoff"]
@@ -188,7 +207,7 @@ The diagram shows the governed run concept. Enforcement depends on the client su
 
 The scheduler separates work that failed from validation that was unavailable (`UNAVAILABLE` is not a pass). The [context compiler](src/raildeck/runtime/context/compiler.py) enforces a 32 KiB delivery budget with progressive compaction and isolates `#483` validator rubrics from builder sessions.
 
-![Five RailDeck layers from agent interfaces to contracts, with Command Deck and optional Studio 3D](docs/assets/rdk-overview.svg)
+</details>
 
 RailDeck enforces **5 strictly unidirectional Python layers** (`verify_boundaries.py` blocks upward imports and cycles): **L1 contracts → L2 governance → L3 kernel → L4 runtime → L5 client surfaces**. Optional domain playbooks (`packs`), `studio3d`, and `otel` stay outside the core wheel (`< 950 KiB` CI budget, 2 runtime deps: `pydantic` and `filelock`, 0 Node runtime, 95.10% upfront MCP byte cut via 5 hot / 24 cold tools).
 
