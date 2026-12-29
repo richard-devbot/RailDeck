@@ -8,7 +8,18 @@ Turn a greenfield API specification (`SPEC.md`) into a governed, TDD-verified, c
 3. **TDD Verification (`unittest`):** Executes the zero-network contract tests in `tests/test_api.py` against `app/api.py` (Pydantic v2 request/response validation + FastAPI-compatible route semantics).
 4. **Offline DSSE/in-toto Attestation (`rdk attest export` + `rdk attest verify`):** Seals the completed run into a signed `.attest.json` Flight Recorder bundle and verifies the Ed25519 signature offline.
 
-## Quickstart (< 30 Seconds Offline)
+## Before you run
+
+The express dry run can reach a deployment gate that requires a human operator to sign. If the run reports `OperatorCustodyError`, the verifier stops before its API tests and attestation steps. Keep the gate enabled. To check the sample API independently, run the following from the repository root with the RailDeck environment activated.
+
+```bash
+cd examples/greenfield-fastapi-api
+python -m unittest discover -s tests -v
+```
+
+Passing these tests establishes API behavior only. A successful governed run and offline attestation verification are separate checks.
+
+## Quickstart
 
 ```bash
 bash examples/greenfield-fastapi-api/run_example.sh
