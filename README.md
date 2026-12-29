@@ -40,6 +40,18 @@ The billing example demonstrates action decisions; the separate greenfield examp
 
 **Command Deck** is the local zero-Node 2D dashboard in core. **Studio 3D** is an optional, interactive view of the same workflow: the run occupies a virtual office, task desks show their status, review gates show where a person is needed, and an Evidence Vault links the view back to attestations. Neither view is a separate executor or security boundary.
 
+### Watch a dry run stop at deployment
+
+Five of seven tasks completed. Compare the failed deployment in the Agents table with the warning in the 3D office. Select a preview to open its MP4.
+
+| [Command Deck and Agents](docs/assets/studio/command-deck.mp4) | [Studio 3D](docs/assets/studio/studio-3d.mp4) |
+| --- | --- |
+| [![Command Deck showing 71% completion](docs/assets/studio/command-deck.jpg)](docs/assets/studio/command-deck.mp4) | [![Studio office showing a deployment warning](docs/assets/studio/studio-3d.jpg)](docs/assets/studio/studio-3d.mp4) |
+
+[Read the walkthrough and see how both views get their data](docs/assets/studio/README.md)
+
+### Explore the Hub
+
 | Start here | What you can inspect |
 | --- | --- |
 | **Overview** `/` and **Agents** `/agents` | Selected run, tasks and stage progression, agent attempts and traces. |
