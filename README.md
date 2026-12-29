@@ -18,6 +18,8 @@ It runs alongside your existing repositories, coding agents, and review process.
 
 A team asks its coding agent to change how an existing service applies discounts. It wants the agent to work in billing and update the relevant regression test, but not modify authentication or environment secrets.
 
+![Policy broker decisions for billing, authentication and protected paths](docs/assets/rdk-policy.svg)
+
 | Proposed action | Expected decision in the sample | Why |
 | --- | --- | --- |
 | Edit `src/billing/discounts.py` | Allow in the configured autopilot policy | Billing is in scope. |
@@ -37,6 +39,18 @@ The billing example demonstrates action decisions; the separate greenfield examp
 ## Studio Hub: see the run, not just the logs
 
 **Command Deck** is the local zero-Node 2D dashboard in core. **Studio 3D** is an optional, interactive view of the same workflow: the run occupies a virtual office, task desks show their status, review gates show where a person is needed, and an Evidence Vault links the view back to attestations. Neither view is a separate executor or security boundary.
+
+### Watch a dry run stop at deployment
+
+Five of seven tasks completed. Compare the failed deployment in the Agents table with the warning in the 3D office. Select a preview to open its MP4.
+
+| [Command Deck and Agents](docs/assets/studio/command-deck.mp4) | [Studio 3D](docs/assets/studio/studio-3d.mp4) |
+| --- | --- |
+| [![Command Deck showing 71% completion](docs/assets/studio/command-deck.jpg)](docs/assets/studio/command-deck.mp4) | [![Studio office showing a deployment warning](docs/assets/studio/studio-3d.jpg)](docs/assets/studio/studio-3d.mp4) |
+
+[Read the walkthrough and see how both views get their data](docs/assets/studio/README.md)
+
+### Explore the Hub
 
 | Start here | What you can inspect |
 | --- | --- |
@@ -89,6 +103,17 @@ These are **illustrative pilot designs**, not customer deployments or compliance
 | Industrial or legacy enterprise IT | Replace one internal invoice endpoint behind a feature flag. | Keep the rest of the application on its existing path, compare old and new behavior, and leave cutover under existing release approval. |
 
 ## Greenfield, brownfield, and legacy
+
+[Watch the 24-second example recap](docs/assets/workflows/examples.mp4) · [Reproduce the checks and read the results](docs/assets/workflows/README.md)
+
+```mermaid
+flowchart LR
+    A[Existing billing service] --> B[Check edit scope] --> C[Regression tests]
+    D[New inventory API] --> E[Governed dry run] --> F{Operator signing}
+    F -->|Unavailable| G[Stop at deployment]
+    F -->|Run succeeds| H[API checks and attestation]
+    I[Legacy invoices] --> J[Characterize behavior] --> K[Compare old and new routes]
+```
 
 - **Greenfield:** Start with explicit task dependencies, validation, and approval gates. The sample is a governed **dry run** plus local checks, not proof of unattended delivery.
 - **Brownfield:** Use `rdk adopt .` (read-only) to identify the workspace stack, existing test commands, CI markers and a suggested profile. Then define one job's allowed paths and keep the team's normal review flow. The scan recommends; it does not prove that every discovered command is safe or supported.
@@ -162,6 +187,8 @@ The diagram shows the governed run concept. Enforcement depends on the client su
 | Federation | Cross-repo requests carrying a contract digest and parent/child ceilings; the coordinator authorizes delegation and verifies signed child attestations against the registered peer key. | [Federation protocol](src/raildeck/runtime/federation/protocol.py) · [Coordinator](src/raildeck/runtime/federation/coordinator.py) |
 
 The scheduler separates work that failed from validation that was unavailable (`UNAVAILABLE` is not a pass). The [context compiler](src/raildeck/runtime/context/compiler.py) enforces a 32 KiB delivery budget with progressive compaction and isolates `#483` validator rubrics from builder sessions.
+
+![Five RailDeck layers from agent interfaces to contracts, with Command Deck and optional Studio 3D](docs/assets/rdk-overview.svg)
 
 RailDeck enforces **5 strictly unidirectional Python layers** (`verify_boundaries.py` blocks upward imports and cycles): **L1 contracts → L2 governance → L3 kernel → L4 runtime → L5 client surfaces**. Optional domain playbooks (`packs`), `studio3d`, and `otel` stay outside the core wheel (`< 1100 KiB` CI budget / `< 3 MB` hard limit, 2 runtime deps: `pydantic` and `filelock`, 0 Node runtime, 95.10% upfront MCP byte cut via 5 hot / 24 cold tools).
 
