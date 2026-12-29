@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -470,7 +471,7 @@ def test_cli_redteam_run_blocking_findings_sarif_and_text(
         "--state-dir",
         str(tmp_path / "state-cmd"),
         "--command",
-        f'{sys.executable} -c "import sys; sys.exit(3)"',
+        f'{shlex.quote(sys.executable)} -c "import sys; sys.exit(3)"',
         "--format",
         "text",
     ])

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -172,7 +173,7 @@ def test_guard_test_cmd_pass_and_fail_with_scrubbed_env(
     monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-supersecretvalue1234567890")
 
     pass_cmd = (
-        f'{sys.executable} -c "import os, sys; '
+        f'{shlex.quote(sys.executable)} -c "import os, sys; '
         'sys.exit(0 if \'OPENAI_API_KEY\' not in os.environ else 9)"'
     )
     rc_pass, out_pass, _ = _run_cli(
@@ -187,7 +188,7 @@ def test_guard_test_cmd_pass_and_fail_with_scrubbed_env(
     assert data_pass["tests"]["verdict"] == "pass"
     assert len(data_pass["tests"]["output_sha256"]) == 64
 
-    fail_cmd = f'{sys.executable} -c "import sys; sys.exit(3)"'
+    fail_cmd = f'{shlex.quote(sys.executable)} -c "import sys; sys.exit(3)"'
     rc_fail, out_fail, _ = _run_cli(
         [
             "guard", "check", "--workspace", str(repo),
@@ -214,7 +215,7 @@ def test_guard_signed_dsse_receipt_verify_and_tamper_detection(
     key_pair.save_private_key(key_file)
     receipt_path = tmp_path / "pr-guard-receipt.json"
 
-    pass_cmd = f'{sys.executable} -c "print(\'ok\')"'
+    pass_cmd = f'{shlex.quote(sys.executable)} -c "print(\'ok\')"'
     rc_emit, out_emit, _ = _run_cli(
         [
             "guard", "check",
