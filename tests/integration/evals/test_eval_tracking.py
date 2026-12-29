@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import sys
 import urllib.request
 from pathlib import Path
@@ -211,7 +212,7 @@ def test_cli_eval_run_history_and_compare_gates(
     _write_jsonl_dataset(ds_path)
     db_path = tmp_path / "cli_eval.db"
 
-    base_cmd = f"{sys.executable} -c 'import sys; print(sys.argv[1])' {{input}}"
+    base_cmd = f"{shlex.quote(sys.executable)} -c 'import sys; print(sys.argv[1])' {{input}}"
     rc = cli_main([
         "eval", "run",
         "--dataset", str(ds_path),
@@ -229,7 +230,7 @@ def test_cli_eval_run_history_and_compare_gates(
     assert base_out["eval_run_id"] == "cli-base"
 
     cand_cmd = (
-        f"{sys.executable} -c "
+        f"{shlex.quote(sys.executable)} -c "
         "'import sys; v = sys.argv[1]; print(\"BROKEN\" if v == \"world\" else v)' {input}"
     )
     rc2 = cli_main([
