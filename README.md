@@ -1,10 +1,8 @@
 <p align="center">
-  <img alt="Raildeck — Governed Software Delivery" src="https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/raildeck-logo.png" width="460" />
+  <img alt="Raildeck — Governed Software Delivery" src="docs/assets/raildeck-logo.png" width="460" />
 </p>
 
 # Raildeck (`rdk`)
-
-**Viewing locally?** After cloning, open `docs/assets/gallery.html` in your browser to play all three videos and view five full-size PNGs offline.
 
 **Set boundaries for coding agents and review what happened.**
 
@@ -15,7 +13,12 @@ RailDeck checks proposed actions, pauses for approvals and records evidence. In 
   <img src="docs/assets/preview/command-deck.gif" width="100%" alt="Command Deck shows 71% completion. The Agents table identifies the failed deployment.">
 </picture>
 
-[▶ Watch with controls · 7s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/studio/command-deck.mp4)
+<details>
+<summary>Show the Command Deck screenshot</summary>
+
+![Command Deck dry run](docs/assets/preview/command-deck.png)
+
+</details>
 
 [Quickstart](#quickstart) · [Studio Hub](#studio-hub-see-the-run-not-just-the-logs) · [Workflows](#greenfield-brownfield-and-legacy) · [Architecture](#what-happens-under-the-hood) · [Maturity](#subsystem-maturity)
 
@@ -46,12 +49,17 @@ The sample evaluates proposed edits. Client enforcement depends on which actions
   <img src="docs/assets/preview/studio-3d.gif" width="100%" alt="Studio 3D office with a tripped deployment breaker and five completed tasks out of seven.">
 </picture>
 
-[▶ Watch with controls · 10s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/studio/studio-3d.mp4)
+<details>
+<summary>Show the Studio 3D screenshot</summary>
+
+![Studio 3D dry run](docs/assets/preview/studio-3d.png)
+
+</details>
 
 <details>
 <summary>Open the Hub guide, installation steps and recording notes</summary>
 
-[Recording notes and MP4 files](docs/assets/studio/README.md)
+For playback controls after cloning, open `docs/assets/gallery.html` in your browser.
 
 ### Explore the Hub
 
@@ -121,8 +129,6 @@ These are **illustrative pilot designs**, not customer deployments or compliance
 ## Greenfield, brownfield, and legacy
 
 ![Three sample workflows. Billing scope and invoice parity checks passed. Greenfield stopped at operator signing.](docs/assets/preview/examples.gif)
-
-[▶ Watch with controls · 24s](https://cdn.jsdelivr.net/gh/richard-devbot/RailDeck@main/docs/assets/workflows/examples.mp4)
 
 <details>
 <summary>Compare the workflows and reproduce each result</summary>
