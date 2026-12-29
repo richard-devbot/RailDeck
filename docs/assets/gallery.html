@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RailDeck · Demo gallery</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vw;max-width:1300px;background:#081322;color:#eef4ff;font:16px/1.5 system-ui,sans-serif}
+header,nav{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+header{border-bottom:1px solid #304156;padding-bottom:1rem}strong{letter-spacing:.15em;color:#69e6ca}
+h1{font-size:clamp(32px,5vw,62px);letter-spacing:-.045em;margin:2rem 0 0}
+h2{margin:2rem 0 .7rem}p{color:#b9cce1;margin:.4rem 0 1.4rem}
+a{color:#8eeedb;text-underline-offset:4px}a:hover{color:white}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:1.4rem}
+figure{margin:0}video,img{display:block;width:100%;border:1px solid #304156;border-radius:12px;background:#0c192b;aspect-ratio:16/9}
+figcaption{margin:.7rem 0 1.2rem}small{color:#a8bed7;margin-left:.6rem}
+</style>
+<header><strong>RAILDECK</strong><nav><a href="#run">Dry run</a><a href="#examples">Workflows</a><a href="#images">Images</a></nav></header>
+<main>
+<h1 id="run">Where did deployment stop?</h1>
+<p>Five tasks finished, deployment failed and one summary stayed queued. Compare two views of the same simulated run.</p>
+<section>
+<figure><video controls playsinline preload="metadata" poster="preview/command-deck.png" src="studio/command-deck.mp4" aria-label="Command Deck and Agents"></video>
+<figcaption>Command Deck <small>7 seconds</small> · <a href="studio/command-deck.mp4">Open MP4</a></figcaption></figure>
+<figure><video controls playsinline preload="metadata" poster="preview/studio-3d.png" src="studio/studio-3d.mp4" aria-label="Studio 3D office"></video>
+<figcaption>Studio 3D <small>10 seconds</small> · <a href="studio/studio-3d.mp4">Open MP4</a></figcaption></figure>
+</section>
+<h2 id="examples">Three workflow checks</h2>
+<p>Billing scope and invoice parity passed. Operator signing stopped the greenfield dry run.</p>
+<figure><video controls playsinline preload="metadata" src="workflows/examples.mp4" aria-label="Brownfield, greenfield and migration recap"></video>
+<figcaption>Example results <small>24 seconds</small> · <a href="workflows/examples.mp4">Open MP4</a></figcaption></figure>
+<h2 id="images">Full-resolution images</h2>
+<p>Select any PNG to inspect it at its original size.</p>
+<section>
+<figure><a href="preview/command-deck.png"><img src="preview/command-deck.png" alt="Command Deck"></a><figcaption>Command Deck</figcaption></figure>
+<figure><a href="preview/studio-3d.png"><img src="preview/studio-3d.png" alt="Studio 3D"></a><figcaption>Studio 3D</figcaption></figure>
+<figure><a href="preview/architecture.png"><img src="preview/architecture.png" alt="System architecture"></a><figcaption>System architecture</figcaption></figure>
+<figure><a href="preview/policy.png"><img src="preview/policy.png" alt="Billing policy decisions"></a><figcaption>Billing policy decisions</figcaption></figure>
+<figure><a href="preview/extension.png"><img src="preview/extension.png" alt="Read-only MCP extension"></a><figcaption>Read-only MCP extension</figcaption></figure>
+</section></main></html>

@@ -4,6 +4,8 @@
 
 # Raildeck (`rdk`)
 
+**Viewing locally?** After cloning, open `docs/assets/gallery.html` in your browser to play all three videos and view five full-size PNGs offline.
+
 **Set boundaries for coding agents and review what happened.**
 
 RailDeck checks proposed actions, pauses for approvals and records evidence. In this simulated run, five tasks finished before deployment failed.
