@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from raildeck.surfaces.hub.ui._icons import render_icon
 from raildeck.surfaces.hub.ui.radar import SEVERITY_STYLES, normalize_severity
 from raildeck.surfaces.hub.ui.receipts import render_receipts_inspector
 from raildeck.surfaces.hub.ui.studio2d import render_gate_lock_glyph
@@ -38,21 +39,27 @@ def render_os_topbar_pills(os_summary: Mapping[str, Any]) -> str:
     breaker = bool(guardrails.get("breaker_tripped", False))
     sod_clean = bool(guardrails.get("sod_clean", True))
     pending_total = int(needs.get("total_count", 0) or 0)
-    g_cls = "pill pill-critical" if (breaker or not sod_clean) else (
-        "pill pill-warn" if drift > 0 else "pill pill-ok"
+    g_tone = "critical" if (breaker or not sod_clean) else (
+        "warn" if drift > 0 else ("ok" if armed > 0 else "neutral")
     )
-    g_lbl = f"🛡 Guardrails: {armed} Armed" + (f" · {drift} Drift" if drift > 0 else "")
-    a_cls = "pill pill-warn" if pending_total > 0 else "pill pill-tier"
+    g_cls = "pill pill-critical" if g_tone == "critical" else (
+        "pill pill-warn" if g_tone == "warn" else (
+            "pill pill-ok" if g_tone == "ok" else "pill badge-neutral"
+        )
+    )
+    g_lbl = f"Guardrails: {armed} Armed" + (f" · {drift} Drift" if drift > 0 else "")
+    a_tone = "warn" if pending_total > 0 else "neutral"
+    a_cls = "pill pill-warn" if pending_total > 0 else "pill badge-neutral"
     g_btn = el("button", {
         "type": "button", "id": "os-guardrails-pill", "class_": g_cls,
-        "data-open-os-drawer": "guardrails", "aria-controls": "rdk-os-drawer",
-        "aria-expanded": "false",
-    }, g_lbl)
+        "data-status-tone": g_tone, "data-open-os-drawer": "guardrails",
+        "aria-controls": "rdk-os-drawer", "aria-expanded": "false",
+    }, render_icon("shield"), g_lbl)
     a_btn = el("button", {
         "type": "button", "id": "os-actions-pill", "class_": a_cls,
-        "data-open-os-drawer": "decisions", "aria-controls": "rdk-os-drawer",
-        "aria-expanded": "false",
-    }, f"🔔 Action Center ({pending_total})")
+        "data-status-tone": a_tone, "data-open-os-drawer": "decisions",
+        "aria-controls": "rdk-os-drawer", "aria-expanded": "false",
+    }, render_icon("bell"), f"Action Center ({pending_total})")
     return render(el("div", {"class_": "rdk-os-pills pill-row"}, g_btn, a_btn))
 
 
@@ -169,7 +176,33 @@ def _render_escalations_and_skills(
     ]
 
 
-def _render_guardrails_section(guardrails: Mapping[str, Any]) -> Node:
+def _render_sandbox_guardrail_row(sandbox: Mapping[str, Any]) -> Node:
+    tier = str(
+        sandbox.get("weakest_effective_tier")
+        or sandbox.get("run_isolation_tier")
+        or "unconfigured"
+    )
+    unavail = int(sandbox.get("unavailable_count", 0) or 0)
+    downgraded = int(sandbox.get("downgraded_count", 0) or 0)
+    if unavail > 0:
+        cls, lbl = "badge badge-warn t-xs", f"{tier} · {unavail} unavailable"
+    elif downgraded > 0:
+        cls, lbl = "badge badge-warn t-xs", f"{tier} · {downgraded} downgraded"
+    elif sandbox:
+        cls, lbl = "badge badge-ok t-xs", tier
+    else:
+        cls, lbl = "badge badge-neutral t-xs", "Fail-Closed Ready"
+    return el(
+        "section",
+        {"id": "os-sandbox-posture-row", "class_": "gate-item", "data-endpoint": "/api/sandbox"},
+        el("span", None, "Fail-Closed Sandbox"),
+        el("span", {"id": "os-sandbox-badge", "class_": cls}, lbl),
+    )
+
+
+def _render_guardrails_section(
+    guardrails: Mapping[str, Any], sandbox: Mapping[str, Any] = ()  # type: ignore[assignment]
+) -> Node:
     cedar = int(guardrails.get("cedar_rules_count", 0) or 0)
     breaker = bool(guardrails.get("breaker_tripped", False))
     util = guardrails.get("token_utilization_pct")
@@ -179,6 +212,7 @@ def _render_guardrails_section(guardrails: Mapping[str, Any]) -> Node:
     blast = normalize_severity(guardrails.get("blast_radius"))
     _, blast_lbl, _ = SEVERITY_STYLES[blast]
     packs = _as_list(guardrails.get("governance_packs"))
+    sb_map = _as_map(sandbox) or _as_map(guardrails.get("sandbox"))
     b_cls = "pill pill-critical t-xs" if breaker else "pill pill-ok t-xs"
     d_cls = "pill pill-critical t-xs" if drift_n > 0 else "pill pill-ok t-xs"
     rows = [
@@ -189,11 +223,12 @@ def _render_guardrails_section(guardrails: Mapping[str, Any]) -> Node:
         el("div", {"class_": "gate-item"}, el("span", None, "Separation of Duties (G2 != G3)"),
            el("span", {"class_": "pill pill-ok t-xs" if sod_clean else "pill pill-critical t-xs"},
               "Clean" if sod_clean else "Conflict")),
+        _render_sandbox_guardrail_row(sb_map),
         el("section", {"id": "drift-panel", "class_": "gate-item", "data-endpoint": "/api/drift"},
            el("span", None, "Traceability Drift"),
            el("span", {"id": "drift-badge", "class_": d_cls},
               f"{drift_n} drift" if drift_n > 0 else "Clean")),
-        el("section", {"id": "blast-radius-radar", "class_": "gate-item", "data-severity": blast,
+        el("section", {"id": "os-blast-radius-row", "class_": "gate-item", "data-severity": blast,
                        "aria-label": "Blast-Radius Posture"},
            el("span", None, "Blast-Radius Ceiling"),
            el("span", {"class_": f"pill sev-{blast} t-xs"}, blast_lbl)),
@@ -286,10 +321,11 @@ def render_os_drawer(
         "aside",
         {
             "id": "rdk-os-drawer", "class_": "rdk-os-drawer", "role": "dialog",
-            "aria-label": "Raildeck OS Control and Action Center",
+            "aria-modal": "false", "aria-label": "Raildeck OS Control and Action Center",
             "data-run-id": run_id, "data-csrf-hint": csrf_hint, "hidden": True,
         },
-        drawer_head, decisions_sec, _render_guardrails_section(guardrails),
+        drawer_head, decisions_sec,
+        _render_guardrails_section(guardrails, _as_map(os_summary.get("sandbox"))),
         _render_alerts_section(alerts, notif, attestations or ()),
     )
     return render(drawer)

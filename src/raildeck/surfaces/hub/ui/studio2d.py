@@ -63,10 +63,11 @@ _LEGACY_TO_CANONICAL: dict[str, str] = {
     "intake": "01-transcript", "build": "07-code", "code": "07-code",
     "validate": "08-testing", "test": "08-testing", "govern": "13-compliance-checker",
     "review": "13-compliance-checker", "release": "09-deployment", "deploy": "09-deployment",
+    "redteam": "12-security-threat-model", "redteam_shadow": "12-security-threat-model",
 }
 _PLAN_PREFIXES = ("plan", "spec", "design", "intake", "00-", "01-", "02-", "03-", "04-", "05-")
 _PLAN_EXTRA = ("06-", "14-")
-_GOV_PREFIXES = ("gov", "gate", "approv", "review", "adjud", "audit", "12-", "13-")
+_GOV_PREFIXES = ("gov", "gate", "approv", "review", "adjud", "audit", "redteam", "12-", "13-")
 _REL_PREFIXES = ("rel", "ship", "deploy", "attest", "merge", "09-", "10-", "11-")
 
 
@@ -94,7 +95,7 @@ def map_stage_to_room(stage: Any, role: Any = "") -> str:
         return "release"
     role_map = {
         "orchestrator": "plan", "builder": "build", "validator": "validate",
-        "adjudicator": "govern", "redteam": "release",
+        "adjudicator": "govern", "redteam": "govern",
     }
     return role_map.get(str(role or "").strip().lower(), "build")
 
@@ -109,7 +110,12 @@ def normalize_stage_id(stage: Any, role: Any = "") -> str:
         return base
     if raw in _LEGACY_TO_CANONICAL:
         return _LEGACY_TO_CANONICAL[raw]
-    return _LEGACY_TO_CANONICAL.get(map_stage_to_room(raw, role), "07-code")
+    if raw.startswith("redteam"):
+        return "12-security-threat-model"
+    room = map_stage_to_room(raw, role)
+    if room == "govern" and str(role or "").strip().lower() == "redteam":
+        return "12-security-threat-model"
+    return _LEGACY_TO_CANONICAL.get(room, "07-code")
 
 
 def _group_desks_by_stage(projection: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
@@ -167,9 +173,9 @@ def _stage_desk_node(
     sid, short_lbl, persona, _role, _mid, _room_id, anchor_room = stage_meta
     x, y, w, h = pos
     primary = desks[0] if desks else None
-    beacon_label, accent = beacon_for_desk(primary) if primary else ("Idle", "#64748b")
+    beacon_label, accent = beacon_for_desk(primary) if primary else ("Idle", "#94a6be")
     if not connected:
-        accent = "#64748b"
+        accent = "#94a6be"
     task_id = str(primary.get("task_id", "")) if primary else ""
     attempt = int(primary.get("active_attempt", 0) or 0) if primary else 0
     prefix = anchor_room or short_lbl

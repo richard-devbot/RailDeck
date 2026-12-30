@@ -24,12 +24,16 @@ from raildeck.contracts import (
     TaskState,
     canonical_sha256,
 )
+from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.approvals import ApprovalStore
 from raildeck.kernel.budgets import BudgetLedger, BudgetSummary
 from raildeck.kernel.db import KernelDatabase
+from raildeck.kernel.ed25519 import default_attestation_key_path, default_operator_key_path
 from raildeck.kernel.inbox import InboxStore
+from raildeck.kernel.os_compat import SecurityPathError, reject_symlink_or_foreign_owner
 from raildeck.kernel.outbox import OutboxStore
 from raildeck.kernel.tasks import TaskStore
+from raildeck.surfaces.cli.guard_cmd import GUARD_PREDICATE_TYPE, verify_guard_receipt
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=UTC)
 _VALID_BLAST_RADII = frozenset(b.value for b in BlastRadius)
@@ -41,9 +45,22 @@ def compute_projection_etag(projection: dict[str, Any]) -> str:
     return f'"{canonical_sha256(projection)}"'
 
 
+def _is_synthetic_run(run_id: str, stage: str) -> bool:
+    rid, st = run_id.strip().lower(), stage.strip().lower()
+    return st == "redteam_shadow" or rid == "redteam-shadow" or rid.startswith("redteam-")
+
+
 def resolve_latest_run_id(db: KernelDatabase) -> str | None:
-    """Return the most recently updated persisted run_id, or None if DB is empty."""
-    row = db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC, rowid DESC LIMIT 1")
+    """Return best default run_id, preferring active/recent real SDLC runs over synthetic."""
+    row = db.query_one(
+        "SELECT run_id FROM runs "
+        "ORDER BY "
+        "  CASE WHEN stage = 'redteam_shadow' OR run_id = 'redteam-shadow' "
+        "       OR run_id LIKE 'redteam-%' THEN 2 "
+        "       WHEN state IN ('running','leased','validating','input_required') THEN 0 "
+        "       ELSE 1 END ASC, "
+        "  updated_at DESC, rowid DESC LIMIT 1"
+    )
     return None if row is None else str(row["run_id"])
 
 
@@ -171,6 +188,8 @@ def _build_desk_entry(
     enriched["title"] = task.title
     enriched["revision"] = task.revision
     enriched["lease_owner"] = task.lease_owner
+    enriched["depends_on"] = list(task.depends_on)
+    enriched["suspension_kind"] = task.suspension_kind
     return desk, enriched
 
 
@@ -330,6 +349,7 @@ def list_runs_summary(db: KernelDatabase) -> list[dict[str, Any]]:
             "isolation_tier": str(r["isolation_tier"]),
             "revision": int(r["revision"]),
             "updated_at": str(r["updated_at"]),
+            "synthetic": _is_synthetic_run(str(r["run_id"]), str(r["stage"])),
         }
         for r in rows
     ]
@@ -347,63 +367,198 @@ def list_approvals_summary(
     return [a.model_dump(mode="json") for a in approvals.list_approvals(target)]
 
 
-def _extract_bundle_tiers(bundle: dict[str, Any]) -> tuple[str | None, str | None]:
+def _decode_dsse_statement(bundle: Mapping[str, Any]) -> dict[str, Any]:
     raw_payload = bundle.get("payload")
     if not isinstance(raw_payload, str) or not raw_payload:
-        return None, None
+        return {}
     try:
         stmt = json.loads(base64.b64decode(raw_payload.encode("ascii")).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
+        return {}
+    return stmt if isinstance(stmt, dict) else {}
+
+
+def _as_map(parent: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    val = parent.get(key)
+    return val if isinstance(val, Mapping) else {}
+
+
+def _extract_bundle_tiers(stmt: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    pred = _as_map(stmt, "predicate")
+    if not pred:
         return None, None
-    if not isinstance(stmt, dict):
-        return None, None
-    pred = stmt.get("predicate")
-    if not isinstance(pred, dict):
-        return None, None
-    raw_gov = pred.get("governance")
-    gov: dict[str, Any] = raw_gov if isinstance(raw_gov, dict) else {}
+    gov = _as_map(pred, "governance")
+    pol = _as_map(pred, "policy")
     iso = gov.get("isolation_tier") or pred.get("isolation_tier")
-    enf = gov.get("enforcement_tier") or pred.get("enforcement_tier")
+    enf = gov.get("enforcement_tier") or pred.get("enforcement_tier") or pol.get("enforcement_tier")
     return (str(iso) if iso else None, str(enf) if enf else None)
 
 
-def load_attestations(workspace_root: Path) -> list[dict[str, Any]]:
-    """Load and verify persisted `.attest.json` bundles exposing UI receipt fields."""
-    att_dir = workspace_root / ".raildeck" / "attestations"
-    if not att_dir.is_dir():
-        return []
-    verify_fn: Any = None
-    if importlib.util.find_spec("raildeck.kernel.attestation") is not None:
-        verify_fn = getattr(
+def _extract_pubkey_from_file(path: Path) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        reject_symlink_or_foreign_owner(path)
+        raw = path.read_bytes()
+    except (OSError, SecurityPathError):
+        return None
+    if len(raw) == 32:
+        return raw.hex().lower()
+    text = raw.decode("utf-8", errors="ignore").strip()
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return None
+        pk = parsed.get("public_key_hex") if isinstance(parsed, dict) else None
+        return pk.strip().lower() if isinstance(pk, str) and len(pk.strip()) == 64 else None
+    return text.lower() if len(text) == 64 else None
+
+
+def read_pinned_pubkeys() -> set[str]:
+    """Load local pinned attestation/operator Ed25519 public key hex strings (read-only)."""
+    pubs: set[str] = set()
+    for kp in (default_attestation_key_path(), default_operator_key_path()):
+        pk = _extract_pubkey_from_file(kp)
+        if pk is not None:
+            pubs.add(pk)
+    return pubs
+
+
+def _verify_pr_guard_entry(
+    entry: dict[str, Any], bundle: dict[str, Any], pred: Mapping[str, Any], pinned: set[str]
+) -> None:
+    res = None
+    pinned_ok = False
+    for pub in pinned:
+        cand = verify_guard_receipt(bundle, pubkey_hex=pub, allow_self_signed=False)
+        if cand.ok:
+            res, pinned_ok = cand, True
+            break
+    if res is None:
+        res = verify_guard_receipt(bundle, allow_self_signed=True)
+    red = SecretRedactor()
+    git_o, pol_o = _as_map(pred, "git"), _as_map(pred, "policy")
+    sec_o, tst_o = _as_map(pred, "secret_scan"), _as_map(pred, "tests")
+    sha = str(res.commit_sha or git_o.get("commit_sha") or "")
+    changed = [str(f) for f in git_o.get("changed_files", ()) if isinstance(f, str)][:200]
+    entry.update(
+        bundle_kind="pr_guard",
+        ok=bool(res.ok),
+        verified=bool(res.ok),
+        pinned_verified=pinned_ok,
+        self_signed=bool(res.ok and not pinned_ok),
+        run_id=f"pr-guard:{sha[:12]}" if sha else entry["filename"],
+        statement_digest=str(res.statement_digest),
+        key_id=str(res.key_id),
+        errors=[red.redact(e) for e in res.errors],
+        verdict=str(res.verdict or pred.get("verdict") or ""),
+        commit_sha=sha,
+        base_ref=str(git_o.get("base_ref") or ""),
+        changed_files=changed,
+        changed_files_digest=str(git_o.get("changed_files_digest") or ""),
+        policy={
+            "allowed_paths": [str(p) for p in pol_o.get("allowed_paths", ()) if isinstance(p, str)],
+            "enforcement_tier": str(pol_o.get("enforcement_tier") or "tier_1_kernel"),
+            "all_allowed": bool(pol_o.get("all_allowed", False)),
+        },
+        secret_scan={
+            "clean": bool(sec_o.get("clean", False)),
+            "findings_count": int(sec_o.get("findings_count") or 0),
+        },
+        tests={
+            "verdict": str(tst_o.get("verdict") or "skipped"),
+            "command": red.redact(str(tst_o.get("command") or "")),
+            "output_sha256": str(tst_o.get("output_sha256") or ""),
+        },
+    )
+
+
+def _verify_gold_or_flight_entry(
+    entry: dict[str, Any], bundle: dict[str, Any], pred: Mapping[str, Any], pinned: set[str]
+) -> None:
+    sigs = bundle.get("signatures")
+    emb = (
+        str(sigs[0].get("publicKeyHex", "")).strip().lower()
+        if isinstance(sigs, list) and sigs and isinstance(sigs[0], Mapping)
+        else ""
+    )
+    is_pinned = len(emb) == 64 and emb in pinned
+    if pred.get("seal") == "gold":
+        verify_gold = getattr(
+            importlib.import_module("raildeck.runtime.redteam.shadow"),
+            "verify_gold_attestation_seal",
+            None,
+        )
+        entry["bundle_kind"] = "gold_seal"
+        entry["seal"] = "gold"
+        entry["probes_passed"] = [str(p) for p in pred.get("probes_passed", ()) if isinstance(p, str)]  # noqa: E501
+        entry["workspace_digest"] = str(pred.get("workspace_digest") or "")
+        entry["evidence_ids"] = [str(e) for e in pred.get("evidence_ids", ()) if isinstance(e, str)]
+        if callable(verify_gold):
+            res = verify_gold(bundle, public_key_hex=emb or None)
+            is_ok = bool(res.ok)
+            entry.update(
+                ok=is_ok, verified=is_ok, pinned_verified=is_ok and is_pinned,
+                self_signed=is_ok and not is_pinned, run_id=str(res.run_id),
+                statement_digest=str(res.statement_digest), key_id=str(res.key_id),
+                errors=list(res.errors),
+            )
+        return
+    entry["bundle_kind"] = "flight_recorder"
+    verify_fr = (
+        getattr(
             importlib.import_module("raildeck.kernel.attestation"),
             "verify_flight_recorder_bundle",
             None,
         )
+        if importlib.util.find_spec("raildeck.kernel.attestation") is not None
+        else None
+    )
+    if callable(verify_fr):
+        res = verify_fr(bundle, allow_untrusted_embedded_key=True)
+        is_ok = bool(res.ok)
+        entry.update(
+            ok=is_ok, verified=is_ok, pinned_verified=is_ok and is_pinned,
+            self_signed=not is_pinned, run_id=str(res.run_id),
+            statement_digest=str(res.statement_digest), key_id=str(res.key_id),
+            errors=list(res.errors),
+        )
+
+
+def load_attestations(workspace_root: Path) -> list[dict[str, Any]]:
+    """Load and verify persisted DSSE attestation bundles across all 3 predicate kinds."""
+    att_dir = workspace_root / ".raildeck" / "attestations"
+    if not att_dir.is_dir() or att_dir.is_symlink():
+        return []
+    pinned = read_pinned_pubkeys()
     items: list[dict[str, Any]] = []
-    for path in sorted(att_dir.glob("*.attest.json"))[:20]:
+    for path in sorted(att_dir.glob("*.json"))[:20]:
+        if path.is_symlink() or not path.is_file():
+            continue
         try:
+            reject_symlink_or_foreign_owner(path)
             bundle = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, SecurityPathError):
             continue
         if not isinstance(bundle, dict):
             continue
-        iso, enf = _extract_bundle_tiers(bundle)
-        entry: dict[str, Any] = {"filename": path.name, "bundle": bundle, "verified": False}
+        if "payload" not in bundle and not path.name.endswith(".attest.json"):
+            continue
+        stmt = _decode_dsse_statement(bundle)
+        pred = _as_map(stmt, "predicate")
+        iso, enf = _extract_bundle_tiers(stmt)
+        entry: dict[str, Any] = {
+            "filename": path.name, "bundle": bundle, "verified": False,
+            "ok": False, "self_signed": True, "pinned_verified": False,
+        }
         if iso is not None:
             entry["isolation_tier"] = iso
         if enf is not None:
             entry["enforcement_tier"] = enf
-        if callable(verify_fn):
-            res = verify_fn(bundle, allow_untrusted_embedded_key=True)
-            is_ok = bool(res.ok)
-            entry.update(
-                ok=is_ok,
-                verified=is_ok,
-                self_signed=True,
-                run_id=str(res.run_id),
-                statement_digest=str(res.statement_digest),
-                key_id=str(res.key_id),
-                errors=list(res.errors),
-            )
+        if stmt.get("predicateType") == GUARD_PREDICATE_TYPE:
+            _verify_pr_guard_entry(entry, bundle, pred, pinned)
+        else:
+            _verify_gold_or_flight_entry(entry, bundle, pred, pinned)
         items.append(entry)
     return items

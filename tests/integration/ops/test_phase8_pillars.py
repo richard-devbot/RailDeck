@@ -52,9 +52,22 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _make_glb_v2(size: int = 48) -> bytes:
-    body = b"\x00" * max(0, size - 12)
-    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+def _make_glb_v2(size: int = 64) -> bytes:
+    json_raw = b'{"asset":{"version":"2.0"}}'
+    json_chunk = json_raw + b" " * ((-len(json_raw)) % 4)
+    base = 12 + 8 + len(json_chunk)
+    bin_chunk = b""
+    if size > base + 8:
+        bin_len = size - base - 8
+        bin_chunk = struct.pack("<I4s", bin_len, b"BIN\x00") + b"\x00" * bin_len
+    total_len = base + len(bin_chunk)
+    return (
+        b"glTF"
+        + struct.pack("<II", 2, total_len)
+        + struct.pack("<I4s", len(json_chunk), b"JSON")
+        + json_chunk
+        + bin_chunk
+    )
 
 
 def test_phase8_pillar1_otel_filtered_export_and_idempotency(

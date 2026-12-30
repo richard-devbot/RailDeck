@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" role="img" aria-label="Raildeck Favicon">
+  <title>Raildeck Favicon</title>
+  <!-- Obsidian architectural tile (4px crisp radius) -->
+  <rect id="tile-bg" x="0.5" y="0.5" width="31" height="31" rx="4" fill="#090d14" stroke="#1e293b" stroke-width="1"/>
+  <!-- Ultra-legible Interlocking Rail Gate mark tuned for 16px and 32px tabs -->
+  <g id="favicon-mark">
+    <rect x="6" y="5" width="3.5" height="22" fill="#f8fafc"/>
+    <path d="M9.5 7.5H24L26 9.5V11H9.5V7.5Z" fill="#f8fafc"/>
+    <rect x="22.5" y="11" width="3.5" height="4" fill="#cbd5e1"/>
+    <rect x="9.5" y="16.5" width="6" height="3.5" fill="#f8fafc"/>
+    <rect x="22.5" y="16.5" width="4" height="3.5" fill="#f8fafc"/>
+    <path d="M17.5 21.25H21.5L26.5 27H22.5L17.5 21.25Z" fill="#f8fafc"/>
+    <!-- Bright #38bdf8 verification lock beacon -->
+    <rect x="16.5" y="15.5" width="5" height="5" rx="0.75" fill="#38bdf8"/>
+  </g>
+</svg>

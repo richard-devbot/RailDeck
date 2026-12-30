@@ -4,7 +4,8 @@
 import { createOverlayDismiss } from "/static/ui-behaviors.js";
 
 const HEARTBEAT_STALE_MS = 30000;
-const RECONNECT_MS = 3000;
+const RECONNECT_BASE_MS = 1500;
+const RECONNECT_MAX_MS = 10000;
 const FEED_CAP = 80;
 const DENSITY_MIN_BUCKET_PX = 26;
 const DENSITY_MIN_BUCKETS = 6;
@@ -41,7 +42,7 @@ export function normalizeStageId(stage) {
 export function patchDeskElement(node, desk, frozen) {
   if (!node) return;
   const [label, rawColor] = desk ? beaconForDesk(desk) : ["Idle", "var(--m,#94a6be)"];
-  const color = frozen ? "var(--m,#64748b)" : rawColor;
+  const color = frozen ? "var(--m,#94a6be)" : rawColor;
   const taskId = desk ? String(desk.task_id || "") : "", attempt = desk ? Number(desk.active_attempt || 0) : 0;
   Object.assign(node.dataset, { taskId, beacon: label, attempt: String(attempt), frozen: String(frozen) });
   node.querySelector(".r-bg")?.setAttribute("stroke", color);
@@ -261,10 +262,12 @@ export function initLiveStudio() {
   const root = $("raildeck-app");
   if (!root || window.__RDK_LIVE_STUDIO__) return;
   window.__RDK_LIVE_STUDIO__ = true;
+  window.__rdkLiveWsActive = true;
   const rawRid = (root.dataset.runId || "").trim();
   const runId = rawRid && rawRid !== "none" ? rawRid : "";
   const feedState = { events: [], selectedBucket: null };
-  let lastBeat = Date.now(), ws = null, frozen = root.dataset.frozen === "true", syncTimer = null;
+  let lastBeat = Date.now(), ws = null, frozen = root.dataset.frozen === "true";
+  let syncTimer = null, reconnectTimer = null, retryAttempt = 0;
   const setFrozen = (isFrozen, why) => {
     frozen = Boolean(isFrozen);
     const conn = frozen ? "disconnected" : "connected";
@@ -274,7 +277,18 @@ export function initLiveStudio() {
       n.classList.toggle("frozen", frozen);
     });
     document.querySelectorAll(".live-badge,[data-stage]").forEach((b) => { b.dataset.frozen = String(frozen); });
-    if ($("connection-status")) $("connection-status").textContent = frozen ? `Disconnected (${why || "frozen"})` : "Connected";
+    const statusEl = $("connection-status");
+    if (statusEl) {
+      statusEl.textContent = frozen ? `Disconnected (${why || "frozen"})` : "Connected";
+      statusEl.classList.toggle("pill-critical", frozen);
+      statusEl.classList.toggle("pill-ok", !frozen);
+    }
+    const bannerTxt = $("freeze-banner-text");
+    if (bannerTxt) {
+      bannerTxt.textContent = frozen
+        ? `Connection lost (${why || "frozen"}) — Studio frozen.${retryAttempt > 0 ? ` Reconnecting (attempt ${retryAttempt})...` : ""}`
+        : "Connection restored.";
+    }
     if (frozen && $("studio2d-status")) $("studio2d-status").textContent = "Frozen — WebSocket disconnected";
   };
   const syncProjection = async () => {
@@ -282,13 +296,20 @@ export function initLiveStudio() {
     refreshOps(runId); refreshOverview(runId);
   };
   const scheduleSync = () => { if (!syncTimer) syncTimer = setTimeout(() => { syncTimer = null; syncProjection(); }, 150); };
+  const scheduleReconnect = () => {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * (2 ** Math.min(retryAttempt, 4)));
+    retryAttempt += 1;
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
+  };
   const connect = () => {
     if (typeof WebSocket === "undefined") { setFrozen(true, "no-ws"); return; }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = runId ? `${proto}//${location.host}/ws/events?run_id=${encodeURIComponent(runId)}` : `${proto}//${location.host}/ws/events`;
     try { ws = new WebSocket(wsUrl); }
-    catch (_) { setFrozen(true, "offline"); return; }
-    ws.onopen = () => { lastBeat = Date.now(); setFrozen(false, ""); syncProjection(); };
+    catch (_) { setFrozen(true, "offline"); scheduleReconnect(); return; }
+    ws.onopen = () => { retryAttempt = 0; lastBeat = Date.now(); setFrozen(false, ""); syncProjection(); };
     ws.onmessage = (ev) => {
       lastBeat = Date.now(); setFrozen(false, "");
       try {
@@ -297,12 +318,18 @@ export function initLiveStudio() {
         feedState.events.unshift(parsed);
         if (feedState.events.length > FEED_CAP) feedState.events.length = FEED_CAP;
         renderDensityStrip($("live-feed-density"), $("live-outbox-feed"), $("live-feed-count"), feedState);
+        window.dispatchEvent(new CustomEvent("rdk:outbox-event", { detail: parsed }));
         scheduleSync();
       } catch (_) {}
     };
     ws.onerror = () => setFrozen(true, "error");
-    ws.onclose = () => { setFrozen(true, "closed"); setTimeout(connect, RECONNECT_MS); };
+    ws.onclose = () => { scheduleReconnect(); setFrozen(true, "closed"); };
   };
+  $("freeze-retry-btn")?.addEventListener("click", () => {
+    retryAttempt = 0;
+    try { ws?.close(); } catch (_) {}
+    connect();
+  });
   wireDeskInspector(runId);
   setInterval(() => { if (ws?.readyState === 1 && Date.now() - lastBeat > HEARTBEAT_STALE_MS) setFrozen(true, "stale"); }, 5000);
   connect();

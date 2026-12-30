@@ -31,28 +31,29 @@ _STATUS_BADGE_CLASS: dict[str, str] = {
 _PIP_EXTRA_CSS = "".join(
     (
         ".alert-banner{background:var(--cr-bg);border:1px solid var(--danger-bd);",
-        "border-radius:10px;padding:14px;display:grid;gap:10px}",
+        "border-radius:var(--r-md);padding:12px;display:grid;gap:8px}",
         ".alert-banner h2{margin:0;font-size:15px;color:var(--cr)}",
         ".reconcile-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;",
-        "justify-content:space-between;padding:10px;border-radius:8px;",
+        "justify-content:space-between;padding:8px;border-radius:var(--r-sm);",
         "background:var(--c);border:1px solid var(--danger-bd)}",
         ".reconcile-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:0;",
         "padding:0;background:none}",
-        ".pip-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}",
-        ".pip-card{background:var(--c);border:1px solid var(--b);border-radius:10px;",
-        "padding:12px;display:grid;gap:10px}",
+        ".pip-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}",
+        ".pip-card{background:var(--c);border:1px solid var(--b);border-radius:var(--r-md);",
+        "padding:12px;display:grid;gap:8px}",
         ".pip-card-head{display:flex;gap:8px;align-items:center;justify-content:space-between}",
-        ".pip-frame-box{background:var(--stage-bg);border:1px solid var(--b);border-radius:8px;",
-        "overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}",
+        ".pip-frame-box{background:var(--stage-bg);border:1px solid var(--b);",
+        "border-radius:var(--r-sm);overflow:hidden;aspect-ratio:16/9;display:flex;",
+        "align-items:center;justify-content:center}",
         ".pip-frame-img{width:100%;height:100%;object-fit:contain;display:block}",
-        ".pip-meta{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;",
+        ".pip-meta{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;",
         "margin:0;font-size:12px}",
         ".pip-meta dt{color:var(--m)}.pip-meta dd{margin:0;overflow:hidden;",
         "text-overflow:ellipsis;white-space:nowrap}",
         "dialog.pip-modal{background:var(--c);color:var(--f);border:1px solid var(--accent-bd);",
-        "border-radius:12px;padding:16px;max-width:860px;width:94%}",
+        "border-radius:var(--r-md);padding:16px;max-width:860px;width:94%}",
         ".pip-modal-img{width:100%;max-height:68vh;object-fit:contain;background:var(--stage-bg);",
-        "border-radius:8px;border:1px solid var(--b)}",
+        "border-radius:var(--r-sm);border:1px solid var(--b)}",
     )
 )
 
@@ -186,7 +187,19 @@ def _render_session_card(sess: dict[str, str]) -> Node:
             el("dt", None, "Backend"),
             el("dd", {"class_": "mono"}, sess["display_backend"]),
             el("dt", None, "Frame"),
-            el("dd", {"class_": "mono"}, sess["frame_sha256"][:16] or "—"),
+            el(
+                "dd", {"class_": "mono"},
+                sess["frame_sha256"][:16] or "—",
+                " " if sess["frame_sha256"] else None,
+                el(
+                    "button",
+                    {"type": "button", "class_": "btn btn-ghost rdk-copy-btn",
+                     "data-copy-text": sess["frame_sha256"], "aria-label": "Copy frame SHA-256"},
+                    "Copy",
+                )
+                if sess["frame_sha256"]
+                else None,
+            ),
         ),
         el(
             "button",
@@ -201,6 +214,28 @@ def _render_session_card(sess: dict[str, str]) -> Node:
             },
             "Expand PiP",
         ),
+    )
+
+
+def _render_pip_modal() -> Node:
+    return el(
+        "dialog",
+        {
+            "id": "pip-expand-modal", "class_": "pip-modal",
+            "aria_labelledby": "pip-modal-title", "data-ui-state": "closed",
+        },
+        el(
+            "div",
+            {"class_": "pip-card-head"},
+            el("h3", {"id": "pip-modal-title"}, "Virtual Desktop Preview"),
+            el("button", {"type": "button", "id": "pip-modal-close", "class_": "btn"}, "Close"),
+        ),
+        el(
+            "img",
+            {"id": "pip-modal-img", "class_": "pip-modal-img", "alt": "Expanded PiP frame",
+             "hidden": True},
+        ),
+        el("p", {"id": "pip-modal-meta", "class_": "muted mono"}),
     )
 
 
@@ -221,7 +256,7 @@ def render_pip_html(
         else [
             el(
                 "div",
-                {"class_": "pip-card", "id": "pip-empty-state"},
+                {"class_": "rdk-empty-state", "id": "pip-empty-state"},
                 el("strong", None, "No active virtual-desktop PiP sessions"),
                 el(
                     "p",
@@ -230,19 +265,6 @@ def render_pip_html(
                 ),
             )
         ]
-    )
-
-    modal = el(
-        "dialog",
-        {"id": "pip-expand-modal", "class_": "pip-modal", "aria_labelledby": "pip-modal-title"},
-        el(
-            "div",
-            {"class_": "pip-card-head"},
-            el("h3", {"id": "pip-modal-title"}, "Virtual Desktop Preview"),
-            el("button", {"type": "button", "id": "pip-modal-close", "class_": "btn"}, "Close"),
-        ),
-        el("img", {"id": "pip-modal-img", "class_": "pip-modal-img", "alt": "Expanded PiP frame"}),
-        el("p", {"id": "pip-modal-meta", "class_": "muted mono"}),
     )
 
     toolbar = el(
@@ -266,7 +288,7 @@ def render_pip_html(
         toolbar,
         banner,
         el("section", {"id": "pip-grid", "class_": "pip-grid"}, *grid_children),
-        modal,
+        _render_pip_modal(),
     )
     state_json = safe_json_for_script(
         {"session_count": len(norm_sessions), "pending_reconciliations": len(norm_pending)}

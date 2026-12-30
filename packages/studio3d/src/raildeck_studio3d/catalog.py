@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Any, Final
 
+from raildeck_studio3d.glb_assets import CANONICAL_GLB_SLOTS
+
 FLOOR_WIDTH: Final[float] = 36.0
 FLOOR_DEPTH: Final[float] = 26.0
 WALL_HEIGHT: Final[float] = 4.2
@@ -177,66 +179,11 @@ CANONICAL_MISSIONS: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
 
 GOVERNANCE_GATES: Final[tuple[str, ...]] = ("G0", "G1", "G2", "G3", "G4", "G-action")
 
-# Phase 8 optional GLB asset slots (zero binary weight in v3 wheel; offline-only metadata).
+# Optional local drop-in GLB asset slots (zero binary weight in wheel; single source of truth).
 GLB_MANIFEST: Final[dict[str, Any]] = {
-    "bundle_status": "deferred_phase_8",
+    "bundle_status": "optional_local_drop_in",
     "fallback_renderer": "procedural_cutaway",
-    "slots": [
-        {
-            "slot": "manager",
-            "filename": "manager.glb",
-            "role": "Orchestrator",
-            "room_id": "orchestrator_hq",
-            "license": "CC-BY-4.0",
-            "author": "Jolie Morris (jolie-g)",
-            "bundled": False,
-        },
-        {
-            "slot": "worker",
-            "filename": "worker.glb",
-            "role": "Builder / Validator session pod",
-            "room_id": "builder_bullpen",
-            "license": "CC-BY-4.0",
-            "author": "Agor_2012 (Agor_)",
-            "bundled": False,
-        },
-        {
-            "slot": "librarian",
-            "filename": "librarian.glb",
-            "role": "Skills Library attendant",
-            "room_id": "skills_library",
-            "license": "CC-BY-4.0",
-            "author": "yanix (yanix)",
-            "bundled": False,
-        },
-        {
-            "slot": "manager-desk",
-            "filename": "manager-desk.glb",
-            "role": "Orchestrator HQ battlestation",
-            "room_id": "orchestrator_hq",
-            "license": "CC-BY-4.0",
-            "author": "sugaa (sugaa)",
-            "bundled": False,
-        },
-        {
-            "slot": "manager-chair",
-            "filename": "manager-chair.glb",
-            "role": "Orchestrator HQ chair",
-            "room_id": "orchestrator_hq",
-            "license": "Apache-2.0",
-            "author": "Richardson Gunde (FurniMesh)",
-            "bundled": False,
-        },
-        {
-            "slot": "human-approver",
-            "filename": "human-approver.glb",
-            "role": "Human approver at Orchestrator HQ strategy table",
-            "room_id": "orchestrator_hq",
-            "license": "CC-BY-4.0",
-            "author": "crimsongcat (crimsongcat)",
-            "bundled": False,
-        },
-    ],
+    "slots": [{**spec, "bundled": False} for spec in CANONICAL_GLB_SLOTS.values()],
 }
 
 _CORRIDOR_NODES: Final[dict[str, tuple[float, float]]] = {

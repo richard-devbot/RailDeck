@@ -1,0 +1,161 @@
+name: Verify RailDeck Attestation
+description: Offline-verify a RailDeck Flight Recorder DSSE bundle, 6-pillar replay bundle, or PR Guard Receipt and write a Markdown verdict table to GITHUB_STEP_SUMMARY.
+
+inputs:
+  attestation-path:
+    description: Path to the DSSE attestation bundle (.attest.json) or PR Guard Receipt (.json).
+    required: true
+  mode:
+    description: Verification mode ('attest', 'guard', or 'replay').
+    required: false
+    default: attest
+  pubkey-hex:
+    description: Optional trusted 64-hex Ed25519 public key to pin verification against.
+    required: false
+    default: ""
+  db-path:
+    description: SQLite kernel database path (used only when mode is 'replay').
+    required: false
+    default: .raildeck/kernel.sqlite3
+  evidence-dir:
+    description: EvidenceStore directory (used only when mode is 'replay').
+    required: false
+    default: .raildeck/evidence
+  python-version:
+    description: Python version to provision when installing RailDeck via uv.
+    required: false
+    default: "3.12"
+
+outputs:
+  verified:
+    description: "'true' if offline cryptographic verification succeeded, else 'false'."
+    value: ${{ steps.verify.outputs.verified }}
+  statement-digest:
+    description: Verified SHA-256 digest of the canonical in-toto statement payload.
+    value: ${{ steps.verify.outputs.statement-digest }}
+  key-id:
+    description: Ed25519 key fingerprint (ed25519:<sha256[:16]>) that signed the DSSE envelope.
+    value: ${{ steps.verify.outputs.key-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv and Python
+      uses: astral-sh/setup-uv@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Verify RailDeck DSSE attestation and render PR summary
+      id: verify
+      shell: bash
+      env:
+        ATTESTATION_PATH: ${{ inputs.attestation-path }}
+        VERIFY_MODE: ${{ inputs.mode }}
+        PUBKEY_HEX: ${{ inputs.pubkey-hex }}
+        DB_PATH: ${{ inputs.db-path }}
+        EVIDENCE_DIR: ${{ inputs.evidence-dir }}
+      run: |
+        set -euo pipefail
+
+        if [ -f "pyproject.toml" ] && grep -q 'name = "raildeck"' pyproject.toml; then
+          uv sync --no-dev >/dev/null
+          RDK_CMD=(uv run rdk)
+        elif command -v rdk >/dev/null 2>&1; then
+          RDK_CMD=(rdk)
+        else
+          RDK_CMD=(uvx --from raildeck rdk)
+        fi
+
+        ARGS=()
+        case "$VERIFY_MODE" in
+          attest)
+            ARGS=(attest verify "$ATTESTATION_PATH" --json)
+            if [ -n "$PUBKEY_HEX" ]; then
+              ARGS+=(--pubkey "$PUBKEY_HEX")
+            fi
+            ;;
+          guard)
+            ARGS=(guard verify "$ATTESTATION_PATH" --json)
+            if [ -n "$PUBKEY_HEX" ]; then
+              ARGS+=(--pubkey-hex "$PUBKEY_HEX")
+            fi
+            ;;
+          replay)
+            ARGS=(attest replay-verify "$ATTESTATION_PATH" --db "$DB_PATH" --evidence-dir "$EVIDENCE_DIR" --json)
+            if [ -n "$PUBKEY_HEX" ]; then
+              ARGS+=(--pubkey "$PUBKEY_HEX")
+            fi
+            ;;
+          *)
+            echo "::error::Unsupported mode '$VERIFY_MODE' (expected attest, guard, or replay)."
+            exit 1
+            ;;
+        esac
+
+        OUT_FILE="$(mktemp)"
+        trap 'rm -f "$OUT_FILE"' EXIT
+
+        set +e
+        "${RDK_CMD[@]}" "${ARGS[@]}" >"$OUT_FILE"
+        RC=$?
+        set -e
+
+        OUT_FILE="$OUT_FILE" EXIT_CODE="$RC" uv run --no-project python - <<'PY'
+        import json
+        import os
+        from pathlib import Path
+
+        raw = Path(os.environ["OUT_FILE"]).read_text(encoding="utf-8").strip()
+        exit_code = int(os.environ["EXIT_CODE"])
+        mode = os.environ["VERIFY_MODE"]
+        att_path = os.environ["ATTESTATION_PATH"]
+        pinned = bool(os.environ.get("PUBKEY_HEX", "").strip())
+
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"ok": False, "errors": [raw or "empty verification output"]}
+
+        ok = bool(data.get("ok")) and exit_code == 0
+        digest = str(data.get("statement_digest") or "")
+        key_id = str(data.get("key_id") or "")
+        subject = str(data.get("run_id") or data.get("commit_sha") or "unknown")
+        errors = data.get("errors") or []
+
+        def esc(val: object) -> str:
+            return str(val).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+        gh_out = os.environ.get("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as fh:
+                fh.write(f"verified={'true' if ok else 'false'}\n")
+                fh.write(f"statement-digest={digest}\n")
+                fh.write(f"key-id={key_id}\n")
+
+        status_label = "PASS (Ed25519 DSSE Verified)" if ok else "FAIL (Verification Rejected)"
+        trust_label = "Pinned `--pubkey-hex`" if pinned else "Unpinned / local key"
+        lines = [
+            f"### RailDeck Attestation Gate: {status_label}",
+            "",
+            "| Field | Value |",
+            "| :--- | :--- |",
+            f"| **Mode** | `{esc(mode)}` |",
+            f"| **Attestation** | `{esc(att_path)}` |",
+            f"| **Subject / Run / Commit** | `{esc(subject)}` |",
+            f"| **Key ID** | `{esc(key_id or 'none')}` ({trust_label}) |",
+            f"| **Statement Digest** | `sha256:{esc(digest or 'none')}` |",
+        ]
+        if errors:
+            joined = "; ".join(esc(err) for err in errors)
+            lines.append(f"| **Errors** | {joined} |")
+        lines.append("")
+
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+        print(raw)
+        PY
+
+        exit "$RC"

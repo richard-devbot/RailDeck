@@ -10,31 +10,36 @@ from typing import Any
 
 from raildeck.contracts import Approval, CommandEnvelope, InboxMessage, OutboxEvent, TaskState
 from raildeck.governance.secrets import SecretRedactor
-from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.budgets import BudgetLedger
-from raildeck.kernel.db import KernelDatabase, db_to_decimal
-from raildeck.kernel.drift import TraceabilityDriftScanner
-from raildeck.kernel.evidence import EvidenceStore
-from raildeck.kernel.inbox import InboxStore
-from raildeck.kernel.outbox import (
+from raildeck.kernel import (
+    ApprovalStore,
+    BudgetLedger,
     CommandConflictError,
+    EvidenceStore,
+    InboxStore,
+    InvalidTransitionError,
+    KernelDatabase,
     OutboxEventInput,
     OutboxStore,
-    StaleRevisionError,
-)
-from raildeck.kernel.tasks import (
-    InvalidTransitionError,
     RunNotFoundError,
+    StaleRevisionError,
     TaskNotFoundError,
     TaskStore,
 )
-from raildeck.surfaces.hub.projection import derive_chronological_pending_gates, load_attestations
+from raildeck.kernel.db import db_to_decimal
+from raildeck.kernel.drift import TraceabilityDriftScanner
+from raildeck.surfaces.hub.projection import (
+    derive_chronological_pending_gates,
+    load_attestations,
+    resolve_latest_run_id,
+)
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, json_response
 from raildeck.surfaces.hub.routes._agents_trace import (
     _route_agents_trace,
     honest_cost,
     resolve_target_run,
 )
+from raildeck.surfaces.hub.routes.evals import summarize_evals_for_hub
+from raildeck.surfaces.hub.routes.sandbox import summarize_sandbox_for_hub
 from raildeck.surfaces.hub.ui.stage_meta import GATE_BY_ID, resolve_stage_info, stage_to_dict
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -243,8 +248,13 @@ def _route_runs(hub: Any, _req: HttpRequest) -> HttpResponse:
             "spec_digest": str(r["spec_digest"]), "created_at": str(r["created_at"]),
             "updated_at": str(r["updated_at"]), "task_counts": {**cnt, "total": tot},
             "completion_pct": round((cnt["succeeded"] / tot) * 100.0, 1) if tot else 0.0,
+            "synthetic": (
+                str(r["stage"]) == "redteam_shadow"
+                or rid == "redteam-shadow"
+                or rid.startswith("redteam-")
+            ),
         })
-    latest = items[0]["run_id"] if items else None
+    latest = resolve_latest_run_id(hub.db)
     return json_response({"count": len(items), "latest_run_id": latest, "runs": items}, headers=_NO_STORE)  # noqa: E501
 
 
@@ -273,8 +283,12 @@ def _route_metrics_overview(hub: Any, req: HttpRequest) -> HttpResponse:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
     atts = load_attestations(hub.workspace_root)
     verified, (okf_n, cryst_n) = sum(1 for a in atts if a.get("verified") or a.get("ok")), read_okf_counts(_state_dir(hub))  # noqa: E501
+    evals_sum = summarize_evals_for_hub(hub)
+    sandbox_sum = summarize_sandbox_for_hub(hub, run_id)
     if run_id is None:
-        return json_response(_empty_overview(len(atts), verified, (okf_n, cryst_n)), headers=_NO_STORE)  # noqa: E501
+        empty = _empty_overview(len(atts), verified, (okf_n, cryst_n))
+        empty["evals"], empty["sandbox"] = evals_sum, sandbox_sum
+        return json_response(empty, headers=_NO_STORE)
     run, cnt = TaskStore(hub.db).get_run(run_id), {s: 0 for s in _STATES}
     for r in hub.db.query_all("SELECT state, COUNT(*) AS n FROM tasks WHERE run_id=? GROUP BY state", (run_id,)):  # noqa: E501
         cnt[str(r["state"])] = int(r["n"])
@@ -317,6 +331,8 @@ def _route_metrics_overview(hub: Any, req: HttpRequest) -> HttpResponse:
             "outbox_seq_head": OutboxStore(hub.db).latest_seq(run_id),
             "unread_whispers": unread_wh, "unread_escalations": unread_esc,
         },
+        "evals": evals_sum,
+        "sandbox": sandbox_sum,
     }, headers=_NO_STORE)
 
 

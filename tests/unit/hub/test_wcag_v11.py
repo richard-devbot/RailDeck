@@ -14,6 +14,7 @@ from raildeck.surfaces.hub.ui.tokens import (
 )
 
 _V11_REQUIRED_TOKENS = (
+    "--f-hi",
     "--nav",
     "--hover",
     "--veil",
@@ -26,6 +27,19 @@ _V11_REQUIRED_TOKENS = (
     "--danger-bd",
     "--purple",
     "--teal",
+)
+
+# Studio 3D HUD & high-emphasis headline contrast pairs verified alongside the 29 Hub pairs.
+STUDIO3D_WCAG_CONTRAST_PAIRS: tuple[tuple[str, str, float, str], ...] = (
+    ("--f-hi", "--bg", 4.5, "Studio headline ink on canvas"),
+    ("--f-hi", "--s", 4.5, "Studio headline ink on topbar/input surface"),
+    ("--f-hi", "--c", 4.5, "Studio headline ink on panel card"),
+    ("--f", "--stage-bg", 4.5, "Studio 3D HUD foreground on stage backdrop"),
+    ("--m", "--stage-bg", 4.5, "Studio 3D HUD muted text on stage backdrop"),
+    ("--cy", "--stage-bg", 3.0, "Studio 3D accent beacon on stage backdrop"),
+    ("--ok", "--stage-bg", 3.0, "Studio 3D ok status on stage backdrop"),
+    ("--wn", "--stage-bg", 3.0, "Studio 3D warning status on stage backdrop"),
+    ("--cr", "--stage-bg", 3.0, "Studio 3D critical status on stage backdrop"),
 )
 
 
@@ -70,6 +84,23 @@ def test_wcag_29_pair_dark_and_light_contrast_guard() -> None:
         for fg_tok, bg_tok, floor, reason in ALL_WCAG_CONTRAST_PAIRS:
             assert fg_tok in palette, f"{fg_tok} missing in {theme_name}"
             assert bg_tok in palette, f"{bg_tok} missing in {theme_name}"
+            ratio = _contrast_ratio(palette[fg_tok], palette[bg_tok])
+            if ratio < floor:
+                failures.append(
+                    f"{theme_name} {reason}: {fg_tok}({palette[fg_tok]}) on "
+                    f"{bg_tok}({palette[bg_tok]}) = {ratio:.2f}:1 < {floor}:1"
+                )
+        assert not failures, "\n".join(failures)
+
+
+@pytest.mark.unit
+def test_studio3d_and_design_kit_wcag_contrast_pairs() -> None:
+    """Verify Studio 3D HUD & design-kit --f-hi contrast pairs across dark and light themes."""
+    assert DARK_THEME_TOKENS["--f-hi"] == "#f8fafc"
+    assert LIGHT_THEME_TOKENS["--f-hi"] == "#0f172a"
+    for theme_name, palette in (("dark", DARK_THEME_TOKENS), ("light", LIGHT_THEME_TOKENS)):
+        failures: list[str] = []
+        for fg_tok, bg_tok, floor, reason in STUDIO3D_WCAG_CONTRAST_PAIRS:
             ratio = _contrast_ratio(palette[fg_tok], palette[bg_tok])
             if ratio < floor:
                 failures.append(

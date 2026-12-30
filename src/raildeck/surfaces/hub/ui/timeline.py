@@ -9,28 +9,34 @@ from pathlib import Path
 from typing import Any
 
 from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.badges import BADGES_CSS, empty_state_card
 from raildeck.surfaces.hub.ui.vdom import Node, RawSvg, el, safe_json_for_script
 
-TIMELINE_EXTRA_CSS = "".join(
-    (
-        ".scrubber-wrap{display:grid;gap:10px}.scrubber-range{width:100%;accent-color:var(--cy)}",
-        ".step-track{display:flex;flex-wrap:wrap;gap:6px}",
-        ".step-chip{min-height:28px;padding:4px 10px;border-radius:999px;",
-        "border:1px solid var(--b);background:var(--c2);color:var(--f);font-size:12px;",
-        "cursor:pointer}.step-chip[data-selected='true']{border-color:var(--cy);background:var(--s)}",
-        ".diff-grid{display:grid;gap:12px;grid-template-columns:1fr 2fr}",
-        "@media(max-width:900px){.diff-grid{grid-template-columns:1fr}}",
-        ".file-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}",
-        ".file-item{padding:4px 8px;border:1px solid var(--b);border-radius:6px;",
-        "background:var(--c2);font-size:12px}.diff-block{margin:0;padding:10px;",
-        "border-radius:6px;border:1px solid var(--b);background:var(--s);color:var(--f);",
-        "overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap}",
-        ".diff-card{display:grid;gap:6px;padding:8px;border:1px solid var(--b);",
-        "border-radius:8px;background:var(--c2)}.fork-grid{display:grid;gap:10px;",
-        "grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}",
-        ".fork-field{display:grid;gap:4px}.fork-field label{font-size:12px;color:var(--m)}",
-        "textarea{min-height:68px;padding:6px 8px;border-radius:6px;border:1px solid var(--b);",
-        "background:var(--s);color:var(--f);font:13px/1.4 var(--font-sans)}",
+TIMELINE_EXTRA_CSS = (
+    BADGES_CSS
+    + "".join(
+        (
+            ".scrubber-wrap{display:grid;gap:10px}.scrubber-range{width:100%;accent-color:var(--cy)}",
+            ".step-track{display:flex;flex-wrap:wrap;gap:6px}",
+            ".step-chip{min-height:28px;padding:4px 10px;border-radius:var(--r-sm);",
+            "border:1px solid var(--b);background:var(--c2);color:var(--f);font-size:12px;",
+            "cursor:pointer}.step-chip[data-selected='true']{border-color:var(--cy);",
+            "background:var(--cy-bg);color:var(--cy)}",
+            ".diff-grid{display:grid;gap:12px;grid-template-columns:1fr 2fr}",
+            "@media(max-width:900px){.diff-grid{grid-template-columns:1fr}}",
+            ".file-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}",
+            ".file-item{padding:4px 8px;border-radius:var(--r-sm);",
+            "background:var(--c2);font-size:12px}.diff-block{margin:0;padding:10px;",
+            "border-radius:var(--r-sm);background:var(--s);color:var(--f);",
+            "overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap}",
+            ".diff-card{display:grid;gap:6px;padding:8px;",
+            "border-radius:var(--r-sm);background:var(--c2)}.fork-grid{display:grid;gap:10px;",
+            "grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}",
+            ".fork-field{display:grid;gap:4px}.fork-field label{font-size:12px;color:var(--m)}",
+            "textarea{min-height:68px;padding:6px 8px;border-radius:var(--r-sm);",
+            "border:1px solid var(--b);background:var(--s);color:var(--f);",
+            "font:13px/1.4 var(--font-sans)}",
+        )
     )
 )
 
@@ -66,13 +72,38 @@ def _find_selected_index(
     return len(nodes) - 1
 
 
+def _render_colored_diff(unified_diff: str) -> Node:
+    lines = unified_diff.splitlines()
+    if not lines:
+        return el("pre", {"class_": "diff-block mono"}, "")
+    spans: list[Node] = []
+    for ln in lines:
+        if ln.startswith("@@"):
+            cls = "diff-line diff-hunk"
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            cls = "diff-line diff-add"
+        elif ln.startswith("-") and not ln.startswith("---"):
+            cls = "diff-line diff-del"
+        else:
+            cls = "diff-line"
+        spans.append(el("span", {"class_": cls}, ln))
+    return el("pre", {"class_": "diff-block mono"}, *spans)
+
+
 def _render_scrubber_panel(nodes: list[dict[str, Any]], selected_idx: int) -> Node:
     if not nodes:
         return el(
             "section",
-            {"id": "timeline-scrubber-panel", "class_": "panel", "aria-label": "Timeline Scrubber"},
+            {"id": "timeline-scrubber-panel", "class_": "panel",
+             "aria-label": "Timeline Scrubber"},
             el("div", {"class_": "panel-head"}, el("h2", None, "Time-Travel Scrubber")),
-            el("p", {"class_": "muted"}, "No checkpoints recorded for this run yet."),
+            empty_state_card(
+                "No checkpoints recorded for this run yet",
+                "Run a governed Raildeck workflow to capture immutable CoW workspace checkpoints "
+                "for diff inspection and timeline forking.",
+                "rdk run --stage 07-code",
+                id_="timeline-empty-state",
+            ),
         )
     active = nodes[selected_idx]
     active_lbl = active.get("label") or active.get("checkpoint_id")
@@ -82,10 +113,12 @@ def _render_scrubber_panel(nodes: list[dict[str, Any]], selected_idx: int) -> No
             "button",
             {
                 "type": "button",
+                "role": "listitem",
                 "class_": "step-chip mono",
                 "data-step-index": str(idx),
                 "data-checkpoint-id": str(node.get("checkpoint_id", "")),
                 "data-selected": "true" if idx == selected_idx else "false",
+                "aria-pressed": "true" if idx == selected_idx else "false",
             },
             f"Step {node.get('step_seq', idx)}"
             + (f": {node.get('label')}" if node.get("label") else ""),
@@ -144,7 +177,7 @@ def _render_inspection_panel(selected_map: dict[str, Any], active_node: dict[str
                     el("strong", {"class_": "mono"}, str(entry.get("path", ""))),
                     el("span", {"class_": "pill pill-tier"}, str(entry.get("status", ""))),
                 ),
-                el("pre", {"class_": "diff-block mono"}, str(entry.get("unified_diff", ""))),
+                _render_colored_diff(str(entry.get("unified_diff", ""))),
             )
         )
     file_items = [el("li", {"class_": "file-item mono"}, f) for f in files]
@@ -157,11 +190,23 @@ def _render_inspection_panel(selected_map: dict[str, Any], active_node: dict[str
             el("p", {"class_": "muted"}, "No file changes from parent checkpoint."),
         )
     )
+    tree_digest = str(active_node.get("tree_digest", ""))
+    copy_btn = (
+        el(
+            "button",
+            {"type": "button", "class_": "btn btn-ghost rdk-copy-btn",
+             "data-copy-text": tree_digest, "aria-label": "Copy tree digest"},
+            "Copy SHA",
+        )
+        if tree_digest
+        else None
+    )
     meta = el(
         "div",
         {"id": "selected-checkpoint-meta", "class_": "pill-row"},
         el("span", {"class_": badge_cls}, badge_txt),
-        el("span", {"class_": "pill mono truncate"}, str(active_node.get("tree_digest", ""))),
+        el("span", {"class_": "pill mono truncate"}, tree_digest),
+        copy_btn,
         el("span", {"class_": "pill pill-tier"}, str(active_node.get("strategy", "empty"))),
     )
     return el(
@@ -285,16 +330,18 @@ def render_timeline_html(
     boot_json = safe_json_for_script(
         {"run_id": run_id, "checkpoints": nodes, "csrf_hint": csrf_hint}
     )
+    children: list[Node] = [_render_scrubber_panel(nodes, selected_idx)]
+    if nodes:
+        children.append(_render_inspection_panel(selected_map, active_node))
+        children.append(_render_fork_panel(run_id, active_node))
     content = el(
         "div",
         {"id": "raildeck-timeline", "class_": "scrubber-wrap", "data-run-id": run_id},
-        _render_scrubber_panel(nodes, selected_idx),
-        _render_inspection_panel(selected_map, active_node),
-        _render_fork_panel(run_id, active_node),
+        *children,
     )
     cfg = ChromeConfig(
         active_path="/timeline",
-        title=f"Time-Travel Timeline — {run_id or 'Replay'}",
+        title="Time-Travel Timeline",
         run_id=run_id,
         has_studio3d=importlib.util.find_spec("raildeck_studio3d") is not None,
         csrf_hint=csrf_hint,

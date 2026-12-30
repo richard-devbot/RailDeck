@@ -106,7 +106,7 @@ def _radar_svg(severity: str, compact: bool) -> Node:
             "text",
             {
                 "x": "100",
-                "y": str(max(26, 100 - active_r + 14)),
+                "y": str(max(20, 100 - active_r - 8)),
                 "text-anchor": "middle",
                 "fill": color,
                 "font-size": "11",

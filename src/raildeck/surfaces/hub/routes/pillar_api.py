@@ -13,16 +13,21 @@ from pathlib import Path
 from typing import Any
 
 from raildeck.contracts import Approval, Task, utc_now
-from raildeck.governance.broker import BROKER_ENFORCED_RULES
-from raildeck.governance.secrets import SecretRedactor
-from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.db import KernelDatabase, db_to_decimal
+from raildeck.governance import BROKER_ENFORCED_RULES, SecretRedactor
+from raildeck.kernel import (
+    ApprovalStore,
+    EvidenceNotFoundError,
+    EvidenceStore,
+    EvidenceTamperError,
+    KernelDatabase,
+    OutboxStore,
+    SecurityPathError,
+    TaskNotFoundError,
+    TaskStore,
+)
+from raildeck.kernel.db import db_to_decimal
 from raildeck.kernel.entitlements import load_public_key_bytes, verify_entitlement_token
-from raildeck.kernel.evidence import EvidenceNotFoundError, EvidenceStore, EvidenceTamperError
-from raildeck.kernel.os_compat import SecurityPathError
-from raildeck.kernel.tasks import TaskNotFoundError, TaskStore
 from raildeck.profiles.loader import load_governance_packs
-from raildeck.runtime.telemetry.otel_exporter import OutboxOtelExporter
 from raildeck.surfaces.hub.projection import load_attestations, resolve_latest_run_id
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, RouteTable, json_response
 from raildeck.surfaces.hub.routes.live_metrics import (
@@ -31,6 +36,13 @@ from raildeck.surfaces.hub.routes.live_metrics import (
     read_okf_counts,
     scan_drift_dict,
     summarize_budget_entries,
+)
+from raildeck.surfaces.hub.routes.redteam import summarize_redteam_for_hub
+from raildeck.surfaces.hub.routes.sandbox import (
+    build_otel_preview,
+    inspect_otel_status,
+    load_task_sandbox_executions,
+    summarize_sandbox_for_hub,
 )
 from raildeck.surfaces.hub.ui.stage_meta import CANONICAL_GATE_SPECS, resolve_stage_info
 
@@ -154,7 +166,7 @@ def _route_review(hub: Any, req: HttpRequest) -> HttpResponse:
     if run_id is None:
         return json_response({
             "run": None, "task": None, "attempts": [], "failure_signatures": [],
-            "evidence": [], "approvals": [], "decisions": [],
+            "evidence": [], "sandbox_executions": [], "approvals": [], "decisions": [],
         }, headers=_NO_STORE)
     store = TaskStore(hub.db)
     run, tasks, req_tid = store.get_run(run_id), store.list_tasks(run_id), (req.query_one("task_id") or "").strip()  # noqa: E501
@@ -179,6 +191,7 @@ def _route_review(hub: Any, req: HttpRequest) -> HttpResponse:
             "created_at FROM decision_questions WHERE run_id = ? ORDER BY created_at ASC"
         )
         decisions = [dict(r) for r in hub.db.query_all(d_sql, (run_id,))]
+    sb_by_task = load_task_sandbox_executions(hub, run_id)
     return json_response({
         "run": {
             "run_id": run.run_id, "stage": run.stage, "state": run.state.value,
@@ -189,28 +202,49 @@ def _route_review(hub: Any, req: HttpRequest) -> HttpResponse:
         "attempts": [{**a.model_dump(mode="json"), "cost_display": a.cost_display} for a in atts],
         "failure_signatures": [{"signature": k, "count": v} for k, v in sorted(sigs.items())],
         "evidence": _review_evidence(hub, run_id),
+        "sandbox_executions": [] if task is None else sb_by_task.get(task.task_id, []),
         "approvals": [a.model_dump(mode="json") for a in ApprovalStore(hub.db).list_approvals(run_id)],  # noqa: E501
         "decisions": decisions,
     }, headers=_NO_STORE)
+
+
+def _query_evidence_rows(db: KernelDatabase, run_id: str | None) -> list[sqlite3.Row]:
+    base = "evidence_id, run_id, sha256_hex, byte_length, kind, metadata_json, created_at"
+    where = " WHERE run_id=?" if run_id is not None else ""
+    params: tuple[Any, ...] = (run_id,) if run_id is not None else ()
+    try:
+        return db.query_all(
+            f"SELECT {base}, visibility, owner_role FROM evidence_index{where} "
+            "ORDER BY created_at DESC LIMIT 200",
+            params,
+        )
+    except sqlite3.OperationalError:
+        return db.query_all(
+            f"SELECT {base} FROM evidence_index{where} ORDER BY created_at DESC LIMIT 200",
+            params,
+        )
 
 
 def _route_evidence_list(hub: Any, req: HttpRequest) -> HttpResponse:
     run_id, missing = _resolve_run(hub.db, req.query_one("run_id"))
     if missing:
         return json_response({"error": f"Run not found: {run_id}"}, status=404)
-    cols = "evidence_id, run_id, sha256_hex, byte_length, kind, metadata_json, created_at"
-    rows = (
-        hub.db.query_all(f"SELECT {cols} FROM evidence_index WHERE run_id=? ORDER BY created_at DESC LIMIT 200", (run_id,))  # noqa: E501
-        if run_id is not None
-        else hub.db.query_all(f"SELECT {cols} FROM evidence_index ORDER BY created_at DESC LIMIT 200")  # noqa: E501
-    )
+    rows = _query_evidence_rows(hub.db, run_id)
     items: list[dict[str, Any]] = []
     for r in rows:
         meta: dict[str, Any] = {}
         with contextlib.suppress(ValueError):
             meta = json.loads(str(r["metadata_json"]))
+        keys = r.keys()
+        vis = str(r["visibility"]) if "visibility" in keys and r["visibility"] else "public"
+        owner = str(r["owner_role"]) if "owner_role" in keys and r["owner_role"] else "builder"
         sha = str(r["sha256_hex"])
-        items.append({"evidence_id": str(r["evidence_id"]), "run_id": r["run_id"], "sha256_hex": sha, "byte_length": int(r["byte_length"]), "kind": str(r["kind"]), "metadata": meta, "created_at": str(r["created_at"]), "preview_url": f"/api/evidence/{sha}"})  # noqa: E501
+        items.append({
+            "evidence_id": str(r["evidence_id"]), "run_id": r["run_id"], "sha256_hex": sha,
+            "byte_length": int(r["byte_length"]), "kind": str(r["kind"]),
+            "visibility": vis, "owner_role": owner, "metadata": meta,
+            "created_at": str(r["created_at"]), "preview_url": f"/api/evidence/{sha}",
+        })
     return json_response({"run_id": run_id, "count": len(items), "evidence": items}, headers=_NO_STORE)  # noqa: E501
 
 
@@ -270,6 +304,26 @@ def _read_hook_dedup_count(state_dir: Path) -> tuple[bool, int]:
         return True, 0
 
 
+def _verify_outbox_chain_summary(db: KernelDatabase, run_id: str | None) -> dict[str, Any]:
+    if run_id is None:
+        return {
+            "run_id": None, "ok": True, "verified": True, "event_count": 0,
+            "high_water_seq": 0, "head_hash": None, "errors": [],
+        }
+    try:
+        ver = OutboxStore(db).verify_chain(run_id)
+    except sqlite3.OperationalError as exc:
+        return {
+            "run_id": run_id, "ok": False, "verified": False, "event_count": 0,
+            "high_water_seq": 0, "head_hash": None, "errors": [str(exc)],
+        }
+    return {
+        "run_id": run_id, "ok": bool(ver.ok), "verified": bool(ver.ok),
+        "event_count": int(ver.event_count), "high_water_seq": int(ver.high_water_seq),
+        "head_hash": str(ver.head_hash), "errors": list(ver.errors),
+    }
+
+
 def _route_security(hub: Any, req: HttpRequest) -> HttpResponse:
     run_id, missing = _resolve_run(hub.db, req.query_one("run_id"))
     if missing:
@@ -283,16 +337,23 @@ def _route_security(hub: Any, req: HttpRequest) -> HttpResponse:
     hook_present, hook_n = _read_hook_dedup_count(state_dir)
     ev_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM evidence_index WHERE run_id=?", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM evidence_index")  # noqa: E501
     cmd_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM commands WHERE run_id=?", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM commands")  # noqa: E501
-    rt_n = _safe_scalar(hub.db, "SELECT COUNT(*) FROM outbox WHERE run_id=? AND event_type LIKE 'redteam.%'", (run_id,)) if run_id else _safe_scalar(hub.db, "SELECT COUNT(*) FROM outbox WHERE event_type LIKE 'redteam.%'")  # noqa: E501
+    rt_sum = summarize_redteam_for_hub(hub, run_id)
+    sb_sum = summarize_sandbox_for_hub(hub, run_id)
+    outbox_chain = _verify_outbox_chain_summary(hub.db, run_id)
     drift_n = int(drift.get("finding_count", 0))
     return json_response({
         "run_id": run_id, "attestations": {"total": len(atts), "verified": verified, "items": atts},
         "drift": drift, "governance_packs": packs, "skill_packs": _optional_skill_packs(),
+        "sandbox": sb_sum, "outbox_chain": outbox_chain,
         "counts": {
             "evidence_count": ev_n, "attestations_total": len(atts),
             "attestations_verified": verified, "drift_findings_count": drift_n,
             "okf_entries_count": okf_n, "crystallized_rules_count": cryst_n,
-            "commands_count": cmd_n, "hook_dedup_count": hook_n, "redteam_audit_records": rt_n,
+            "commands_count": cmd_n, "hook_dedup_count": hook_n,
+            "redteam_audit_records": rt_sum["records_count"],
+            "redteam_probe_records": rt_sum["probe_records_count"],
+            "redteam_gold_seals": rt_sum["gold_seals_count"],
+            "redteam_blocking_findings": rt_sum["blocking_findings_count"],
         },
         "subsystems": {
             "evidence_vault": {"configured": (state_dir / "evidence").is_dir(), "records_count": ev_n},  # noqa: E501
@@ -302,14 +363,13 @@ def _route_security(hub: Any, req: HttpRequest) -> HttpResponse:
             "crystallized_guardrails": {"configured": cryst_n > 0, "records_count": cryst_n},
             "steering_commands": {"configured": True, "records_count": cmd_n},
             "hook_broker_dedup": {"configured": hook_present, "records_count": hook_n},
-            "redteam_shadow_audit": {"status": "active" if rt_n > 0 else "idle", "records_count": rt_n},  # noqa: E501
+            "redteam_shadow_audit": rt_sum,
         },
         "broker_posture": {
             "default_deny": True, "rules": list(BROKER_ENFORCED_RULES),
             "host_protected_paths": True, "blast_door_secret_scrubbing": True,
             "zero_url_secret_auth": True, "hook_dedup_records": hook_n,
-            "commands_recorded": cmd_n,
-            "redteam_shadow_audit": {"status": "active" if rt_n > 0 else "idle", "records_count": rt_n},  # noqa: E501
+            "commands_recorded": cmd_n, "redteam_shadow_audit": rt_sum,
         },
     }, headers=_NO_STORE)
 
@@ -412,25 +472,23 @@ def _inspect_legacy_shadow(hub: Any) -> dict[str, Any]:
 
 
 def _inspect_otel(hub: Any, run_id: str | None) -> dict[str, Any]:
-    cursor_path = _state_dir(hub) / "otel_cursor.json"
-    cursor_exists = cursor_path.is_file() and not cursor_path.is_symlink()
-    env_cfg = bool(
-        os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
-        or os.environ.get("RDK_OTEL_ENDPOINT", "").strip()
-    )
-    try:
-        status = OutboxOtelExporter(hub.db).status(run_id=run_id).to_dict()
-    except (OSError, ValueError, sqlite3.Error):
-        status = {
-            "db_path": str(getattr(hub.db, "path", "")), "cursor_path": str(cursor_path),
-            "last_seq": 0, "latest_outbox_seq": 0, "pending_events": 0,
-            "spans_exported_total": 0, "events_by_type": {}, "updated_at": None,
-            "sdk_available": False,
-        }
-    return {
-        **status, "configured": cursor_exists or env_cfg, "cursor_exists": cursor_exists,
-        "scalar_only_filter": True, "content_leaves_host": False,
-    }
+    return inspect_otel_status(hub, run_id)
+
+
+def _route_ops_otel_preview(hub: Any, req: HttpRequest) -> HttpResponse:
+    run_id, missing = _resolve_run(hub.db, req.query_one("run_id"))
+    if missing:
+        return json_response({"error": f"Run not found: {run_id}"}, status=404, headers=_NO_STORE)
+    limit = 50
+    raw_lim = req.query_one("limit")
+    if raw_lim is not None and raw_lim.strip():
+        try:
+            limit = max(1, min(int(raw_lim.strip()), 100))
+        except ValueError:
+            return json_response(
+                {"error": "limit must be an integer"}, status=400, headers=_NO_STORE
+            )
+    return json_response(build_otel_preview(hub, run_id, limit), headers=_NO_STORE)
 
 
 def _route_ops(hub: Any, req: HttpRequest) -> HttpResponse:
@@ -476,6 +534,7 @@ def register_routes(router: RouteTable) -> None:
     router.add("GET", "/api/evidence/{sha256}", _route_evidence_preview, auth_tier="read")
     router.add("GET", "/api/security", _route_security, auth_tier="read")
     router.add("GET", "/api/ops", _route_ops, auth_tier="read")
+    router.add("GET", "/api/ops/otel/preview", _route_ops_otel_preview, auth_tier="read")
 
 
 __all__ = ["register_routes"]

@@ -1,5 +1,7 @@
-// Offline WebGL2 cutaway + 2D isometric fallback renderer for Raildeck Studio 3D.
-window.__rdkStudio3dBootFallback = function () {
+// Offline WebGL2 cutaway + 2D isometric fallback renderer + HTTP ESM boot watchdog.
+window.__rdkStudio3dBootFallback = function (opts = {}) {
+if (window.__STUDIO3D_FALLBACK_ACTIVE__) return;
+window.__STUDIO3D_FALLBACK_ACTIVE__ = true;
 (() => {
   const $ = (id) => document.getElementById(id), docEl = document.documentElement;
   const scene = JSON.parse($("studio3d-scene").textContent);
@@ -19,13 +21,13 @@ window.__rdkStudio3dBootFallback = function () {
     "top-down": { yaw: 0.0, pitch: 1.46, zoom: 0.96, panX: 0, panZ: 0 },
   };
   const ST_MAP = {
-    queued: ["Queued", "#64748b", false], leased: ["Working", "#38bdf8", true],
+    queued: ["Queued", "#94a6be", false], leased: ["Working", "#38bdf8", true],
     running: ["Working", "#38bdf8", true], validating: ["Verifying", "#2dd4bf", true],
-    input_required: ["Needs Manager", "#f59e0b", false], succeeded: ["Complete", "#34d399", false],
-    failed: ["Breaker Tripped", "#ef4444", false], cancelled: ["Cancelled", "#6b7280", false],
+    input_required: ["Needs Manager", "#fbbf24", false], succeeded: ["Complete", "#34d399", false],
+    failed: ["Breaker Tripped", "#f87171", false], cancelled: ["Cancelled", "#94a6be", false],
   };
-  const HL_MAP = { none: [0, "#34d399"], low: [1.1, "#38bdf8"], medium: [1.6, "#f59e0b"],
-    high: [2.2, "#fb7185"], critical: [2.8, "#ef4444"] };
+  const HL_MAP = { none: [0, "#34d399"], low: [1.1, "#38bdf8"], medium: [1.6, "#fbbf24"],
+    high: [2.2, "#fb7185"], critical: [2.8, "#f87171"] };
   const STAGE_ROOM = Object.fromEntries((scene.stages || []).map((s) => [s.id, s.home_room]));
   const walks = new Map();
   let cameraMode = "overview", animHandle = 0, pulse = 0, selTask = null, selRoom = null;
@@ -33,6 +35,7 @@ window.__rdkStudio3dBootFallback = function () {
   const isLight = () => docEl.dataset.theme === "light";
   function applyTheme(t) {
     const v = t === "light" ? "light" : "dark"; docEl.dataset.theme = v;
+    try { window.localStorage.setItem(TH, v); } catch {}
     try { window.sessionStorage.setItem(TH, v); } catch {}
     if (tBtn) { tBtn.textContent = v === "light" ? "Dark" : "Light";
       tBtn.setAttribute("aria-pressed", v === "light" ? "true" : "false"); }
@@ -482,7 +485,9 @@ function findCorridorRoute(fromRoom, toRoom, fromPos, toPos) {
     syncLoop();
   }
   const glCtx = initWebGL2(), ctx2d = glCtx ? null : canvas.getContext("2d");
-  modeEl.textContent = glCtx ? "WebGL2 Cutaway" : "2D Isometric Fallback";
+  const reasonNote = opts && opts.reason ? " — " + String(opts.reason) : "";
+  if (modeEl) modeEl.textContent = (glCtx ? "WebGL2 Cutaway" : "2D Isometric Fallback") + reasonNote;
+  if (mirror && opts && opts.reason) mirror.dataset.collapsed = "false";
   const renderFrame = () => {
     if (glCtx) renderWebGL2(glCtx); else if (ctx2d) render2DIsometric(ctx2d); drawLabels();
   };
@@ -559,20 +564,44 @@ function findCorridorRoute(fromRoom, toRoom, fromPos, toPos) {
     drawer.hidden = true; selTask = null; selRoom = null; renderFrame();
   };
   if (tBtn) tBtn.onclick = () => applyTheme(isLight() ? "dark" : "light");
-  try { applyTheme(window.sessionStorage.getItem(TH) || "dark"); } catch { applyTheme("dark"); }
+  try { applyTheme(window.localStorage.getItem(TH) || window.sessionStorage.getItem(TH) || "dark"); } catch { applyTheme("dark"); }
   renderMirrorRows();
-  if (typeof WebSocket !== "undefined" && location.host) {
+  let wsDelay = 1500;
+  function connectFallbackWs() {
+    if (typeof WebSocket === "undefined" || !location.host) return;
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://")
       + location.host + wsPath);
-    ws.onopen = () => { if (!scene.frozen) setFrozen(false); };
-    ws.onclose = ws.onerror = () => setFrozen(true);
+    ws.onopen = () => { wsDelay = 1500; if (!scene.frozen) setFrozen(false); };
+    ws.onerror = () => setFrozen(true);
+    ws.onclose = () => {
+      setFrozen(true);
+      window.setTimeout(connectFallbackWs, wsDelay);
+      wsDelay = Math.min(10000, Math.round(wsDelay * 1.6));
+    };
     ws.onmessage = (ev) => {
       try { applyLiveEvent(JSON.parse(ev.data)); } catch {} setFrozen(false);
     };
   }
+  connectFallbackWs();
   syncLoop();
 })();
 };
-if (location.protocol === "file:" || !location.host) {
-  window.__rdkStudio3dBootFallback();
-}
+(function wireBootWatchdog() {
+  const triggerFallback = (reason) => {
+    if (window.__STUDIO3D_BOOTED__ || window.__STUDIO3D_FALLBACK_ACTIVE__) return;
+    const mirror = document.getElementById("semantic-studio");
+    if (mirror) mirror.dataset.collapsed = "false";
+    window.__rdkStudio3dBootFallback({ reason });
+  };
+  if (location.protocol === "file:" || !location.host) {
+    window.__rdkStudio3dBootFallback();
+    return;
+  }
+  const modScript = document.querySelector('script[data-studio3d-modular]');
+  if (modScript) {
+    modScript.addEventListener("error", () => triggerFallback("3D module load failed"));
+  }
+  window.addEventListener("load", () => {
+    window.setTimeout(() => triggerFallback("3D boot timeout"), 2500);
+  }, { once: true });
+})();

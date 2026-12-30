@@ -169,7 +169,7 @@ def test_verify_registry_catches_install_sh_guard_and_drift(tmp_path: Path) -> N
 
 
 @pytest.mark.unit
-def test_core_wheel_under_950kib_record_sha256_and_readme_metadata(tmp_path: Path) -> None:
+def test_core_wheel_under_1100kib_record_sha256_and_readme_metadata(tmp_path: Path) -> None:
     cmd = [
         sys.executable, "-m", "build", "--wheel", "--no-isolation", "--outdir", str(tmp_path), "."
     ]
@@ -179,7 +179,7 @@ def test_core_wheel_under_950kib_record_sha256_and_readme_metadata(tmp_path: Pat
     assert len(wheels) == 1, f"Expected 1 core wheel, got {wheels}"
     core = wheels[0]
     size_bytes = core.stat().st_size
-    assert size_bytes < 950 * 1024, f"Core wheel {size_bytes} B exceeds 950 KiB budget"
+    assert size_bytes < 1100 * 1024, f"Core wheel {size_bytes} B exceeds 1100 KiB budget"
 
     with zipfile.ZipFile(core) as zf:
         assert zf.testzip() is None

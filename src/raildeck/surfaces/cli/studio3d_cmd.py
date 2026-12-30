@@ -49,24 +49,46 @@ def _handle_status(args: argparse.Namespace) -> int:
     if glb_mod is None:
         return _missing_studio3d(as_json)
     target = glb_mod.resolve_asset_dir(args.asset_dir)
-    manifest: dict[str, Any] = glb_mod.load_glb_manifest(target)
-    assets: dict[str, Any] = dict(manifest.get("assets", {}))
+    inspector = getattr(glb_mod, "inspect_glb_status", None)
+    if callable(inspector):
+        status: dict[str, Any] = inspector(target)
+    else:
+        manifest: dict[str, Any] = glb_mod.load_glb_manifest(target)
+        assets_fb = dict(manifest.get("assets", {}))
+        canonical = getattr(glb_mod, "CANONICAL_GLB_SLOTS", {})
+        status = {
+            "mode": manifest["mode"],
+            "asset_dir": str(target),
+            "assets": assets_fb,
+            "missing_slots": sorted(s for s in canonical if s not in assets_fb),
+            "invalid_slots": {},
+        }
+    assets: dict[str, Any] = dict(status.get("assets", {}))
+    missing_slots: list[str] = list(status.get("missing_slots", []))
+    invalid_slots: dict[str, str] = dict(status.get("invalid_slots", {}))
     total_slots = len(getattr(glb_mod, "CANONICAL_GLB_SLOTS", {})) or 6
     payload = {
         "ok": True,
-        "mode": manifest["mode"],
+        "mode": status["mode"],
         "asset_dir": str(target),
         "loaded_count": len(assets),
         "total_slots": total_slots,
         "slots": sorted(assets),
+        "missing_slots": missing_slots,
+        "invalid_slots": invalid_slots,
         "assets": assets,
     }
     slots_text = ", ".join(sorted(assets)) if assets else "none (procedural fallback)"
-    summary = (
-        f"Studio3D assets: mode={manifest['mode']} dir={target} "
+    parts = [
+        f"Studio3D assets: mode={status['mode']} dir={target} "
         f"loaded={len(assets)}/{total_slots} [{slots_text}]"
-    )
-    _emit(payload, as_json, summary)
+    ]
+    if missing_slots:
+        parts.append(f"missing=[{', '.join(missing_slots)}]")
+    if invalid_slots:
+        inv = ", ".join(f"{k}:{v}" for k, v in sorted(invalid_slots.items()))
+        parts.append(f"invalid=[{inv}]")
+    _emit(payload, as_json, " ".join(parts))
     return 0
 
 
@@ -79,6 +101,7 @@ def _handle_import(args: argparse.Namespace) -> int:
         result: dict[str, Any] = glb_mod.import_glb_assets(
             args.source_dir,
             target_dir=args.asset_dir,
+            replace=bool(getattr(args, "replace", False)),
         )
     except (OSError, ValueError) as exc:
         if as_json:
@@ -90,10 +113,14 @@ def _handle_import(args: argparse.Namespace) -> int:
     payload = {"ok": True, "total_slots": total_slots, **result}
     slots = ", ".join(sorted(result["assets"]))
     attr_note = " + ATTRIBUTIONS.md" if result.get("attributions_copied") else ""
+    loaded = int(result.get("loaded_count", len(result["assets"])))
     summary = (
-        f"[OK] imported {result['imported_count']}/{total_slots} GLB asset(s){attr_note} into "
-        f"{result['asset_dir']} [{slots}]"
+        f"[OK] imported {result['imported_count']} GLB asset(s) "
+        f"({loaded}/{total_slots} cached){attr_note} into {result['asset_dir']} [{slots}]"
     )
+    if not as_json:
+        for warn in result.get("warnings") or ():
+            print(f"warning: {warn}", file=sys.stderr)
     _emit(payload, as_json, summary)
     return 0
 
@@ -152,6 +179,12 @@ def _register_assets(subparsers: Any) -> None:
         help="Validate and import canonical Studio3D .glb assets + ATTRIBUTIONS.md into cache.",
     )
     import_p.add_argument("source_dir", type=Path, help="Directory containing .glb asset files.")
+    import_p.add_argument(
+        "--replace",
+        action="store_true",
+        default=False,
+        help="Replace entire cache instead of merging into existing verified manifest entries.",
+    )
     _add_asset_flags(import_p)
     import_p.set_defaults(handler=_handle_import)
 

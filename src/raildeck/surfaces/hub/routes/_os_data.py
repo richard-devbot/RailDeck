@@ -11,20 +11,25 @@ from typing import Any
 
 from raildeck.contracts import Approval, OutboxEvent, Task, TaskState
 from raildeck.governance.secrets import SecretRedactor
-from raildeck.kernel.approvals import ApprovalStore
-from raildeck.kernel.db import KernelDatabase, db_to_decimal
+from raildeck.kernel import (
+    ApprovalStore,
+    InboxStore,
+    KernelDatabase,
+    OutboxStore,
+    TaskStore,
+    WorkspaceSkillStore,
+)
+from raildeck.kernel.db import db_to_decimal
 from raildeck.kernel.decisions import DecisionQueueStore
-from raildeck.kernel.inbox import InboxStore
-from raildeck.kernel.outbox import OutboxStore
-from raildeck.kernel.tasks import TaskStore
-from raildeck.kernel.workspace_skills import WorkspaceSkillStore
 from raildeck.profiles.loader import load_business_flex_profiles, load_governance_packs
+from raildeck.surfaces.hub.routes.evals import summarize_evals_for_hub
 from raildeck.surfaces.hub.routes.live_metrics import (
     collect_pending_gates,
     read_okf_counts,
     scan_drift_dict,
     summarize_budget_entries,
 )
+from raildeck.surfaces.hub.routes.sandbox import summarize_sandbox_for_hub
 from raildeck.surfaces.hub.ui.stage_meta import CANONICAL_GATE_SPECS, STAGE_META_15
 from raildeck.surfaces.hub.ui.studio2d import normalize_stage_id
 
@@ -435,8 +440,13 @@ def assemble_run_os_data(hub: Any, run_id: str | None) -> dict[str, Any]:
     ]
     _, cedar = read_okf_counts(state_dir)
     skills = list_workspace_skills(hub, status="proposed")
+    evals_sum = summarize_evals_for_hub(hub)
+    sandbox_sum = summarize_sandbox_for_hub(hub, run_id)
     if run_id is None:
-        return _empty_os_data(packs, cedar, skills, state_dir)
+        empty = _empty_os_data(packs, cedar, skills, state_dir)
+        empty["guardrails"]["sandbox"] = sandbox_sum
+        empty["evals"], empty["sandbox"] = evals_sum, sandbox_sum
+        return empty
     run, tasks = TaskStore(hub.db).get_run(run_id), TaskStore(hub.db).list_tasks(run_id)
     events = OutboxStore(hub.db).list_events(run_id, after_seq=0, limit=5_000)
     approvals, pending = ApprovalStore(hub.db).list_approvals(run_id), collect_pending_gates(hub.db, run_id)  # noqa: E501
@@ -475,12 +485,14 @@ def assemble_run_os_data(hub: Any, run_id: str | None) -> dict[str, Any]:
                        "drift_findings_count": int(drift.get("finding_count", 0)),
                        "blast_radius": _compute_blast_radius(tasks, events),
                        "governance_packs": packs, "armed_count": armed_count,
-                       "armed_breakdown": breakdown},
+                       "armed_breakdown": breakdown, "sandbox": sandbox_sum},
         "alerts": collect_high_signal_alerts(events, stage_map),
         "charts": {"stage_velocity": build_stage_velocity(hub.db, run_id),
                    "token_burn": build_token_burn(hub.db, run_id, ceiling),
                    "validation_trend": build_validation_trend(hub.db, run_id, events, stage_map),
                    "gate_rail": build_gate_rail(tasks, approvals, pending)},
+        "evals": evals_sum,
+        "sandbox": sandbox_sum,
     }
 
 

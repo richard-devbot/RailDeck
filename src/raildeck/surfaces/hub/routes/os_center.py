@@ -134,6 +134,8 @@ def build_os_summary(
         "alerts": assembled["alerts"],
         "notifications_status": _notifications_status_dict(hub),
         "charts": assembled["charts"],
+        "evals": assembled["evals"],
+        "sandbox": assembled["sandbox"],
     }
 
 

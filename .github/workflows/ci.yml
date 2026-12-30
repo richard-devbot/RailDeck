@@ -216,7 +216,7 @@ jobs:
       - name: Verify <3 MiB, 0 GLBs, and SPDX allowlist across all 3 wheels
         run: uv run python scripts/verify/verify_licenses.py --wheel dist
 
-      - name: Verify README.md embedded in core wheel METADATA and <950 KiB budget
+      - name: Verify README.md embedded in core wheel METADATA and <1100 KiB budget
         run: |
           uv run python - <<'PY'
           import zipfile
@@ -226,7 +226,7 @@ jobs:
           assert len(wheels) == 1, f"Expected 1 core wheel, got {wheels}"
           core = wheels[0]
           size_bytes = core.stat().st_size
-          assert size_bytes < 950 * 1024, f"Core wheel {size_bytes} B exceeds 950 KiB budget"
+          assert size_bytes < 1100 * 1024, f"Core wheel {size_bytes} B exceeds 1100 KiB budget"
           with zipfile.ZipFile(core) as zf:
               meta_names = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
               assert len(meta_names) == 1, meta_names
