@@ -1,6 +1,8 @@
-// Shared Raildeck OS Control & Action Center Drawer controller (<=340 LOC, zero Node runtime).
+// Shared Raildeck OS Control & Action Center Drawer controller (zero Node runtime, strict CSP).
 // Works identically on `/` and `/studio3d`: hydrates /api/approver-session & /api/os/summary,
 // resolves gates, DoR, escalations, workspace skills, channel dry-run tests, and pause/resume.
+import { createOverlayDismiss } from "/static/ui-behaviors.js";
+
 const APPROVE_KEY = "rdk_approve_token";
 const CHANNELS = ["Slack", "Teams", "Discord", "Telegram", "WhatsApp", "Email"];
 const PAUSE_ELIGIBLE_STATES = new Set(["running", "leased", "validating", "queued"]);
@@ -53,13 +55,29 @@ function authHeaders() {
 
 const promptUnlock = () => { const m = $("approver-modal"); if (m && !m.open && typeof m.showModal === "function") m.showModal(); };
 
-function setStatus(msg, isErr = false) {
+function setStatus(msg, isErr = false, retryFn = null) {
   let bar = $("os-drawer-status");
   const drawer = $("rdk-os-drawer");
   if (!bar && drawer) { bar = mk("p", { id: "os-drawer-status", className: "mono t-xs", role: "status" }); drawer.insertBefore(bar, drawer.children[1] || null); }
   if (!bar) return;
-  bar.textContent = String(msg || "");
+  bar.replaceChildren(document.createTextNode(String(msg || "")));
   bar.style.color = isErr ? "var(--cr)" : "var(--ok)";
+  if (isErr && typeof retryFn === "function") {
+    const btn = mk("button", { type: "button", className: "btn btn-sm", text: "Retry" });
+    btn.style.marginLeft = "8px";
+    btn.addEventListener("click", () => void retryFn());
+    bar.append(btn);
+  }
+}
+
+function sandboxBadgeInfo(summary) {
+  const sb = summary?.sandbox || summary?.guardrails?.sandbox || {};
+  const tier = String(sb.weakest_effective_tier || sb.run_isolation_tier || "");
+  const unavail = Number(sb.unavailable_count || 0), down = Number(sb.downgraded_count || 0);
+  if (unavail > 0) return { cls: "badge badge-warn t-xs", text: `${tier || "sandbox"} · ${unavail} unavailable` };
+  if (down > 0) return { cls: "badge badge-warn t-xs", text: `${tier || "sandbox"} · ${down} downgraded` };
+  if (tier) return { cls: "badge badge-ok t-xs", text: tier };
+  return { cls: "badge badge-neutral t-xs", text: "Fail-Closed Ready" };
 }
 
 async function postJson(url, payload) {
@@ -173,11 +191,13 @@ function renderDynamicDrawerBody(drawer, summary) {
     mk("div", { className: "panel os-sec" }, [mk("h4", { id: "os-skills-heading", text: `Proposed Workspace Skills (${skills.length})` }), mk("ul", { id: "os-proposed-skills-list", className: "gate-list" }, buildSkillItems(skills))]),
   ]);
   const driftN = Number(guard.drift_findings_count || 0);
+  const sbInfo = sandboxBadgeInfo(summary);
   const gSec = mk("section", { className: "panel os-sec", dataset: { osSection: "guardrails" } }, [
     mk("h3", { text: "Active Guardrails Shield" }),
     mk("div", { className: "gate-item os-item", style: ITEM_STYLE }, [mk("span", { text: "Cedar Rules" }), mk("span", { className: "pill pill-tier t-xs", text: `${guard.cedar_rules_count || 0} enforced` })]),
     mk("div", { className: "gate-item os-item", style: ITEM_STYLE }, [mk("span", { text: "Circuit Breaker" }), mk("span", { className: guard.breaker_tripped ? "pill pill-critical t-xs" : "pill pill-ok t-xs", text: guard.breaker_tripped ? "TRIPPED" : "ARMED" })]),
     mk("div", { className: "gate-item os-item", style: ITEM_STYLE }, [mk("span", { text: "Separation of Duties" }), mk("span", { className: guard.sod_clean === false ? "pill pill-critical t-xs" : "pill pill-ok t-xs", text: guard.sod_clean === false ? "Conflict" : "Clean" })]),
+    mk("section", { id: "os-sandbox-posture-row", className: "gate-item os-item", style: ITEM_STYLE, dataset: { endpoint: "/api/sandbox" } }, [mk("span", { text: "Fail-Closed Sandbox" }), mk("span", { id: "os-sandbox-badge", className: sbInfo.cls, text: sbInfo.text })]),
     mk("section", { id: "drift-panel", className: "gate-item os-item", style: ITEM_STYLE, dataset: { endpoint: "/api/drift" } }, [mk("span", { text: "Traceability Drift" }), mk("span", { id: "drift-badge", className: driftN > 0 ? "pill pill-critical t-xs" : "pill pill-ok t-xs", text: driftN > 0 ? `${driftN} drift` : "Clean" })]),
   ]);
   const cfgStr = (Array.isArray(notif.channels) ? notif.channels : []).join(" ").toLowerCase();
@@ -216,12 +236,26 @@ function patchDrawerLists(drawer, summary) {
   if (escH) escH.textContent = `Agent Escalations (${escs.length})`;
   const skH = drawer.querySelector("#os-skills-heading") || drawer.querySelector("#os-proposed-skills-list")?.previousElementSibling;
   if (skH) skH.textContent = `Proposed Workspace Skills (${skills.length})`;
+  const sbBadge = drawer.querySelector("#os-sandbox-badge");
+  if (sbBadge) {
+    const info = sandboxBadgeInfo(summary);
+    sbBadge.className = info.cls;
+    sbBadge.textContent = info.text;
+  }
 }
 
 export function initOsDrawer() {
   if (window.__rdkOsDrawer) return window.__rdkOsDrawer;
   const drawer = $("rdk-os-drawer");
   let lastSummary = null;
+  const overlayCtrl = drawer
+    ? createOverlayDismiss(drawer, {
+        backdropClose: true,
+        onClose: () => {
+          document.querySelectorAll("[data-open-os-drawer]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+        },
+      })
+    : null;
 
   async function refresh() {
     const rid = getRunId();
@@ -240,21 +274,29 @@ export function initOsDrawer() {
         updateTopbarPills(lastSummary);
         patchDrawerLists(drawer, lastSummary);
       }
+    } else if (drawer && !drawer.hidden) {
+      setStatus(`OS summary unavailable (${sumRes?.status || "network error"}).`, true, refresh);
     }
     return lastSummary;
   }
 
   function close() {
     if (!drawer) return;
-    drawer.hidden = true;
-    drawer.setAttribute("data-ui-state", "closed");
-    document.querySelectorAll("[data-open-os-drawer]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    if (overlayCtrl) overlayCtrl.close();
+    else {
+      drawer.hidden = true;
+      drawer.setAttribute("data-ui-state", "closed");
+      document.querySelectorAll("[data-open-os-drawer]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    }
   }
 
   async function open(opts = {}) {
     if (!drawer) return;
-    drawer.hidden = false;
-    drawer.setAttribute("data-ui-state", "open");
+    if (overlayCtrl) overlayCtrl.open(opts.triggerEl || null);
+    else {
+      drawer.hidden = false;
+      drawer.setAttribute("data-ui-state", "open");
+    }
     document.querySelectorAll("[data-open-os-drawer]").forEach((b) => b.setAttribute("aria-expanded", "true"));
     if (!lastSummary || !drawer.querySelector('[data-os-section="decisions"]')) await refresh();
     const sec = opts.section ? drawer.querySelector(`[data-os-section="${opts.section}"]`) : null;
@@ -265,6 +307,7 @@ export function initOsDrawer() {
       if (found?.artifact_digest && $("approve-digest")) $("approve-digest").value = found.artifact_digest;
       drawer.querySelector(`[data-gate-id="${CSS.escape(String(opts.gateId))}"]`)?.scrollIntoView?.({ block: "nearest" });
     }
+    $("rdk-os-drawer-close")?.focus?.();
   }
 
   async function afterMutation(okMsg, res) {
@@ -281,7 +324,7 @@ export function initOsDrawer() {
     const tgt = ev.target instanceof Element ? ev.target : null;
     if (!tgt) return;
     const openBtn = tgt.closest("[data-open-os-drawer]");
-    if (openBtn) { ev.preventDefault(); await open({ section: openBtn.dataset.openOsDrawer || "decisions", gateId: openBtn.dataset.gateId || null }); return; }
+    if (openBtn) { ev.preventDefault(); await open({ section: openBtn.dataset.openOsDrawer || "decisions", gateId: openBtn.dataset.gateId || null, triggerEl: openBtn }); return; }
     if (tgt.closest("[data-close-os-drawer]")) { ev.preventDefault(); close(); return; }
     if (!drawer || !drawer.contains(tgt)) return;
     const selGate = tgt.closest("[data-select-gate]");

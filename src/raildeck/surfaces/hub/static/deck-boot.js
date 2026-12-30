@@ -107,10 +107,14 @@ export function initDeckBoot() {
 
   document.addEventListener("keydown", (ev) => {
     if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || isTypingTarget(ev.target)) return;
-    if (ev.key === "p" && $("pause-task-id")) {
+    if (ev.key === "p") {
       ev.preventDefault();
-      selectTab("steering");
-      $("pause-task-id")?.focus();
+      if ($("pause-task-id")) {
+        selectTab("steering");
+        $("pause-task-id")?.focus();
+      } else {
+        window.dispatchEvent(new CustomEvent("rdk:open-os-drawer", { detail: { section: "decisions" } }));
+      }
     }
   });
 }

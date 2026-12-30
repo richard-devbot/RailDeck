@@ -24,21 +24,22 @@ STUDIO3D_SCHEMA_VERSION: Final[int] = 2
 CAMERA_MODES: Final[tuple[str, ...]] = ("overview", "follow", "cinema", "top-down")
 
 _ACTIVE_STATES: Final[frozenset[str]] = frozenset({"running", "validating", "leased"})
+_MUTED_HEX: Final[str] = "#94a6be"
 
 _STATE_STYLE: Final[dict[str, tuple[str, str]]] = {
-    "queued": ("Queued", "#64748b"),
+    "queued": ("Queued", _MUTED_HEX),
     "leased": ("Working", "#38bdf8"),
     "running": ("Working", "#38bdf8"),
     "validating": ("Verifying", "#2dd4bf"),
-    "input_required": ("Needs Manager", "#f59e0b"),
+    "input_required": ("Needs Manager", "#fbbf24"),
     "succeeded": ("Complete", "#34d399"),
-    "failed": ("Breaker Tripped", "#ef4444"),
-    "cancelled": ("Cancelled", "#6b7280"),
+    "failed": ("Breaker Tripped", "#f87171"),
+    "cancelled": ("Cancelled", _MUTED_HEX),
 }
 
 _BLAST_HALOS: Final[dict[str, tuple[float, str]]] = {
-    "none": (0.0, "#34d399"), "low": (1.1, "#38bdf8"), "medium": (1.6, "#f59e0b"),
-    "high": (2.2, "#fb7185"), "critical": (2.8, "#ef4444"),
+    "none": (0.0, "#34d399"), "low": (1.1, "#38bdf8"), "medium": (1.6, "#fbbf24"),
+    "high": (2.2, "#fb7185"), "critical": (2.8, "#f87171"),
 }
 
 _LEGACY_ROOM_TOKENS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
@@ -66,6 +67,7 @@ _ROLE_TO_ROOM: Final[dict[str, str]] = {
     "adjudicator": "governance", "librarian": "skills_library",
 }
 _TRACE_KEYS: Final[tuple[str, ...]] = ("attempts", "tokens", "cost_usd", "exec_ms")
+_PR23_KEYS: Final[tuple[str, ...]] = ("evals", "redteam", "otel", "guard", "sandbox")
 
 
 def _resolve_room_id(stage: str, role: str) -> str:
@@ -147,8 +149,8 @@ def _build_desk_node(
     halo_radius, halo_color = _BLAST_HALOS[blast]
     animated = connected and state in _ACTIVE_STATES
     pose = state if connected else "frozen"
-    status_label, raw_color = _STATE_STYLE.get(state, (state.title(), "#64748b"))
-    color = raw_color if connected else "#64748b"
+    status_label, raw_color = _STATE_STYLE.get(state, (state.title(), _MUTED_HEX))
+    color = raw_color if connected else _MUTED_HEX
     prev_room, cur_room = str(item["previous_room_id"]), str(item["room_id"])
     route = find_corridor_route(prev_room, cur_room) if connected and prev_room != cur_room else []
     node: dict[str, Any] = {
@@ -161,11 +163,11 @@ def _build_desk_node(
             "id": f"avatar-{item['task_id']}",
             "position": {"x": pos_x, "y": 1.15, "z": round(pos_z + 0.55, 2)},
             "pose": pose, "color": color, "animated": animated,
-            "glb_slot": "librarian" if cur_room == "skills_library" else "worker",
+            "glb_slot": "worker",
         },
         "blast_halo": {
             "severity": blast, "radius": halo_radius,
-            "color": halo_color if connected else "#64748b", "visible": blast != "none",
+            "color": halo_color if connected else _MUTED_HEX, "visible": blast != "none",
         },
         "label": {
             "text": f"{item['task_id']} · {status_label}",
@@ -203,7 +205,7 @@ def _build_stages(desks: Sequence[Mapping[str, Any]], connected: bool) -> list[d
         else:
             status = "queued"
         pos_x = round(2.2 + (31.6 * idx) / max(1, count - 1), 2)
-        color = _STATE_STYLE.get(status, ("", "#64748b"))[1] if connected else "#64748b"
+        color = _STATE_STYLE.get(status, ("", _MUTED_HEX))[1] if connected else _MUTED_HEX
         stages.append({
             "id": stage_id, "index": idx, "persona": persona, "action": action,
             "home_room": home_room, "state": status, "color": color,
@@ -219,18 +221,18 @@ def _build_missions(stages: Sequence[Mapping[str, Any]], connected: bool) -> lis
     for idx, (mission_id, code, title, stage_ids) in enumerate(CANONICAL_MISSIONS):
         st_states = [str(stage_by_id[sid]["state"]) for sid in stage_ids if sid in stage_by_id]
         if any(s in {"failed", "input_required"} for s in st_states):
-            status, color = "blocked", "#f59e0b"
+            status, color = "blocked", "#fbbf24"
         elif any(s in _ACTIVE_STATES for s in st_states):
             status, color = "active", "#38bdf8"
         elif st_states and all(s == "succeeded" for s in st_states):
             status, color = "complete", "#34d399"
         else:
-            status, color = "queued", "#64748b"
+            status, color = "queued", _MUTED_HEX
         pos_x = round(8.6 + (14.3 * idx) / max(1, count - 1), 2)
         missions.append({
             "id": mission_id, "code": code, "title": title, "stages": list(stage_ids),
             "room_id": "builder_bullpen", "status": status,
-            "color": color if connected else "#64748b",
+            "color": color if connected else _MUTED_HEX,
             "position": {"x": pos_x, "y": 1.45, "z": 14.3},
         })
     return missions
@@ -253,7 +255,7 @@ def _build_shackles(
         shackles.append({
             "gate_id": gate_id, "room_id": str(room["id"]), "locked": True,
             "position": {"x": round(float(door_x) + offset, 2), "y": 1.8, "z": float(door_z)},
-            "color": "#f59e0b", "label": {"text": f"Gate {gate_id}", "priority": 95},
+            "color": "#fbbf24", "label": {"text": f"Gate {gate_id}", "priority": 95},
         })
     return shackles
 
@@ -277,7 +279,7 @@ def _build_human_approvers(
             "id": f"human-approver-{idx + 1}", "gate_id": gate_id, "kind": kind,
             "room_id": "orchestrator_hq", "label": f"Human Approver · {gate_id}",
             "position": {"x": round(base_x + shift, 2), "y": 0.65, "z": base_z},
-            "color": "#f59e0b" if connected else "#64748b",
+            "color": "#fbbf24" if connected else _MUTED_HEX,
             "animated": False, "frozen": not connected, "glb_slot": "human-approver",
         })
     return approvers
@@ -366,6 +368,7 @@ def build_scene_graph(
         "run_state": str(projection.get("run_state", "queued")),
         "autonomy_level": str(projection.get("autonomy_level", "supervised_writes")),
         "enforcement_tier": str(projection.get("enforcement_tier", "tier_1_kernel")),
+        "isolation_tier": str(projection.get("isolation_tier", "tier_0_worktree")),
         "last_outbox_seq": int(projection.get("last_outbox_seq", 0)),
         "revision": int(projection.get("revision", 0) or 0),
         "connected": connected, "frozen": not connected,
@@ -379,6 +382,13 @@ def build_scene_graph(
     }
     if isinstance(projection.get("metrics"), Mapping):
         scene["metrics"] = dict(projection["metrics"])
+    for key in _PR23_KEYS:
+        val = projection.get(key)
+        if isinstance(val, Mapping):
+            scene[key] = dict(val)
+    raw_runs = _extract_sequence(projection.get("runs") or ())
+    if raw_runs:
+        scene["runs"] = [dict(r) for r in raw_runs if isinstance(r, Mapping)]
     if projection.get("csrf_hint"):
         scene["csrf_hint"] = str(projection["csrf_hint"])
     return scene

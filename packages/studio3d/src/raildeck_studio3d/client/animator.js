@@ -131,11 +131,16 @@ export function createCompanyAnimator({
     worker.setMode(role === 'validator' || role === 'redteam' ? 'validating' : 'seated_work', 0, timeSec);
   }
 
+  function isRunActive() {
+    const st = String(scene?.run_state || '').toLowerCase();
+    return st === 'running' || st === 'leased' || st === 'validating';
+  }
+
   function seatManagerAtHq(mgr, timeSec = 0) {
     if (!mgr) return;
     mgr.object.position.fromArray(STUDIO_ANCHORS.managerSeat);
     mgr.object.rotation.set(0, STUDIO_ANCHORS.managerSeatRotY, 0);
-    mgr.setMode('typing', 0, timeSec);
+    mgr.setMode(isRunActive() ? 'typing' : 'sitting', 0, timeSec);
     managerState = 'seated';
   }
 
@@ -238,11 +243,34 @@ export function createCompanyAnimator({
     approvalTarget = { active: Boolean(isActive), gateId };
     const appr = getApprover();
     if (appr) {
+      const visible = approvalTarget.active || (scene?.human_approvers?.length || 0) > 0;
+      appr.object.visible = visible;
       appr.object.position.fromArray(STUDIO_ANCHORS.humanSeat);
       appr.object.rotation.set(0, STUDIO_ANCHORS.humanSeatRotY, 0);
-      appr.setMode(approvalTarget.active ? 'sitting_attentive' : 'sitting', 0, now / 1000);
+      if (visible) appr.setMode(approvalTarget.active ? 'sitting_attentive' : 'sitting', 0, now / 1000);
     }
     settleManagerApproval(now);
+  }
+
+  function rebindHandles(now = performance.now()) {
+    for (let i = active.length - 1; i >= 0; i -= 1) {
+      const it = active[i];
+      const freshWorker = getWorker(it.taskId);
+      const freshWs = getWorkstation(it.taskId);
+      if (!freshWorker) {
+        removePacket(it);
+        active.splice(i, 1);
+        continue;
+      }
+      it.handle = freshWorker;
+      if (freshWs) it.ws = freshWs;
+    }
+    if (managerItem) {
+      const freshMgr = getOrchestrator();
+      if (freshMgr) managerItem.handle = freshMgr;
+      else managerItem = null;
+    }
+    reconcileApproval(approvalTarget, now);
   }
 
   function startWorkerAction(taskId, action, opts = {}, now = performance.now()) {
@@ -421,28 +449,37 @@ export function createCompanyAnimator({
     if (frozen) return false;
     const timeSec = now / 1000;
 
-    // 1. Advance active worker corridor walks.
+    // 1. Advance active worker corridor walks (dynamic handle lookup prevents stale references after setCast).
     for (let i = active.length - 1; i >= 0; i -= 1) {
       const it = active[i];
+      const handle = getWorker(it.taskId) || it.handle;
+      const ws = getWorkstation(it.taskId) || it.ws;
+      if (!handle) {
+        removePacket(it);
+        active.splice(i, 1);
+        continue;
+      }
+      it.handle = handle;
+      it.ws = ws;
       const prog = clamp01((now - it.startedAt) / it.duration);
       const pos = sampleWaypoints(it.route, prog);
-      faceToward(it.handle.object, pos[0], pos[2]);
-      it.handle.object.position.set(pos[0], 0, pos[2]);
-      it.handle.setMode('walking', (now - it.startedAt) / STRIDE_MS, timeSec);
+      faceToward(handle.object, pos[0], pos[2]);
+      handle.object.position.set(pos[0], 0, pos[2]);
+      handle.setMode('walking', (now - it.startedAt) / STRIDE_MS, timeSec);
       if (it.packet) it.packet.position.set(pos[0], 1.25, pos[2]);
 
       if (prog >= 1) {
         removePacket(it);
-        if (it.endMode === 'seated_work' && it.ws) {
-          seatWorkerAtDesk(it.handle, it.ws, it.role, timeSec);
+        if (it.endMode === 'seated_work' && ws) {
+          seatWorkerAtDesk(handle, ws, it.role, timeSec);
         } else if (it.action === 'governance_wait') {
-          faceToward(it.handle.object, STUDIO_ANCHORS.governanceTable[0], STUDIO_ANCHORS.governanceTable[2]);
-          it.handle.setMode('converse', 0, timeSec);
+          faceToward(handle.object, STUDIO_ANCHORS.governanceTable[0], STUDIO_ANCHORS.governanceTable[2]);
+          handle.setMode('converse', 0, timeSec);
         } else if (it.action === 'return_evidence') {
-          faceToward(it.handle.object, STUDIO_ANCHORS.vaultPedestal[0], STUDIO_ANCHORS.vaultPedestal[2]);
-          it.handle.setMode('handoff', 0, timeSec);
+          faceToward(handle.object, STUDIO_ANCHORS.vaultPedestal[0], STUDIO_ANCHORS.vaultPedestal[2]);
+          handle.setMode('handoff', 0, timeSec);
         } else {
-          it.handle.setMode(it.endMode, 0, timeSec);
+          handle.setMode(it.endMode, 0, timeSec);
         }
         active.splice(i, 1);
       }
@@ -451,34 +488,36 @@ export function createCompanyAnimator({
     // 2. Advance Orchestrator (Manager) movement or seated typing/strategy posture.
     const mgr = getOrchestrator();
     if (managerItem) {
+      if (mgr) managerItem.handle = mgr;
+      const mHandle = managerItem.handle;
       const prog = clamp01((now - managerItem.startedAt) / managerItem.duration);
       if (managerItem.kind === 'manager_roundtrip') {
         if (prog < 1 / 3) {
           const p = sampleWaypoints(managerItem.outbound, prog * 3);
-          faceToward(managerItem.handle.object, p[0], p[2]);
-          managerItem.handle.object.position.set(p[0], 0, p[2]);
-          managerItem.handle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
+          faceToward(mHandle.object, p[0], p[2]);
+          mHandle.object.position.set(p[0], 0, p[2]);
+          mHandle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
         } else if (prog < 2 / 3) {
-          managerItem.handle.object.position.fromArray(managerItem.dwellPos);
-          faceToward(managerItem.handle.object, managerItem.faceTarget[0], managerItem.faceTarget[2]);
-          managerItem.handle.setMode('converse', 0, timeSec);
+          mHandle.object.position.fromArray(managerItem.dwellPos);
+          faceToward(mHandle.object, managerItem.faceTarget[0], managerItem.faceTarget[2]);
+          mHandle.setMode('converse', 0, timeSec);
         } else {
           const p = sampleWaypoints(managerItem.inbound, (prog - 2 / 3) * 3);
-          faceToward(managerItem.handle.object, p[0], p[2]);
-          managerItem.handle.object.position.set(p[0], 0, p[2]);
-          managerItem.handle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
+          faceToward(mHandle.object, p[0], p[2]);
+          mHandle.object.position.set(p[0], 0, p[2]);
+          mHandle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
         }
       } else {
         const p = sampleWaypoints(managerItem.route, prog);
-        faceToward(managerItem.handle.object, p[0], p[2]);
-        managerItem.handle.object.position.set(p[0], 0, p[2]);
-        managerItem.handle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
+        faceToward(mHandle.object, p[0], p[2]);
+        mHandle.object.position.set(p[0], 0, p[2]);
+        mHandle.setMode('walking', (now - managerItem.startedAt) / STRIDE_MS, timeSec);
       }
       if (prog >= 1) {
         const done = managerItem;
         managerItem = null;
-        if (done.action === 'approval_walk') standManagerAtStrategy(done.handle, timeSec);
-        else seatManagerAtHq(done.handle, timeSec);
+        if (done.action === 'approval_walk') standManagerAtStrategy(mHandle, timeSec);
+        else seatManagerAtHq(mHandle, timeSec);
         const next = managerQueue.shift();
         if (next) startManagerRoundTrip(next.action, next.opts, now);
         else settleManagerApproval(now);
@@ -488,10 +527,12 @@ export function createCompanyAnimator({
       else seatManagerAtHq(mgr, timeSec);
     }
 
-    // 3. Keep seated Human Approver alive (gentle nod when reviewing pending gates).
+    // 3. Keep seated Human Approver visible ONLY when pending gates/approvers exist.
     const appr = getApprover();
     if (appr) {
-      appr.setMode(approvalTarget.active ? 'sitting_attentive' : 'sitting', 0, timeSec);
+      const visible = approvalTarget.active || (scene?.human_approvers?.length || 0) > 0;
+      appr.object.visible = visible;
+      if (visible) appr.setMode(approvalTarget.active ? 'sitting_attentive' : 'sitting', 0, timeSec);
     }
 
     // 4. Prune expired transient captions.
@@ -593,6 +634,7 @@ export function createCompanyAnimator({
     routeOutboxEvent,
     startWorkerAction,
     reconcileApproval,
+    rebindHandles,
     update,
     freeze,
     resume,

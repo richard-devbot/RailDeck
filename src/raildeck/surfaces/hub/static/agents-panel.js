@@ -1,6 +1,6 @@
-// Raildeck v1.1 Agent Fleet & Execution Trace Island (<=280 LOC, Zero-Node, zero innerHTML).
-// Live fetcher for /api/agents/trace & /api/metrics/overview with role/stage/state filters,
-// expandable per-attempt detail rows, redacted evidence previews, and direct whisper.
+// Raildeck Agent Fleet Master-Detail Execution Trace Island (Zero-Node, textContent only).
+// Hydrates /api/agents/trace & /api/metrics/overview, auto-selects first task, renders
+// attempt timing waterfall, fail-closed sandbox strip, split evidence/outbox/whispers & inline steer.
 import { getAuthHeaders } from "/static/ui-behaviors.js";
 
 const $ = (id) => document.getElementById(id);
@@ -10,6 +10,7 @@ const mk = (tag, cls, text) => {
   if (text != null) n.textContent = String(text);
   return n;
 };
+
 const STATE_META = {
   running: ["Working", "var(--cy,#38bdf8)"], leased: ["Working", "var(--cy,#38bdf8)"],
   validating: ["Verifying", "var(--wn,#fbbf24)"], input_required: ["Needs Manager", "var(--hi,#fb923c)"],
@@ -51,7 +52,7 @@ function setStatus(text, isErr = false) {
   const pill = $("agents-status-pill");
   if (!pill) return;
   pill.textContent = text;
-  pill.className = isErr ? "pill pill-critical" : "pill pill-ok";
+  pill.className = isErr ? "pill badge pill-critical badge-critical" : "pill badge pill-ok badge-ok";
 }
 
 function updateSummary(summary, overview) {
@@ -84,32 +85,132 @@ async function openEvidencePreview(sha256) {
   }
 }
 
-function buildAttemptCard(att) {
-  const card = mk("article", "attempt-card"), head = mk("div", "panel-head");
-  const vCls = att.verdict === "pass" ? "pill pill-ok" : att.verdict === "fail" ? "pill pill-critical" : "pill";
-  head.append(mk("strong", "mono", att.attempt_id || "attempt"), mk("span", vCls, att.verdict || "pending"));
-  const dl = document.createElement("dl");
-  [
-    ["Tokens", `${Number(att.input_tokens || 0).toLocaleString()} in / ${Number(att.output_tokens || 0).toLocaleString()} out`],
-    ["Honest Cost", String(att.cost_display || "unpriced")],
-    ["Timing", `${formatMs(att.agent_exec_ms)} exec · ${formatMs(att.human_wait_ms)} wait`],
-    ["Epoch / Retries", `e${Number(att.fencing_epoch || 0)} · infra ${Number(att.infra_retry_count || 0)} · content ${Number(att.content_attempt_count || 0)}`],
-  ].forEach(([k, v]) => dl.append(mk("dt", "", k), mk("dd", "mono", v)));
-  if (att.failure_signature) dl.append(mk("dt", "", "Failure Sig"), mk("dd", "mono pill pill-critical", att.failure_signature));
-  card.append(head, dl);
-  return card;
+function buildVerdictPill(verdictRaw, isInfra = false) {
+  const v = String(verdictRaw || "pending").toLowerCase();
+  if (v === "unavailable" || isInfra) {
+    return mk("span", "pill badge pill-warn badge-warn t-xs", "unavailable (fail-closed infra)");
+  }
+  if (v === "pass") return mk("span", "pill badge pill-ok badge-ok t-xs", "pass");
+  if (v === "fail") return mk("span", "pill badge pill-critical badge-critical t-xs", "fail");
+  return mk("span", "pill badge badge-neutral t-xs", v);
+}
+
+function buildWaterfallSection(agent) {
+  const sec = mk("div", "ag-section");
+  const atts = Array.isArray(agent.attempts) ? agent.attempts : [];
+  const head = mk("div", "panel-head");
+  head.append(mk("h3", "", `Attempt Timing Waterfall (${atts.length})`),
+    mk("span", "muted t-xs", "Cyan = agent exec · Amber = human wait"));
+  sec.append(head);
+  if (!atts.length) {
+    sec.append(mk("p", "muted t-xs", "No attempts executed yet for this task."));
+    return sec;
+  }
+  const maxTotal = Math.max(1, ...atts.map((a) => Number(a.agent_exec_ms || 0) + Number(a.human_wait_ms || 0)));
+  const list = mk("div", "wf-list");
+  for (const att of atts) {
+    const execMs = Number(att.agent_exec_ms || 0), waitMs = Number(att.human_wait_ms || 0);
+    const execPct = Math.round((execMs / maxTotal) * 100);
+    const waitPct = Math.round((waitMs / maxTotal) * 100);
+    const row = mk("div", "wf-row");
+    const top = mk("div", "panel-head");
+    const idSpan = mk("strong", "mono t-xs", att.attempt_id || "attempt");
+    idSpan.setAttribute("translate", "no");
+    top.append(idSpan, buildVerdictPill(att.verdict, Boolean(att.is_infra_failure)));
+    const track = mk("div", "wf-bar-track");
+    track.setAttribute("aria-label", `Exec ${formatMs(execMs)}, Wait ${formatMs(waitMs)}`);
+    const exBar = mk("span", "wf-bar-exec"); exBar.style.width = `${execPct || (execMs > 0 ? 2 : 0)}%`;
+    const wtBar = mk("span", "wf-bar-wait"); wtBar.style.width = `${waitPct || (waitMs > 0 ? 2 : 0)}%`;
+    track.append(exBar, wtBar);
+    const meta = mk("div", "pill-row");
+    meta.append(
+      mk("span", "mono t-xs t-num", `${formatMs(execMs)} exec · ${formatMs(waitMs)} wait`),
+      mk("span", "mono t-xs t-num muted", `${Number(att.input_tokens || 0).toLocaleString()} in / ${Number(att.output_tokens || 0).toLocaleString()} out · ${String(att.cost_display || "unpriced")}`),
+      mk("span", "mono t-xs muted", `epoch ${Number(att.fencing_epoch || 0)} · infra retries ${Number(att.infra_retry_count || 0)} · content ${Number(att.content_attempt_count || 0)}`),
+    );
+    if (att.failure_signature) meta.append(mk("span", "pill pill-critical mono t-xs", `sig: ${att.failure_signature}`));
+    row.append(top, track, meta);
+    list.append(row);
+  }
+  sec.append(list);
+  return sec;
+}
+
+function buildSandboxStrip(agent) {
+  const execs = Array.isArray(agent.sandbox_executions) ? agent.sandbox_executions : [];
+  const sec = mk("div", "ag-section");
+  const head = mk("div", "panel-head");
+  head.append(mk("h3", "", `Sandbox Execution Strip (${execs.length})`));
+  sec.append(head);
+  const row = mk("div", "pill-row");
+  if (!execs.length) {
+    row.append(mk("span", "muted t-xs", "No sandboxed validator executions attached to this task."));
+  } else for (const s of execs) {
+    const isUnav = String(s.verdict || "").toLowerCase() === "unavailable" || Boolean(s.is_infra_failure);
+    const cls = isUnav
+      ? "pill badge pill-warn badge-warn t-xs mono"
+      : s.verdict === "pass"
+        ? "pill badge pill-ok badge-ok t-xs mono"
+        : "pill badge pill-critical badge-critical t-xs mono";
+    const verdictLbl = isUnav ? "UNAVAILABLE (fail-closed)" : String(s.verdict || "unknown");
+    row.append(mk("span", cls, `${s.check_name || "check"} · ${s.effective_tier || "tier_0_worktree"} · ${s.driver_name || "unavailable"} · ${verdictLbl}`));
+    if (s.downgraded) row.append(mk("span", "pill badge pill-warn badge-warn t-xs", `Downgraded: ${s.requested_tier || "?"} -> ${s.effective_tier || "?"}`));
+    if (s.sha256_hex) {
+      const btn = mk("button", "btn btn-ghost t-xs mono", `ev:${String(s.sha256_hex).slice(0, 10)}`);
+      btn.type = "button";
+      btn.addEventListener("click", () => void openEvidencePreview(s.sha256_hex));
+      row.append(btn);
+    }
+  }
+  sec.append(row);
+  return sec;
+}
+
+function buildSplitEvidenceAndLogs(agent) {
+  const sec = mk("div", "ag-section"), grid = mk("div", "ag-split-grid");
+  const evWell = mk("div", "ag-well");
+  const evItems = Array.isArray(agent.evidence) ? agent.evidence : [];
+  evWell.append(mk("h4", "", `Linked Evidence (${evItems.length})`));
+  const evRow = mk("div", "pill-row");
+  for (const e of evItems) {
+    const btn = mk("button", "btn btn-ghost mono t-xs", `${e.kind || "blob"} · ${String(e.sha256_hex || "").slice(0, 12)} (${e.byte_length || 0}B)`);
+    btn.type = "button";
+    btn.addEventListener("click", () => void openEvidencePreview(e.sha256_hex));
+    evRow.append(btn);
+  }
+  if (!evItems.length) evRow.append(mk("span", "muted t-xs", "No task-linked evidence blobs."));
+  evWell.append(evRow);
+
+  const events = Array.isArray(agent.outbox_events) ? agent.outbox_events : [];
+  const evUl = document.createElement("ul");
+  evWell.append(mk("h4", "", `Outbox Events (${events.length})`));
+  if (!events.length) evUl.append(mk("li", "muted t-xs", "No outbox events for this task."));
+  else for (const e of events.slice(-8)) {
+    evUl.append(mk("li", "mono t-xs", `#${e.seq} ${e.event_type} · ${e.actor || ""}`));
+  }
+  evWell.append(evUl);
+
+  const whWell = mk("div", "ag-well");
+  const whispers = Array.isArray(agent.whispers) ? agent.whispers : [];
+  whWell.append(mk("h4", "", `Whispers & Escalations (${whispers.length})`));
+  const whUl = document.createElement("ul");
+  if (!whispers.length) whUl.append(mk("li", "muted t-xs", "No whispers or escalations recorded."));
+  else for (const w of whispers.slice(-10)) {
+    whUl.append(mk("li", "t-xs", `[${w.kind || "msg"}] ${w.sender || "agent"}: ${w.body || ""}`));
+  }
+  whWell.append(whUl);
+  grid.append(evWell, whWell);
+  sec.append(grid);
+  return sec;
 }
 
 async function sendSteerAction(endpoint, payload, statusEl, ctx) {
   if (statusEl) statusEl.textContent = "Sending...";
   const res = await fetch(endpoint, {
-    method: "POST",
-    headers: getAuthHeaders(),
+    method: "POST", headers: getAuthHeaders(),
     body: JSON.stringify({
-      run_id: ctx.runId,
-      command_id: `cmd-ag-${Date.now()}`,
-      expected_revision: Number(document.body?.dataset?.revision || 0),
-      ...payload,
+      run_id: ctx.runId, command_id: `cmd-ag-${Date.now()}`,
+      expected_revision: Number(document.body?.dataset?.revision || 0), ...payload,
     }),
   });
   if (res.status === 401 || res.status === 403) {
@@ -128,109 +229,91 @@ async function sendSteerAction(endpoint, payload, statusEl, ctx) {
   return true;
 }
 
-function openSteerDrawer(agent) {
-  const drawer = $("agents-steer-drawer");
-  if (!drawer) return;
-  drawer.hidden = false;
-  if ($("agents-steer-title")) $("agents-steer-title").textContent = `Steer ${agent.task_id} (${agent.stage_title || agent.stage || ""})`;
-  if ($("agents-steer-task-id")) $("agents-steer-task-id").value = String(agent.task_id || "");
-  if ($("agents-steer-status")) $("agents-steer-status").textContent = "";
-  $("agents-steer-whisper-msg")?.focus();
-}
-
-function buildWhisperForm(agent, ctx) {
-  const form = mk("form", "trace-whisper-form");
-  const pauseBtn = mk("button", "btn btn-warn", "Pause");
-  pauseBtn.type = "button";
-  const resumeBtn = mk("button", "btn btn-ok", "Resume");
-  resumeBtn.type = "button";
-  const input = document.createElement("input");
-  Object.assign(input, { type: "text", name: "message", required: true, placeholder: `Whisper directly to ${agent.task_id}...` });
-  input.setAttribute("aria-label", `Whisper to ${agent.task_id}`);
-  const btn = mk("button", "btn", "Whisper");
-  btn.type = "submit";
-  const status = mk("span", "muted t-xs", "");
-  pauseBtn.addEventListener("click", () => void sendSteerAction("/api/steer/pause", { task_id: agent.task_id, reason: "Operator pause from Agents" }, status, ctx));
-  resumeBtn.addEventListener("click", () => void sendSteerAction("/api/steer/resume", { task_id: agent.task_id, reason: "Operator resume from Agents" }, status, ctx));
-  form.append(pauseBtn, resumeBtn, input, btn, status);
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const message = input.value.trim();
-    if (!message) return;
-    if (await sendSteerAction("/api/steer/whisper", { task_id: agent.task_id, message }, status, ctx)) input.value = "";
-  });
-  return form;
-}
-
-function buildDetailRow(agent, ctx) {
-  const tr = mk("tr", "trace-detail-row"), td = mk("td", "trace-detail-cell"), wrap = mk("div", "trace-detail-grid");
-  td.colSpan = 9;
-  const atts = Array.isArray(agent.attempts) ? agent.attempts : [];
-  if (atts.length) {
-    const list = mk("div", "attempt-list");
-    atts.forEach((a) => list.append(buildAttemptCard(a)));
-    wrap.append(list);
-  } else wrap.append(mk("p", "muted", "No attempts executed yet for this task."));
-  const sub = mk("div", "trace-subcols"), evBox = mk("div", "panel"), evList = mk("div", "pill-row");
-  evBox.append(mk("h4", "", `Linked Evidence (${(agent.evidence || []).length})`));
-  (agent.evidence || []).forEach((e) => {
-    const b = mk("button", "btn btn-ghost mono", `${String(e.sha256_hex || "").slice(0, 12)} (${e.byte_length || 0}B)`);
-    b.type = "button";
-    b.addEventListener("click", () => void openEvidencePreview(e.sha256_hex));
-    evList.append(b);
-  });
-  if (!evList.children.length) evList.append(mk("span", "muted t-xs", "No task-linked evidence."));
-  evBox.append(evList);
-  const logBox = mk("div", "panel"), events = agent.outbox_events || [], whispers = agent.whispers || [], ul = document.createElement("ul");
-  logBox.append(mk("h4", "", `Events (${events.length}) & Whispers (${whispers.length})`));
-  events.slice(-5).forEach((e) => ul.append(mk("li", "mono t-xs", `#${e.seq} ${e.event_type} (${e.actor || ""})`)));
-  whispers.slice(-5).forEach((w) => ul.append(mk("li", "t-xs", `[${w.kind}] ${w.sender}: ${w.body}`)));
-  if (!ul.children.length) ul.append(mk("li", "muted t-xs", "No recent task events or whispers."));
-  logBox.append(ul);
-  sub.append(evBox, logBox);
-  wrap.append(sub, buildWhisperForm(agent, ctx));
-  td.append(wrap); tr.append(td);
-  return tr;
-}
-
-function renderTable(ctx) {
-  const tbody = $("agents-trace-rows");
-  if (!tbody) return;
-  const visible = filterAgents(ctx.agents, ctx.filters);
-  if ($("agents-count-pill")) $("agents-count-pill").textContent = `${visible.length} of ${ctx.agents.length} agents`;
-  tbody.replaceChildren();
-  if (!visible.length) {
-    const tr = document.createElement("tr"), td = mk("td", "muted", "No agent tasks match the active filters.");
-    td.colSpan = 9; tr.append(td); tbody.append(tr);
+function renderDetail(agent) {
+  const titleEl = $("agents-detail-title"), badgesEl = $("agents-detail-badges"), bodyEl = $("agents-detail-body");
+  const tidInput = $("agents-steer-task-id");
+  if (!bodyEl) return;
+  bodyEl.replaceChildren();
+  if (badgesEl) badgesEl.replaceChildren();
+  if (!agent) {
+    if (titleEl) titleEl.textContent = "Trace Inspector";
+    if (tidInput) tidInput.value = "";
+    bodyEl.append(mk("p", "muted t-sm", "No agent tasks match the active filters."));
     return;
   }
-  for (const ag of visible) {
-    const open = ctx.expanded.has(ag.task_id), tr = mk("tr", "trace-row"), b = ag.budget || {};
-    Object.assign(tr.dataset, { taskId: ag.task_id || "", stage: ag.stage || "", role: ag.role || "", state: ag.state || "", expanded: String(open) });
-    const stageTd = document.createElement("td"), taskTd = document.createElement("td"), roleTd = mk("td", "mono muted", ag.role || "builder"), stateTd = document.createElement("td"), actTd = document.createElement("td");
-    stageTd.append(mk("strong", "", ag.stage_title || ag.stage || ""), mk("span", "muted", ` · ${ag.persona || ""}`));
-    taskTd.append(mk("span", "mono", ag.task_id || ""), mk("span", "muted", ag.title ? ` ${ag.title}` : ""));
-    stateTd.append(statusDot(ag.state));
-    const toggle = mk("button", "btn btn-ghost", open ? "Hide" : "Inspect");
-    toggle.type = "button"; toggle.setAttribute("aria-expanded", String(open));
-    const steerBtn = mk("button", "btn btn-ghost", "Steer");
-    steerBtn.type = "button";
-    steerBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openSteerDrawer(ag); });
-    const onToggle = () => { if (ctx.expanded.has(ag.task_id)) ctx.expanded.delete(ag.task_id); else ctx.expanded.add(ag.task_id); renderTable(ctx); };
-    toggle.addEventListener("click", (ev) => { ev.stopPropagation(); onToggle(); });
-    tr.addEventListener("click", onToggle);
-    actTd.append(toggle, steerBtn);
-    tr.append(
-      stageTd, taskTd, roleTd, stateTd,
-      mk("td", "mono t-num", `${Number(ag.attempt_count || 0)} · ${ag.latest_verdict || "—"}`),
-      mk("td", "mono t-num", `${Number(b.input_tokens || 0).toLocaleString()} / ${Number(b.output_tokens || 0).toLocaleString()}`),
-      mk("td", "mono t-num", String(b.cost_display || "unpriced")),
-      mk("td", "mono t-num", `${formatMs(b.agent_exec_ms)} / ${formatMs(b.human_wait_ms)}`),
-      actTd,
+  const b = agent.budget || {};
+  if (titleEl) titleEl.textContent = `${agent.task_id || ""} — ${agent.stage_title || agent.stage || ""}`;
+  if (tidInput) tidInput.value = String(agent.task_id || "");
+  if (badgesEl) {
+    badgesEl.append(
+      statusDot(agent.state),
+      mk("span", "badge badge-neutral mono t-xs", agent.role || "builder"),
+      mk("span", "badge badge-neutral mono t-xs t-num", String(b.cost_display || "unpriced")),
+      buildVerdictPill(agent.latest_verdict || "pending"),
     );
-    tbody.append(tr);
-    if (open) tbody.append(buildDetailRow(ag, ctx));
   }
+  const deps = Array.isArray(agent.depends_on) ? agent.depends_on : [];
+  if (agent.title || deps.length) {
+    const hdr = mk("div", "ag-section");
+    if (agent.title) hdr.append(mk("div", "t-sm", String(agent.title)));
+    if (deps.length) {
+      const row = mk("div", "pill-row");
+      row.append(mk("span", "muted t-xs", "Depends on:"));
+      for (const d of deps) row.append(mk("span", "badge badge-neutral mono t-xs", String(d)));
+      hdr.append(row);
+    }
+    bodyEl.append(hdr);
+  }
+  bodyEl.append(buildWaterfallSection(agent), buildSandboxStrip(agent), buildSplitEvidenceAndLogs(agent));
+}
+
+function renderMasterDetail(ctx) {
+  const listEl = $("agents-trace-rows");
+  if (!listEl) return;
+  const visible = filterAgents(ctx.agents, ctx.filters);
+  if ($("agents-count-pill")) $("agents-count-pill").textContent = `${visible.length} of ${ctx.agents.length} agents`;
+  if (!visible.some((a) => a.task_id === ctx.selectedTaskId)) {
+    ctx.selectedTaskId = visible.length ? String(visible[0].task_id || "") : "";
+  }
+  listEl.replaceChildren();
+  if (!visible.length) {
+    listEl.append(mk("p", "muted t-xs", "No agent tasks match the active filters."));
+    renderDetail(null);
+    return;
+  }
+  let selectedAgent = visible[0];
+  visible.forEach((ag, idx) => {
+    const selected = ag.task_id === ctx.selectedTaskId;
+    if (selected) selectedAgent = ag;
+    const b = ag.budget || {};
+    const btn = mk("button", "ag-task-item");
+    btn.type = "button";
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(selected));
+    Object.assign(btn.dataset, { taskId: ag.task_id || "", stage: ag.stage || "", role: ag.role || "", state: ag.state || "" });
+    const top = mk("div", "ag-task-top");
+    top.append(mk("strong", "t-sm", `${ag.stage_title || ag.stage || ""} · ${ag.persona || ""}`),
+      mk("span", "badge badge-neutral mono t-xs", ag.role || "builder"));
+    const sub = mk("div", "mono t-xs muted", `${ag.task_id || ""}${ag.title ? ` · ${ag.title}` : ""}`);
+    sub.setAttribute("translate", "no");
+    const meta = mk("div", "ag-task-meta");
+    meta.append(statusDot(ag.state),
+      mk("span", "mono t-xs t-num muted", `${formatMs(b.agent_exec_ms)} / ${formatMs(b.human_wait_ms)}`),
+      buildVerdictPill(ag.latest_verdict || "—"));
+    btn.append(top, sub, meta);
+    const selectThis = () => { ctx.selectedTaskId = ag.task_id; renderMasterDetail(ctx); };
+    btn.addEventListener("click", selectThis);
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); selectThis(); }
+      else if (ev.key === "ArrowDown" && idx + 1 < visible.length) {
+        ev.preventDefault(); ctx.selectedTaskId = visible[idx + 1].task_id; renderMasterDetail(ctx);
+      } else if (ev.key === "ArrowUp" && idx > 0) {
+        ev.preventDefault(); ctx.selectedTaskId = visible[idx - 1].task_id; renderMasterDetail(ctx);
+      }
+    });
+    listEl.append(btn);
+  });
+  renderDetail(selectedAgent);
 }
 
 export function initAgentsPanel() {
@@ -239,7 +322,7 @@ export function initAgentsPanel() {
   const rawRid = (document.body?.dataset?.runId || "").trim();
   const runId = rawRid && rawRid !== "none" ? rawRid : "";
   const ctx = {
-    runId, agents: [], expanded: new Set(), filters: { q: "", role: "", stage: "", state: "" },
+    runId, agents: [], selectedTaskId: "", filters: { q: "", role: "", stage: "", state: "" },
     async refresh() {
       const q = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
       setStatus("Syncing...");
@@ -247,29 +330,28 @@ export function initAgentsPanel() {
         const [trRes, ovRes] = await Promise.all([fetch(`/api/agents/trace${q}`), fetch(`/api/metrics/overview${q}`)]);
         const trData = trRes.ok ? await trRes.json() : null, ovData = ovRes.ok ? await ovRes.json() : null;
         if (trData && Array.isArray(trData.agents)) {
-          ctx.agents = trData.agents; updateSummary(trData.summary, ovData); renderTable(ctx); setStatus("Live");
+          ctx.agents = trData.agents; updateSummary(trData.summary, ovData); renderMasterDetail(ctx); setStatus("Live");
         } else setStatus("Unavailable", true);
       } catch (_) { setStatus("Offline", true); }
     },
   };
   [["agent-filter-input", "q", "input"], ["agent-filter-role", "role", "change"], ["agent-filter-stage", "stage", "change"], ["agent-filter-state", "state", "change"]].forEach(([id, k, ev]) => {
     const el = $(id);
-    if (el) el.addEventListener(ev, () => { ctx.filters[k] = el.value; renderTable(ctx); });
+    if (el) el.addEventListener(ev, () => { ctx.filters[k] = el.value; renderMasterDetail(ctx); });
   });
   $("agents-refresh-btn")?.addEventListener("click", () => void ctx.refresh());
   $("agents-evidence-close")?.addEventListener("click", () => { if ($("agents-evidence-panel")) $("agents-evidence-panel").hidden = true; });
-  $("agents-steer-close")?.addEventListener("click", () => { if ($("agents-steer-drawer")) $("agents-steer-drawer").hidden = true; });
   $("agents-steer-pause")?.addEventListener("click", () => {
-    const tid = $("agents-steer-task-id")?.value || "";
+    const tid = $("agents-steer-task-id")?.value || ctx.selectedTaskId;
     if (tid) void sendSteerAction("/api/steer/pause", { task_id: tid, reason: "Operator pause" }, $("agents-steer-status"), ctx);
   });
   $("agents-steer-resume")?.addEventListener("click", () => {
-    const tid = $("agents-steer-task-id")?.value || "";
+    const tid = $("agents-steer-task-id")?.value || ctx.selectedTaskId;
     if (tid) void sendSteerAction("/api/steer/resume", { task_id: tid, reason: "Operator resume" }, $("agents-steer-status"), ctx);
   });
   $("agents-steer-whisper-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const tid = $("agents-steer-task-id")?.value || "", msgEl = $("agents-steer-whisper-msg");
+    const tid = $("agents-steer-task-id")?.value || ctx.selectedTaskId, msgEl = $("agents-steer-whisper-msg");
     const msg = String(msgEl?.value || "").trim();
     if (!tid || !msg) return;
     if (await sendSteerAction("/api/steer/whisper", { task_id: tid, message: msg }, $("agents-steer-status"), ctx) && msgEl) msgEl.value = "";

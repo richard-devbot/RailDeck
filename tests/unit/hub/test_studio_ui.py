@@ -186,6 +186,7 @@ def test_semantic_mirror_before_2d_svg_and_all_canonical_elements() -> None:
     semantic_idx = html_out.index('id="semantic-studio"')
     svg_idx = html_out.index('id="plot-gate-rail"')
     assert semantic_idx < svg_idx
+    assert semantic_idx < html_out.index("<svg")
     assert 'role="region"' in html_out
     assert 'aria-label="Raildeck Semantic Office Mirror"' in html_out
     assert 'aria-live="polite"' in html_out
@@ -343,7 +344,8 @@ def test_deck_html_parses_cleanly_and_validates_kwargs() -> None:
     tracker = _TagTracker()
     tracker.feed(html_out)
     assert tracker.ids.index("semantic-studio") < tracker.ids.index("plot-gate-rail")
-    assert "blast-radius-radar" in tracker.ids
+    assert "os-blast-radius-row" in tracker.ids
+    assert "blast-radius-radar" not in tracker.ids
     assert "flight-recorder-inspector" in tracker.ids
 
     with pytest.raises(TypeError, match="Missing required"):
@@ -423,8 +425,15 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
         attestations=[],
         has_studio3d=True,
     )
-    # Unified workspace navigation bar + run selector + autonomy pill.
-    nav_paths = ('href="/"', 'href="/studio3d"', 'href="/timeline"', 'href="/arena"', 'href="/pip"')
+    # Unified workspace navigation bar + run selector + autonomy pill (preserving ?run_id=).
+    nav_paths = (
+        'href="/?run_id=run-demo-001"',
+        'href="/studio3d?run_id=run-demo-001"',
+        'href="/timeline?run_id=run-demo-001"',
+        'href="/arena?run_id=run-demo-001"',
+        'href="/pip?run_id=run-demo-001"',
+        'href="/evals?run_id=run-demo-001"',
+    )
     for path in nav_paths:
         assert path in html_out
     assert 'id="run-selector"' in html_out
@@ -463,7 +472,7 @@ def test_phase4_workspace_nav_theme_tabs_shortcuts_and_tooltips() -> None:
     assert 'sc.register("/",' in ui_beh_src
     assert 'sc.register("t",' in ui_beh_src
     assert 'ev.key === "p"' in deck_boot_src
-    assert 'href="/workspace"' in html_out
+    assert 'href="/workspace?run_id=run-demo-001"' in html_out
     assert 'src="/static/live-studio.js"' in html_out
     assert len(html_out.encode("utf-8")) < 60_000
 
@@ -608,7 +617,7 @@ def test_15_desks_8_missions_4_state_locks_density_strip_and_ops_drawer() -> Non
     assert 'id="rdk-os-drawer"' in html_out
 
     # Workspace nav + Ops DoR/Drift drawer + live-studio.js ESM island.
-    assert 'href="/workspace"' in html_out
+    assert 'href="/workspace?run_id=run-demo-001"' in html_out
     assert 'data-endpoint="/api/decisions"' in html_out
     assert 'action="/api/decisions/answer"' in html_out
     assert 'data-endpoint="/api/drift"' in html_out

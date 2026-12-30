@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Required, TypedDict, Unpack
 
 from raildeck.surfaces.hub.ui._chrome import chrome_config_from_projection, render_chrome_page
+from raildeck.surfaces.hub.ui._overview_detail import render_overview_detail_section
 from raildeck.surfaces.hub.ui.charts import render_all_dashboard_plots
 from raildeck.surfaces.hub.ui.radar import (
     format_honest_cost,
@@ -39,17 +40,38 @@ SANDBOX_IFRAME_CSP = (
 )
 DECK_CSS = build_deck_css()
 DECK_JS = build_deck_js()
-_DECK_V11_CSS = "".join(
-    (
-        ".sf{order:99;border:1px dashed var(--b);border-radius:8px;background:var(--c2);",
-        "padding:6px 10px;opacity:.88}.sf[open]{opacity:1;border-style:solid;background:var(--c)}",
-        ".sf summary{cursor:pointer;font:500 11.5px var(--font-mono);color:var(--m);",
-        "list-style:none;display:flex;justify-content:space-between;align-items:center}",
-        ".sf[open] summary{margin-bottom:8px;color:var(--f)}",
-        ".dt-d{margin-top:8px;padding:10px;border:1px solid var(--accent-bd);border-radius:8px;",
-        "background:var(--c2);display:grid;gap:8px}.dt-b{display:grid;gap:6px}",
-    )
-)
+_DECK_V11_CSS = "".join((
+    ".sf{order:99;border:1px dashed var(--b);border-radius:var(--r-md);background:var(--c2);",
+    "padding:6px 10px;opacity:.88}.sf[open]{opacity:1;border-style:solid;background:var(--c)}",
+    ".sf summary{cursor:pointer;font:500 11.5px var(--font-mono);color:var(--m);list-style:none;",
+    "display:flex;justify-content:space-between;align-items:center}.sf[open] summary{",
+    "margin-bottom:8px;color:var(--f)}.dt-d{margin-top:8px;padding:10px;",
+    "border:1px solid var(--accent-bd);border-radius:var(--r-md);background:var(--c2);",
+    "display:grid;gap:8px}.dt-b,.rdk-ledger-head{display:grid;gap:4px}",
+    ".rdk-kpi-lbl{text-transform:uppercase;letter-spacing:.05em;font-weight:600}",
+    "strong.rdk-kpi-val{font:600 clamp(18px,1.5vw,22px)/1.15 var(--font-mono);",
+    "letter-spacing:-.025em}strong.kpi-ok{color:var(--ok)}strong.kpi-warn{color:var(--wn)}",
+    "strong.kpi-crit{color:var(--cr)}.rdk-plot-card{display:flex;flex-direction:column;gap:8px}",
+    ".rdk-plot-card>[data-svg-wrap]{flex:1;display:flex;align-items:center}",
+    ".rdk-plot-legend{gap:12px;padding:0 2px 2px;font-weight:500}.rdk-lg-sw{width:7px;height:7px;",
+    "border-radius:999px}.rdk-sparse-strip{flex:1;display:flex;flex-direction:column;",
+    "justify-content:center;gap:6px;padding:16px 18px;border:1px dashed var(--line-default);",
+    "border-radius:var(--r-md);background:var(--c2);min-height:110px}.rdk-sparse-head{",
+    "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px}",
+    ".pl-ef{fill:var(--c2);stroke:var(--line-default);stroke-dasharray:4 4;",
+    "vector-effect:non-scaling-stroke}.pl-et{fill:var(--f2);font:500 11.5px var(--font-sans);",
+    "text-anchor:middle}.pl-es{fill:var(--m);font-size:10px;text-anchor:middle}",
+    ".rs-r,.gm-d{fill:var(--c);stroke-width:1.4;transition:stroke var(--t-ui),fill var(--t-ui)}",
+    ".rail-stage-node:hover .rs-r,.gate-milestone:hover .gm-d{fill:var(--c2)}",
+    ".rs-n{fill:var(--f);font:600 9.5px var(--font-mono);text-anchor:middle}",
+    ".rs-l{fill:var(--m);font:500 8.8px var(--font-sans);text-anchor:middle}",
+    ".gm-t{stroke-width:1.1;stroke-dasharray:2 2;opacity:.65;vector-effect:non-scaling-stroke}",
+    ".gm-l{font:600 9.5px var(--font-mono)}.d-ok{background:var(--ok)}.d-cy{background:var(--cy)}",
+    ".d-wn{background:var(--wn)}.d-cr{background:var(--cr)}.d-m{background:var(--m)}",
+    "#overview-stage-ledger td.num{white-space:nowrap;font-size:11px;color:var(--f2)}",
+    "#overview-stage-ledger .pill{min-height:20px;padding:2px 7px;",
+    "font:600 10.5px var(--font-mono);letter-spacing:.03em}",
+))
 
 
 class DeckRenderParams(TypedDict, total=False):
@@ -70,9 +92,12 @@ _DECK_REQUIRED = ("projection", "runs", "approvals", "attestations")
 _DECK_ALLOWED = frozenset((*_DECK_REQUIRED, "has_studio3d", "csrf_hint"))
 
 
-def _kpi_tile(label: str, val_id: str, val: str, sub: Node) -> Node:
-    return el("article", {"class_": "rdk-kpi-card"}, el("span", {"class_": "muted t-xs"}, label),
-              el("strong", {"id": val_id, "class_": "t-lg mono"}, val), sub)
+def _kpi_tile(label: str, metric: tuple[str, str, str], sub: Node) -> Node:
+    val_id, val, tone = metric
+    val_cls = f"rdk-kpi-val mono {tone}".strip()
+    return el("article", {"class_": "rdk-kpi-card"},
+              el("span", {"class_": "rdk-kpi-lbl muted t-xs"}, label),
+              el("strong", {"id": val_id, "class_": val_cls}, val), sub)
 
 
 def _exec_kpi_strip(projection: Mapping[str, Any], attestations: list[dict[str, Any]]) -> Node:
@@ -96,13 +121,17 @@ def _exec_kpi_strip(projection: Mapping[str, Any], attestations: list[dict[str, 
     s2 = el("span", {"id": "kpi-spend-sub", "class_": "muted t-xs"}, spend_sub)
     s3 = el("a", {"id": "kpi-gov-sub", "href": "/inbox", "class_": "t-xs"}, "Approvals & Alerts →")
     s4 = el("a", {"id": "kpi-trust-sub", "href": "/audit", "class_": "t-xs"}, "Evidence & Audit →")
+    t_pipe = "kpi-ok" if desks and done_n == len(desks) else ""
+    t_gov = "kpi-warn" if (gate_n > 0 or open_dor > 0) else ""
+    t_trust = "kpi-crit" if drift_n > 0 else ("kpi-ok" if ver_n > 0 else "")
+    gov_v, trust_v = f"{gate_n} gates · {open_dor} DoR", f"{ver_n} DSSE · {drift_n} drift"
     sec_a = {"id": "exec-kpi-strip", "class_": "rdk-kpi-grid", "aria-label": "Executive KPIs"}
     return el(
         "section", sec_a,
-        _kpi_tile("Pipeline Completion", "kpi-pipeline-val", f"{pct:.0f}%", s1),
-        _kpi_tile("Tokens & Honest Spend", "kpi-spend-val", format_honest_cost(budget), s2),
-        _kpi_tile("Pending Gates & DoR", "kpi-gov-val", f"{gate_n} gates · {open_dor} DoR", s3),
-        _kpi_tile("Trust & Attestations", "kpi-trust-val", f"{ver_n} DSSE · {drift_n} drift", s4),
+        _kpi_tile("Pipeline Completion", ("kpi-pipeline-val", f"{pct:.0f}%", t_pipe), s1),
+        _kpi_tile("Tokens & Honest Spend", ("kpi-spend-val", format_honest_cost(budget), ""), s2),
+        _kpi_tile("Pending Gates & DoR", ("kpi-gov-val", gov_v, t_gov), s3),
+        _kpi_tile("Trust & Attestations", ("kpi-trust-val", trust_v, t_trust), s4),
     )
 
 
@@ -199,10 +228,8 @@ def _quick_studio_section(
              left, actions)
     if has_studio3d:
         return bar
-    m_chips = [
-        el("span", {"class_": "pill pill-tier t-xs", "data-mission": m.mission_id}, m.title)
-        for m in MISSION_META_8
-    ]
+    m_chips = [el("span", {"class_": "pill pill-tier t-xs", "data-mission": m.mission_id}, m.title)
+               for m in MISSION_META_8]
     preview = el(
         "details", {"id": "studio-2d-toggle", "class_": "sf"},
         el("summary", None, "8 Delivery Missions · Spatial Overview",
@@ -214,8 +241,7 @@ def _quick_studio_section(
 
 def _compact_trace_drawer() -> Node:
     head = el(
-        "div", {"class_": "panel-head"},
-        el("strong", {"id": "desk-trace-title"}, "Stage Trace"),
+        "div", {"class_": "panel-head"}, el("strong", {"id": "desk-trace-title"}, "Stage Trace"),
         el("span", {"id": "desk-trace-badge", "class_": "pill mono"}, "Select stage"),
         el("a", {"href": "/agents", "class_": "btn btn-ghost"}, "Fleet →"),
         el("button", {"type": "button", "id": "desk-trace-close", "class_": "btn btn-ghost"}, "×"),
@@ -226,16 +252,12 @@ def _compact_trace_drawer() -> Node:
 
 
 def _unpack_deck_params(kwargs: Mapping[str, Any]) -> _DeckArgs:
-    unknown = set(kwargs) - _DECK_ALLOWED
-    if unknown:
+    if unknown := set(kwargs) - _DECK_ALLOWED:
         raise TypeError(f"Unexpected keyword argument(s): {', '.join(sorted(unknown))}")
-    missing = [k for k in _DECK_REQUIRED if k not in kwargs]
-    if missing:
+    if missing := [k for k in _DECK_REQUIRED if k not in kwargs]:
         raise TypeError(f"Missing required keyword argument(s): {', '.join(missing)}")
-    return (
-        kwargs["projection"], kwargs["runs"], kwargs["approvals"], kwargs["attestations"],
-        bool(kwargs.get("has_studio3d", False)), str(kwargs.get("csrf_hint", "")),
-    )
+    return (kwargs["projection"], kwargs["runs"], kwargs["approvals"], kwargs["attestations"],
+            bool(kwargs.get("has_studio3d", False)), str(kwargs.get("csrf_hint", "")))
 
 
 def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
@@ -244,7 +266,6 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
     connected = bool(projection.get("connected", True))
     run_id = str(projection.get("run_id", ""))
     os_summary = _fallback_os_summary(projection, approvals)
-
     # Semantic DOM Mirror stays BEFORE the first <svg> in DOM for accessibility, folded visually.
     sum_node = el("summary", None, "Accessible Office Table (Semantic Mirror)",
                   el("span", {"class_": "muted mono t-xs"}, run_id or "none"))
@@ -252,30 +273,27 @@ def render_deck_html(**kwargs: Unpack[DeckRenderParams]) -> str:
         "details", {"id": "semantic-mirror-fold", "class_": "sf"},
         sum_node, render_semantic_mirror(projection, approvals, include_controls=False),
     )
-    kpis = _exec_kpi_strip(projection, attestations)
-    plots = RawSvg(render_all_dashboard_plots(os_summary, projection))
-    quick_studio = _quick_studio_section(projection, approvals, has_studio3d)
-    trace_drawer = _compact_trace_drawer()
     cfg = chrome_config_from_projection(
-        "/", f"Overview — {run_id}" if run_id else "Overview", projection,
+        "/", "Overview", projection,
         extra={
             "runs": runs, "has_studio3d": has_studio3d, "csrf_hint": csrf_hint,
             "os_summary": os_summary, "approvals": approvals, "attestations": attestations,
             "extra_scripts": (
-                "/static/deck-boot.js",
-                "/static/live-studio.js",
-                "/static/charts-live.js",
+                "/static/deck-boot.js", "/static/live-studio.js", "/static/charts-live.js",
             ),
-            "extra_css": _DECK_V11_CSS,
-            "include_deck_js": False,
+            "extra_css": _DECK_V11_CSS, "include_deck_js": False,
             "inline_boot_json": {
-                "run_id": run_id,
+                "run_id": run_id, "connected": connected,
                 "last_outbox_seq": int(projection.get("last_outbox_seq", 0) or 0),
-                "connected": connected,
             },
         },
     )
-    return render_chrome_page(cfg, semantic_fold, kpis, plots, quick_studio, trace_drawer)
+    return render_chrome_page(
+        cfg, semantic_fold, _exec_kpi_strip(projection, attestations),
+        RawSvg(render_all_dashboard_plots(os_summary, projection)),
+        render_overview_detail_section(projection, attestations, os_summary=os_summary),
+        _quick_studio_section(projection, approvals, has_studio3d), _compact_trace_drawer(),
+    )
 
 
 def _sandbox_preview_frame(title: str, preview_text: str) -> Node:
@@ -298,8 +316,9 @@ def _office_mini_body(projection: Mapping[str, Any], safe_hub: str) -> list[Node
         render_blast_radius_radar(projection, compact=True),
     ]
     if safe_hub:
-        attrs = {"href": safe_hub, "class_": "btn", "rel": "noopener noreferrer"}
-        nodes.append(el("p", {"class_": "action-row"}, el("a", attrs, "Open Full Raildeck Deck")))
+        nodes.append(el("p", {"class_": "action-row"}, el("a", {
+            "href": safe_hub, "class_": "btn", "rel": "noopener noreferrer",
+        }, "Open Full Raildeck Deck")))
     return nodes
 
 
@@ -308,14 +327,13 @@ def _gate_review_body(
 ) -> list[Node]:
     g = gate if isinstance(gate, Mapping) else {}
     gate_id = str(g.get("gate_id") or "G2")
-    link_a = {"href": safe_hub, "class_": "btn btn-ok", "rel": "noopener noreferrer"}
-    review_link = el("a", link_a, "Review & Decide in Hub") if safe_hub else None
+    review_link = el("a", {
+        "href": safe_hub, "class_": "btn btn-ok", "rel": "noopener noreferrer",
+    }, "Review & Decide in Hub") if safe_hub else None
     preview = str(g.get("artifact_preview") or "")
     p_node = _sandbox_preview_frame(f"Artifact Preview {gate_id}", preview) if preview else None
-    card_a = {
-        "id": "gate-review-card", "class_": "panel",
-        "aria-label": "Gate Review", "data-gate-id": gate_id,
-    }
+    card_a = {"id": "gate-review-card", "class_": "panel",
+              "aria-label": "Gate Review", "data-gate-id": gate_id}
     head = el("div", {"class_": "panel-head"}, el("h2", None, f"Gate Review: {gate_id}"),
               el("span", {"class_": "pill pill-warn"}, "Human Approval Required"))
     meta = el(
@@ -350,11 +368,8 @@ def render_mcp_app_card(
         raise ValueError(f"Unsupported MCP App card kind: {kind!r}")
     connected = bool(projection.get("connected", True))
     safe_hub = safe_url(hub_url)
-    body_nodes = (
-        _office_mini_body(projection, safe_hub)
-        if kind == "office-mini"
-        else _gate_review_body(projection, gate, safe_hub)
-    )
+    body_nodes = (_office_mini_body(projection, safe_hub) if kind == "office-mini"
+                  else _gate_review_body(projection, gate, safe_hub))
     head = el(
         "head", None,
         el("meta", {"charset": "utf-8"}),

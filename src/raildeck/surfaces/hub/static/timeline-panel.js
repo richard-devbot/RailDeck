@@ -3,6 +3,23 @@ import { getAuthHeaders } from "/static/ui-behaviors.js";
 
 const TOKEN_KEY = "rdk_approve_token";
 
+function appendColoredDiff(pre, unifiedDiff) {
+  const lines = String(unifiedDiff || "").split(/\r?\n/);
+  if (!lines.length || (lines.length === 1 && !lines[0])) {
+    pre.textContent = "";
+    return;
+  }
+  lines.forEach((ln) => {
+    const span = document.createElement("span");
+    if (ln.startsWith("@@")) span.className = "diff-line diff-hunk";
+    else if (ln.startsWith("+") && !ln.startsWith("+++")) span.className = "diff-line diff-add";
+    else if (ln.startsWith("-") && !ln.startsWith("---")) span.className = "diff-line diff-del";
+    else span.className = "diff-line";
+    span.textContent = ln;
+    pre.appendChild(span);
+  });
+}
+
 export function initTimelinePanel() {
   const bootEl = document.getElementById("rdk-timeline-boot");
   if (!bootEl || window.__rdkTimelineWired) return;
@@ -10,6 +27,7 @@ export function initTimelinePanel() {
   let boot = {};
   try { boot = JSON.parse(bootEl.textContent || "{}"); } catch (_) {}
   const nodes = Array.isArray(boot.checkpoints) ? boot.checkpoints : [];
+  if (!nodes.length) return;
   const rawRid = String(boot.run_id || "").trim();
   const runId = rawRid && rawRid !== "none" ? rawRid : "";
   const bootCsrf = String(boot.csrf_hint || "");
@@ -45,12 +63,20 @@ export function initTimelinePanel() {
       pill.className = insp.verified ? "pill pill-ok" : "pill pill-critical";
       pill.textContent = insp.verified ? "SHA-256 Verified" : "Integrity Mismatch";
       const dig = document.createElement("span");
-      dig.className = "pill mono";
+      dig.className = "pill mono truncate";
       dig.textContent = String(n.tree_digest || "");
+      const copyBtn = n.tree_digest ? document.createElement("button") : null;
+      if (copyBtn) {
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-ghost rdk-copy-btn";
+        copyBtn.dataset.copyText = String(n.tree_digest);
+        copyBtn.textContent = "Copy SHA";
+      }
       const st = document.createElement("span");
       st.className = "pill pill-tier";
       st.textContent = String(n.strategy || "");
-      metaEl.append(pill, dig, st);
+      if (copyBtn) metaEl.append(pill, dig, copyBtn, st);
+      else metaEl.append(pill, dig, st);
     }
     if (filesEl) {
       filesEl.textContent = "";
@@ -85,7 +111,7 @@ export function initTimelinePanel() {
         top.append(nm, b);
         const pre = document.createElement("pre");
         pre.className = "diff-block mono";
-        pre.textContent = String(d.unified_diff || "");
+        appendColoredDiff(pre, d.unified_diff || "");
         art.append(top, pre);
         diffsEl.appendChild(art);
       });
@@ -97,13 +123,18 @@ export function initTimelinePanel() {
     if (!node) return;
     if (scrubber) scrubber.value = String(idx);
     document.querySelectorAll(".step-chip").forEach((btn) => {
-      btn.dataset.selected = btn.dataset.stepIndex === String(idx) ? "true" : "false";
+      const sel = btn.dataset.stepIndex === String(idx);
+      btn.dataset.selected = sel ? "true" : "false";
+      btn.setAttribute("aria-pressed", sel ? "true" : "false");
     });
     const q = runId
       ? `run_id=${encodeURIComponent(runId)}&checkpoint_id=${encodeURIComponent(String(node.checkpoint_id || ""))}`
       : `checkpoint_id=${encodeURIComponent(String(node.checkpoint_id || ""))}`;
-    const r = await fetch(`/api/timeline?${q}`, { headers: authHeaders() });
-    if (!r.ok) return;
+    const r = await fetch(`/api/timeline?${q}`, { headers: authHeaders() }).catch(() => null);
+    if (!r?.ok) {
+      if (readout) readout.textContent = `Timeline fetch error (${r?.status || "network"})`;
+      return;
+    }
     const data = await r.json().catch(() => null);
     if (data && data.selected) renderDetails(data.selected);
   }

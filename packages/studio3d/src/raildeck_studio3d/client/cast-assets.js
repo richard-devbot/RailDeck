@@ -223,6 +223,7 @@ export async function loadStudioCast(manifest = null, onProgress = null) {
   const slots = Object.entries(STUDIO_CAST_MANIFEST);
   const total = slots.length;
   const cast = {};
+  const errors = [];
   let loaded = 0;
 
   const isAvailable = (slot) => {
@@ -247,14 +248,16 @@ export async function loadStudioCast(manifest = null, onProgress = null) {
         cast.workerDesk = desk;
       }
       loaded += 1;
-      onProgress?.({ loaded, total, cast, slot });
-    } catch {
+      onProgress?.({ loaded, total, cast, errors: [...errors], slot });
+    } catch (err) {
       cast[slot] = null;
+      errors.push({ slot, url, message: String(err?.message || err || 'GLB load failed') });
+      onProgress?.({ loaded, total, cast, errors: [...errors], slot });
     }
   }));
 
   cachedTemplates = cast;
-  onProgress?.({ loaded, total, cast, done: true });
+  onProgress?.({ loaded, total, cast, errors: [...errors], done: true });
   return loaded > 0 ? cast : null;
 }
 

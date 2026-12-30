@@ -18,7 +18,10 @@ from raildeck.surfaces.hub.routes import (
     html_response,
     json_response,
 )
+from raildeck.surfaces.hub.routes.sandbox import hydrate_arena_race_sandbox
 from raildeck.surfaces.hub.ui.arena_view import render_arena_html
+
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _state_dir(hub: Any) -> Path:
@@ -28,7 +31,7 @@ def _state_dir(hub: Any) -> Path:
 def _route_arena_html(hub: Any, req: HttpRequest) -> HttpResponse:
     session = hub.auth.verify_request_session(req.headers)
     csrf_hint = "" if session is None else str(session.csrf_token)
-    races = load_arena_races(_state_dir(hub))
+    races = [hydrate_arena_race_sandbox(hub, r) for r in load_arena_races(_state_dir(hub))]
     return html_response(
         render_arena_html(races, csrf_hint=csrf_hint),
         headers=STRICT_HTML_SECURITY_HEADERS,
@@ -40,10 +43,12 @@ def _route_arena_api(hub: Any, req: HttpRequest) -> HttpResponse:
     if arena_id is not None:
         race = load_arena_race(_state_dir(hub), arena_id)
         if race is None:
-            return json_response({"error": f"Arena race not found: {arena_id}"}, status=404)
-        return json_response({"race": race})
-    races = load_arena_races(_state_dir(hub))
-    return json_response({"races": races, "count": len(races)})
+            return json_response(
+                {"error": f"Arena race not found: {arena_id}"}, status=404, headers=_NO_STORE
+            )
+        return json_response({"race": hydrate_arena_race_sandbox(hub, race)}, headers=_NO_STORE)
+    races = [hydrate_arena_race_sandbox(hub, r) for r in load_arena_races(_state_dir(hub))]
+    return json_response({"races": races, "count": len(races)}, headers=_NO_STORE)
 
 
 def _route_arena_promote(hub: Any, req: HttpRequest) -> HttpResponse:

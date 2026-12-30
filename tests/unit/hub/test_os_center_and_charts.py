@@ -502,7 +502,7 @@ def test_four_pure_svg_plots_and_unpriced_honesty() -> None:
         ],
     }
     svg4 = render_run_progress_rail_svg(gate_rail)
-    assert 'viewBox="0 0 960 68"' in svg4
+    assert 'viewBox="0 0 960 88"' in svg4
     assert 'id="humans-at-gates"' in svg4
     assert 'data-task-id="t-code"' in svg4
     for meta in STAGE_META_15:
@@ -614,7 +614,9 @@ def test_os_drawer_html_invariants_and_xss_escaping() -> None:
     assert 'data-ack-message="m-1"' in drawer
     assert 'data-skill-approve="ws-1"' in drawer and 'data-skill-reject="ws-1"' in drawer
     assert 'id="drift-panel"' in drawer and 'id="drift-badge"' in drawer
-    assert 'id="blast-radius-radar"' in drawer
+    assert 'id="os-blast-radius-row"' in drawer
+    assert 'id="blast-radius-radar"' not in drawer
+    assert 'id="os-sandbox-posture-row"' in drawer
     assert 'data-test-notifications="true"' in drawer
     assert 'id="flight-recorder-inspector"' in drawer and "Verified DSSE" in drawer
     for ch in ("slack", "teams", "discord", "telegram", "whatsapp", "email"):
@@ -623,3 +625,120 @@ def test_os_drawer_html_invariants_and_xss_escaping() -> None:
     assert "<script>" not in drawer and "&lt;script&gt;" in drawer
     assert "onclick=" not in drawer.lower() and "@keyframes" not in drawer
     assert "localStorage" not in drawer and "window.prompt" not in drawer
+
+
+def test_phase3a_int_ticks_dedup_waterfall_and_sparse_overview_strips() -> None:
+    from raildeck.surfaces.hub.ui._chart_utils import _int_ticks, x_tick_anchor
+
+    assert _int_ticks(0) == [0, 1]
+    assert _int_ticks(1) == [0, 1]
+    assert _int_ticks(2) == [0, 1, 2]
+    for peak in (1, 2, 3, 4, 5, 7, 10, 33, 100, 1500, 42000):
+        ticks = _int_ticks(peak)
+        assert ticks[0] == 0 and ticks[-1] == peak
+        assert len(ticks) == len(set(ticks)), f"Duplicate ticks for peak={peak}: {ticks}"
+        assert ticks == sorted(ticks)
+
+    tx, anchor = x_tick_anchor(3, 4, 535.0, (38.0, 560))
+    assert anchor == "end" and tx <= 552.0
+
+    # Peak=1 validation trend must never emit duplicate 1, 1, 0, 0 ticks.
+    svg_p1 = render_validation_trend_svg({
+        "stages": [{"stage_id": "07-code", "first_pass": 1}],
+        "first_pass_rate_pct": 100.0, "total_retries": 0, "total_blocks": 0,
+    })
+    assert svg_p1.count(">0<") == 1 and svg_p1.count(">1<") == 1
+
+    # Horizontal Stage Velocity Waterfall layout.
+    vel_svg = render_stage_velocity_svg([
+        {"stage_id": "04-planning", "agent_exec_ms": 100, "human_wait_ms": 50},
+        {"stage_id": "07-code", "agent_exec_ms": 200, "human_wait_ms": 0},
+    ])
+    assert 'data-layout="horizontal-waterfall"' in vel_svg
+
+    # Sparse N=1 / 0-token run renders compact strips instead of giant empty SVGs.
+    sparse_html = render_all_dashboard_plots(
+        {
+            "charts": {
+                "stage_velocity": [
+                    {"stage_id": "12-security-threat-model", "agent_exec_ms": 106,
+                     "human_wait_ms": 0},
+                ],
+                "token_burn": {"points": [], "total_tokens": 0, "unpriced_count": 1},
+                "validation_trend": {
+                    "stages": [{"stage_id": "12-security-threat-model", "first_pass": 1}],
+                    "first_pass_rate_pct": 100.0,
+                },
+            }
+        },
+        {"desks": [], "pending_approvals": []},
+    )
+    assert 'id="sparse-stage-velocity"' in sparse_html
+    assert 'id="sparse-token-burn"' in sparse_html
+    assert 'id="sparse-validation-trend"' in sparse_html
+
+
+def test_phase3a_evals_spend_timeline_and_arena_visual_invariants() -> None:
+    from raildeck.surfaces.hub.ui.arena_view import render_arena_html
+    from raildeck.surfaces.hub.ui.eval_charts import (
+        render_eval_error_cost_svg,
+        render_eval_trend_svg,
+    )
+    from raildeck.surfaces.hub.ui.evals_view import render_evals_html
+    from raildeck.surfaces.hub.ui.ops_view import render_ops_html
+    from raildeck.surfaces.hub.ui.timeline import render_timeline_html
+
+    runs_2 = [
+        {"eval_run_id": "eval-a1b2c3d4", "dataset_name": "d", "model": "m",
+         "pass_rate": 0.5, "p50_ms": 10, "p95_ms": 20, "p99_ms": 30,
+         "infra_error_trials": 0, "capability_error_trials": 1, "unpriced_trials": 1},
+        {"eval_run_id": "eval-b436d45f", "dataset_name": "d", "model": "m",
+         "pass_rate": 0.9, "p50_ms": 12, "p95_ms": 24, "p99_ms": 36,
+         "infra_error_trials": 1, "capability_error_trials": 0, "unpriced_trials": 1},
+    ]
+    trend_svg = render_eval_trend_svg(runs_2)
+    assert 'text-anchor="end"' in trend_svg and "b436d45f" in trend_svg
+    err_svg = render_eval_error_cost_svg(runs_2)
+    assert "Infra Error" in err_svg and "Capability Fail" in err_svg
+    assert "Unpriced Cost Marker" in err_svg
+    assert err_svg.count(">0<") == 1 and err_svg.count(">1<") == 1
+
+    proj: dict[str, Any] = {"run_id": "r1", "connected": True, "desks": [], "budget": {}}
+    ev0 = render_evals_html(proj, data={"eval_runs": []})
+    assert 'id="evals-empty-state"' in ev0
+    assert (
+        'id="evals-kpi-grid" class="rdk-kpi-grid" aria-label="Eval Metrics Summary" hidden'
+        in ev0
+    )
+    ev1 = render_evals_html(proj, data={"eval_runs": runs_2[:1]})
+    assert 'id="evals-single-scorecard"' in ev1
+    assert 'id="evals-kpi-cost-sub"' in ev1
+
+    ops_html = render_ops_html(
+        proj,
+        data={"spend_by_stage": [{"stage": "07-code", "input_tokens": 500, "output_tokens": 120}]},
+    )
+    assert "rdk-channel-strip" in ops_html
+    assert "otel-signals-3" in ops_html
+    assert "otel-workbench-two" in ops_html
+    assert "rdk-inline-bar" in ops_html
+
+    tl_empty = render_timeline_html("r1", [])
+    assert 'id="timeline-empty-state"' in tl_empty
+    assert 'id="timeline-inspector-panel"' not in tl_empty
+    assert 'id="timeline-fork-panel"' not in tl_empty
+
+    arena_html = render_arena_html([
+        {
+            "arena_id": "a1", "run_id": "r1", "winner_id": "c1",
+            "contenders": [{
+                "contender_id": "c1", "label": "A", "status": "promoted",
+                "test_verdict": "pass",
+                "mutation": {"killed": 9, "total_mutants": 10, "score_ratio": 0.9,
+                             "threshold": 0.8, "passed": True},
+            }],
+        }
+    ])
+    assert 'class="mut-threshold"' in arena_html
+    assert 'data-threshold-pct="80.0"' in arena_html
+

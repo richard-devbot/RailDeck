@@ -23,6 +23,7 @@ from raildeck.runtime.workspace import (
     read_workspace_file,
     resolve_workspace_path,
 )
+from raildeck.surfaces.hub.projection import resolve_latest_run_id
 from raildeck.surfaces.hub.routes import (
     STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
@@ -31,6 +32,7 @@ from raildeck.surfaces.hub.routes import (
     html_response,
     json_response,
 )
+from raildeck.surfaces.hub.routes.guard import summarize_head_guard
 from raildeck.surfaces.hub.ui.workspace_view import render_workspace_html
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -39,8 +41,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 def _resolve_run_id(hub: Any, requested: str | None) -> str:
     if requested and requested.strip():
         return requested.strip()
-    row = hub.db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC LIMIT 1")
-    return str(row["run_id"]) if row is not None else ""
+    return resolve_latest_run_id(hub.db) or ""
 
 
 def _review_store(hub: Any) -> WorkspaceReviewStore:
@@ -80,6 +81,7 @@ async def _route_workspace_tree(hub: Any, req: HttpRequest) -> HttpResponse:
         "root": root.name,
         "git": status.to_dict(),
         "commits": [c.to_dict() for c in commits],
+        "head_guard": summarize_head_guard(hub),
     }
     return json_response(payload, headers=_NO_STORE)
 

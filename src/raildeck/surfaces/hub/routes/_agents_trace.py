@@ -12,6 +12,7 @@ from raildeck.governance.secrets import SecretRedactor
 from raildeck.kernel.db import KernelDatabase, db_to_decimal
 from raildeck.surfaces.hub.projection import resolve_latest_run_id
 from raildeck.surfaces.hub.routes import HttpRequest, HttpResponse, json_response
+from raildeck.surfaces.hub.routes.sandbox import load_task_sandbox_executions
 from raildeck.surfaces.hub.ui.stage_meta import resolve_stage_info
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -126,9 +127,11 @@ def _task_events_and_whispers(
 
 def _build_trace_item(
     db: KernelDatabase, tr: sqlite3.Row,
-    ev_by_task: dict[str, list[dict[str, Any]]], redactor: SecretRedactor,
+    ev_by_task: dict[str, list[dict[str, Any]]],
+    sb_by_task: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     tid, rid = str(tr["task_id"]), str(tr["run_id"])
+    redactor = SecretRedactor()
     atts = [_attempt_dict(a) for a in db.query_all(
         "SELECT * FROM attempts WHERE task_id = ? ORDER BY started_at ASC, rowid ASC", (tid,)
     )]
@@ -146,6 +149,7 @@ def _build_trace_item(
         "updated_at": str(tr["updated_at"]), "attempts": atts, "attempt_count": len(atts),
         "latest_verdict": atts[-1]["verdict"] if atts else None, "budget": _agg_budget(buds),
         "outbox_events": events, "whispers": whispers, "evidence": ev_by_task.get(tid, []),
+        "sandbox_executions": sb_by_task.get(tid, []),
     }
 
 
@@ -194,9 +198,9 @@ def _route_agents_trace(hub: Any, req: HttpRequest) -> HttpResponse:
         params.append(rl_f)
     sql = f"SELECT * FROM tasks WHERE {' AND '.join(clauses)} ORDER BY created_at ASC, task_id ASC"
     ev_by_task, run_ev = _load_task_evidence(hub.db, run_id)
-    redactor = SecretRedactor()
+    sb_by_task = load_task_sandbox_executions(hub, run_id)
     agents = [
-        _build_trace_item(hub.db, r, ev_by_task, redactor)
+        _build_trace_item(hub.db, r, ev_by_task, sb_by_task)
         for r in hub.db.query_all(sql, tuple(params))
     ]
     return json_response({

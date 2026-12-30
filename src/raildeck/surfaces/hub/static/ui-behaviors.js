@@ -1,11 +1,24 @@
 // Zero-Node vanilla ESM behaviors distilled from Apache-2.0 @ui-sdk/core patterns:
-// Cmd+K palette, Escape/outside-click overlay dismiss + focus recovery, shortcuts, roving tabs.
+// Cmd+K palette, Escape/outside-click overlay dismiss + focus recovery, shortcuts, roving tabs,
+// cross-tab localStorage theme sync, click-to-copy, mobile rail drawer & connection watch.
 const THEME_KEY = "rdk_theme";
 const APPROVE_KEY = "rdk_approve_token";
 const overlayStack = [];
 
 function isTypingTarget(el) {
   return Boolean(el instanceof Element && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable));
+}
+
+export function activeRunId() {
+  const sp = new URLSearchParams(window.location.search).get("run_id");
+  const raw = (sp || document.body?.dataset?.runId || "").trim();
+  return raw && raw !== "none" ? raw : "";
+}
+
+export function withRunQuery(href, runId = activeRunId()) {
+  if (!href || !runId || runId === "none" || href.includes("run_id=")) return href;
+  const sep = href.includes("?") ? "&" : "?";
+  return `${href}${sep}run_id=${encodeURIComponent(runId)}`;
 }
 
 export function getAuthHeaders() {
@@ -19,11 +32,22 @@ export function getAuthHeaders() {
   return headers;
 }
 
-export function setTheme(mode) {
+function readStoredTheme() {
+  try {
+    const val = localStorage.getItem(THEME_KEY) || sessionStorage.getItem(THEME_KEY);
+    if (val === "light" || val === "dark") return val;
+  } catch (_) {}
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+export function setTheme(mode, { persist = true } = {}) {
   const light = mode === "light";
   const next = light ? "light" : "dark";
   document.documentElement.dataset.theme = next;
-  try { sessionStorage.setItem(THEME_KEY, next); } catch (_) {}
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    try { sessionStorage.setItem(THEME_KEY, next); } catch (_) {}
+  }
   const btn = document.getElementById("theme-toggle");
   if (btn) {
     btn.textContent = light ? "Dark" : "Light";
@@ -131,7 +155,9 @@ export function wireTabs(tablistEl, options = {}) {
   if (!tablistEl) return () => {};
   const tabs = Array.from(tablistEl.querySelectorAll('[role="tab"]'));
   if (!tabs.length) return () => {};
-  const activate = (target, focusTab) => {
+  const tabKey = (tab) => tab.dataset.tab || tab.getAttribute("aria-controls") || tab.id || "";
+  const syncUrl = options.syncUrl !== false;
+  const activate = (target, focusTab, updateUrl) => {
     for (const tab of tabs) {
       const sel = tab === target;
       tab.setAttribute("aria-selected", String(sel));
@@ -141,12 +167,25 @@ export function wireTabs(tablistEl, options = {}) {
       if (pane) { pane.hidden = !sel; pane.setAttribute("data-ui-state", sel ? "open" : "closed"); }
     }
     if (focusTab) target.focus();
-    if (typeof options.onSelect === "function") options.onSelect(target.dataset.tab || target.id, target);
+    const key = tabKey(target);
+    if (syncUrl && updateUrl && key && typeof window !== "undefined" && window.history?.replaceState) {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set("tab", key);
+        window.history.replaceState(null, "", `${u.pathname}${u.search}${u.hash}`);
+      } catch (_) {}
+    }
+    if (typeof options.onSelect === "function") options.onSelect(key, target);
   };
-  activate(tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0], false);
+  let initial = null;
+  if (syncUrl && typeof window !== "undefined") {
+    const qTab = new URLSearchParams(window.location.search).get("tab") || window.location.hash.replace(/^#/, "");
+    if (qTab) initial = tabs.find((t) => tabKey(t) === qTab || t.id === qTab || t.getAttribute("aria-controls") === qTab) || null;
+  }
+  activate(initial || tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0], false, false);
   const onClick = (ev) => {
     const tab = ev.target instanceof Element ? ev.target.closest('[role="tab"]') : null;
-    if (tab && tabs.includes(tab)) activate(tab, false);
+    if (tab && tabs.includes(tab)) activate(tab, false, true);
   };
   const onKeyDown = (ev) => {
     const idx = tabs.indexOf(document.activeElement);
@@ -154,7 +193,7 @@ export function wireTabs(tablistEl, options = {}) {
     const map = { ArrowRight: (idx + 1) % tabs.length, ArrowLeft: (idx - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 };
     if (!(ev.key in map)) return;
     ev.preventDefault();
-    activate(tabs[map[ev.key]], true);
+    activate(tabs[map[ev.key]], true, true);
   };
   tablistEl.addEventListener("click", onClick);
   tablistEl.addEventListener("keydown", onKeyDown);
@@ -191,9 +230,11 @@ export function wireCommandPalette(dialogEl, options = {}) {
     dismiss.close();
     const { cmdkHref: href = "", cmdkAction: action = "" } = item.dataset;
     if (typeof options.onSelect === "function") options.onSelect({ href, action, item });
-    if (href) window.location.href = href;
+    if (href) window.location.href = withRunQuery(href);
     else if (action === "theme") setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
     else if (action === "unlock") document.getElementById("approver-modal")?.showModal?.();
+    else if (action === "os-decisions") window.dispatchEvent(new CustomEvent("rdk:open-os-drawer", { detail: { section: "decisions" } }));
+    else if (action === "os-guardrails") window.dispatchEvent(new CustomEvent("rdk:open-os-drawer", { detail: { section: "guardrails" } }));
   };
   input.addEventListener("input", () => filter(input.value));
   input.addEventListener("keydown", (ev) => {
@@ -211,17 +252,123 @@ export function wireCommandPalette(dialogEl, options = {}) {
   };
 }
 
+function wireCopyHelper() {
+  document.addEventListener("click", async (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest("[data-copy-text]") : null;
+    if (!btn) return;
+    const text = btn.getAttribute("data-copy-text") || "";
+    if (!text) return;
+    const prev = btn.textContent || "Copy";
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      btn.textContent = "Copied";
+      window.setTimeout(() => { btn.textContent = prev; }, 1400);
+    } catch (_) {
+      btn.textContent = "Copy failed";
+      window.setTimeout(() => { btn.textContent = prev; }, 1400);
+    }
+  });
+}
+
+function wireMobileRail() {
+  const btn = document.getElementById("rdk-rail-toggle");
+  const rail = document.getElementById("rdk-nav-rail");
+  if (!btn || !rail) return;
+  const setOpen = (isOpen) => {
+    rail.dataset.mobileOpen = isOpen ? "true" : "false";
+    btn.setAttribute("aria-expanded", String(isOpen));
+    if (!isOpen && document.activeElement && rail.contains(document.activeElement)) btn.focus();
+  };
+  btn.addEventListener("click", () => setOpen(rail.dataset.mobileOpen !== "true"));
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && rail.dataset.mobileOpen === "true") setOpen(false); });
+  document.addEventListener("pointerdown", (ev) => {
+    if (rail.dataset.mobileOpen === "true" && !rail.contains(ev.target) && !btn.contains(ev.target)) setOpen(false);
+  });
+}
+
+function wirePipOverlay() {
+  const modal = document.getElementById("pip-expand-modal");
+  if (!modal || modal.dataset.uiOverlay) return;
+  modal.dataset.uiOverlay = "wired";
+  const ctrl = createOverlayDismiss(modal);
+  const closeBtn = document.getElementById("pip-modal-close");
+  if (closeBtn) closeBtn.addEventListener("click", () => ctrl.close());
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest("[data-pip-expand]") : null;
+    if (!btn) return;
+    const mImg = document.getElementById("pip-modal-img");
+    if (mImg) {
+      const src = btn.dataset.frameSrc || "";
+      mImg.hidden = !src;
+      if (src) mImg.src = src;
+    }
+    ctrl.open(btn);
+  }, true);
+}
+
+function wireConnectionMonitor(in3d) {
+  if (in3d || window.__rdkLiveWsActive || document.getElementById("studio-2d") || window.location.pathname === "/") return;
+  if (typeof WebSocket === "undefined") return;
+  const root = document.getElementById("raildeck-app");
+  if (!root) return;
+  let ws = null, retryTimer = null, attempt = 0;
+  const setConn = (connected, why) => {
+    root.dataset.connection = connected ? "connected" : "disconnected";
+    root.dataset.frozen = connected ? "false" : "true";
+    const statusEl = document.getElementById("connection-status");
+    if (statusEl) {
+      statusEl.textContent = connected ? "Connected" : `Disconnected (${why || "offline"})`;
+      statusEl.classList.toggle("pill-ok", connected);
+      statusEl.classList.toggle("pill-critical", !connected);
+    }
+    const bannerTxt = document.getElementById("freeze-banner-text");
+    if (bannerTxt && !connected) bannerTxt.textContent = `Connection lost (${why || "offline"}) — Hub server unreachable.`;
+  };
+  const connect = () => {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    const rid = activeRunId();
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = rid ? `${proto}//${location.host}/ws/events?run_id=${encodeURIComponent(rid)}` : `${proto}//${location.host}/ws/events`;
+    try { ws = new WebSocket(url); } catch (_) { setConn(false, "offline"); return; }
+    ws.onopen = () => { attempt = 0; setConn(true, ""); };
+    ws.onerror = () => setConn(false, "error");
+    ws.onclose = () => {
+      setConn(false, "closed");
+      const delay = Math.min(10000, 1500 * (2 ** Math.min(attempt, 4)));
+      attempt += 1;
+      retryTimer = setTimeout(connect, delay);
+    };
+  };
+  document.getElementById("freeze-retry-btn")?.addEventListener("click", () => {
+    attempt = 0;
+    try { ws?.close(); } catch (_) {}
+    connect();
+  });
+  connect();
+}
+
 export function initHubChrome() {
   if (window.__rdkChromeWired) return;
   window.__rdkChromeWired = true;
-  try { setTheme(sessionStorage.getItem(THEME_KEY) || "dark"); } catch (_) { setTheme("dark"); }
+  setTheme(readStoredTheme(), { persist: false });
+  window.addEventListener("storage", (ev) => {
+    if (ev.key === THEME_KEY && (ev.newValue === "light" || ev.newValue === "dark")) {
+      setTheme(ev.newValue, { persist: false });
+    }
+  });
   const themeBtn = document.getElementById("theme-toggle");
   if (themeBtn && !themeBtn.onclick) themeBtn.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
   const runSel = document.getElementById("run-selector");
   if (runSel && !runSel.onchange) runSel.addEventListener("change", () => {
-    if (runSel.value) window.location.href = `${window.location.pathname || "/"}?run_id=${encodeURIComponent(runSel.value)}`;
+    if (!runSel.value) return;
+    const u = new URL(window.location.href);
+    u.searchParams.set("run_id", runSel.value);
+    window.location.href = `${u.pathname}${u.search}${u.hash}`;
   });
   document.querySelectorAll('[role="tablist"]').forEach((tl) => wireTabs(tl));
+  wireCopyHelper();
+  wireMobileRail();
+  wirePipOverlay();
   const cmdkTrigger = document.getElementById("cmdk-trigger");
   const palette = wireCommandPalette(document.getElementById("rdk-cmdk-dialog"), { triggerEl: cmdkTrigger });
   if (cmdkTrigger && palette) cmdkTrigger.addEventListener("click", () => palette.open(cmdkTrigger));
@@ -256,22 +403,23 @@ export function initHubChrome() {
   const sc = createShortcuts();
   const in3d = window.location.pathname === "/studio3d" || Boolean(document.getElementById("studio3d-canvas"));
   if (palette) sc.register("mod+k", () => palette.open(cmdkTrigger), { allowInInput: true, allowInOverlay: true });
-  const nav = { "1": "/", "2": "/inbox", "3": "/agents", "4": "/workspace", "5": "/audit", "6": "/spend" };
+  const nav = { "1": "/", "2": "/inbox", "3": "/agents", "4": "/workspace", "5": "/audit", "6": "/spend", "7": "/evals" };
   Object.entries(nav).forEach(([k, href]) => {
     if (in3d && ["1", "2", "3", "4"].includes(k)) return;
-    sc.register(k, () => { if (window.location.pathname !== href) window.location.href = href; });
+    sc.register(k, () => { if (window.location.pathname !== href) window.location.href = withRunQuery(href); });
   });
   if (!in3d) sc.register("t", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
   sc.register("v", () => {
     const s3d = document.getElementById("studio3d-toggle");
-    if (window.location.pathname === "/studio3d") window.location.href = "/";
-    else if (s3d?.getAttribute("href")) window.location.href = s3d.getAttribute("href");
+    if (window.location.pathname === "/studio3d") window.location.href = withRunQuery("/");
+    else if (s3d?.getAttribute("href")) window.location.href = withRunQuery(s3d.getAttribute("href"));
   });
   sc.register("/", () => {
     const target = document.getElementById("whisper-body") || document.getElementById("agent-filter-input");
     if (target) target.focus();
     else if (palette) palette.open(cmdkTrigger);
   });
+  wireConnectionMonitor(in3d);
 }
 
 if (typeof document !== "undefined") {

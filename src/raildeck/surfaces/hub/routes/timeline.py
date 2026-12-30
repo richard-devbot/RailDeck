@@ -15,6 +15,7 @@ from raildeck.runtime.checkpoints import (
     CheckpointNotFoundError,
     SymlinkEscapeError,
 )
+from raildeck.surfaces.hub.projection import resolve_latest_run_id
 from raildeck.surfaces.hub.routes import (
     STRICT_HTML_SECURITY_HEADERS,
     HttpRequest,
@@ -42,8 +43,7 @@ def _resolve_active_run_id(graph: CheckpointGraph, server: Any, requested: str |
     runs = graph.list_runs()
     if runs:
         return runs[0]
-    row = server.db.query_one("SELECT run_id FROM runs ORDER BY updated_at DESC LIMIT 1")
-    return str(row["run_id"]) if row is not None else ""
+    return resolve_latest_run_id(server.db) or ""
 
 
 def _resolve_selected(

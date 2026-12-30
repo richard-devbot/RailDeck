@@ -386,7 +386,7 @@ def test_phase9_all_10_multipage_html_routes_chrome_csp_and_static_assets(
             assert "script-src 'self'" in csp, f"{route} CSP blocks external self scripts: {csp}"
 
             html_body = resp.body.decode("utf-8")
-            assert 'href="/agents"' in html_body
+            assert f'href="/agents?run_id={seeded["run_id"]}"' in html_body
             assert 'href="/decisions"' in html_body
             assert 'href="/security"' in html_body
             assert 'href="/ops"' in html_body
@@ -455,7 +455,7 @@ def test_phase9_studio3d_6_glb_streaming_etag_304_and_security_jail(
     try:
         from raildeck_studio3d.glb_assets import CANONICAL_GLB_SLOTS, import_glb_assets
 
-        assert CANONICAL_GLB_SLOTS["manager-chair"]["license"] == "Apache-2.0"
+        assert CANONICAL_GLB_SLOTS["manager-chair"]["license"] == "Project asset"
         src_dir, cache_dir = tmp_path / "glb_src", tmp_path / "glb_cache"
         src_dir.mkdir()
         for slot, spec in CANONICAL_GLB_SLOTS.items():

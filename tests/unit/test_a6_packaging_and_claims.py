@@ -188,7 +188,7 @@ def test_a6_core_wheel_under_1100kib_record_valid_and_all_js_pass_node_check(
             assert size_col == str(len(data)), name
 
         js_names = sorted(n for n in names if n.endswith(".js"))
-        assert len(js_names) == 12
+        assert len(js_names) == 14
         total_wheel_js = 0
         total_src_js = 0
         for js_name in js_names:

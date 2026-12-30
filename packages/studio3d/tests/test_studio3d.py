@@ -13,6 +13,7 @@ from typing import Any
 from raildeck_studio3d import (
     STUDIO3D_SCHEMA_VERSION,
     build_scene_graph,
+    build_studio3d_csp,
     render_studio3d_html,
 )
 
@@ -173,7 +174,7 @@ def test_governance_vault_humans_at_gates_and_glb_manifest() -> None:
     assert all(h["animated"] is False for h in humans)
 
     manifest = scene["glb_manifest"]
-    assert manifest["bundle_status"] == "deferred_phase_8"
+    assert manifest["bundle_status"] == "optional_local_drop_in"
     assert len(manifest["slots"]) == 6
     assert all(slot["bundled"] is False for slot in manifest["slots"])
     assert {slot["slot"] for slot in manifest["slots"]} == {
@@ -352,18 +353,28 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     rendered = render_studio3d_html(projection=proj)
     assert len(rendered.encode("utf-8")) < 60_000
 
-    # Unified calm 6-page workspace navigation + Studio 3D + clean CSP + zero #NNN tags.
+    # Unified calm workspace navigation preserving ?run_id=, canonical order + /evals + Cmd+K.
+    assert rendered.index('href="/studio3d?run_id=run-phase7-001"') < rendered.index(
+        'href="/?run_id=run-phase7-001"'
+    )
     nav_paths = (
-        'href="/"',
-        'href="/studio3d"',
-        'href="/inbox"',
-        'href="/agents"',
-        'href="/workspace"',
-        'href="/audit"',
-        'href="/spend"',
+        'href="/studio3d?run_id=run-phase7-001"',
+        'href="/?run_id=run-phase7-001"',
+        'href="/inbox?run_id=run-phase7-001"',
+        'href="/agents?run_id=run-phase7-001"',
+        'href="/workspace?run_id=run-phase7-001"',
+        'href="/audit?run_id=run-phase7-001"',
+        'href="/evals?run_id=run-phase7-001"',
+        'href="/spend?run_id=run-phase7-001"',
     )
     for path in nav_paths:
         assert path in rendered
+    assert 'id="run-selector"' in rendered
+    assert 'id="rdk-cmdk-dialog"' in rendered
+    assert 'id="cmdk-trigger"' in rendered
+    assert 'class="skip-link"' in rendered
+    assert "<style>" not in rendered  # Duplicate inline STYLES moved to studio3d.css (GAP-C1).
+    assert "Isolation: tier_0_worktree" in rendered
     assert "ws://[::1]:*" not in rendered
     assert "connect-src 'self' ws: wss: blob:;" in rendered
     assert not re.search(r"#\d{3}\b", rendered.split("<script", 1)[0])
@@ -379,7 +390,13 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     proj_mix["metrics"] = {"priced_cost_usd": "0.0125", "unpriced_entries": 2, "open_gates": 1}
     assert "Cost: $0.0125 (+2 unpriced)" in render_studio3d_html(projection=proj_mix)
     assert 'id="studio3d-theme-toggle"' in rendered
-    assert 'html[data-theme="light"]' in rendered
+    css_src = (
+        PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client" / "studio3d.css"
+    ).read_text(encoding="utf-8")
+    assert 'html[data-theme="light"]' in css_src
+    assert "--bg: #f7f8fa;" in css_src
+    assert ".pill-critical" in css_src
+    assert "--s3d-top-offset" in css_src
     fallback_src = (
         PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client" / "fallback.js"
     ).read_text(encoding="utf-8")
@@ -387,22 +404,19 @@ def test_v3_interactive_nav_workspace_missions_humans_and_live_ws() -> None:
     assert '<script defer src="/api/studio3d/client/fallback.js"></script>' in rendered
 
     # Mission boards, Humans at the Gates, camera presets, orbit/pan/zoom, drawer, live WS sync.
-    assert 'id="studio3d-missions"' in rendered
-    assert 'data-mission-id="001-product-clarification"' in rendered
-    assert 'data-mission-id="008-release-readiness"' in rendered
-    assert 'id="studio3d-humans"' in rendered
-    assert "Human Approver · G2-security-review" in rendered
-    assert 'id="studio3d-reset-view"' in rendered
-    assert 'id="desk-inspector"' in rendered
-    assert "function openDeskInspector(" in fallback_src
-    assert "function openRoomInspector(" in fallback_src
-    assert "function openMissionInspector(" in fallback_src
-    assert "function applyLiveEvent(" in fallback_src
-    assert "function renderMirrorRows(" in fallback_src
-    assert "approval.input_required" in fallback_src
-    assert "approval.recorded" in fallback_src
-    assert 'addEventListener("wheel"' in fallback_src
-    assert 'addEventListener("pointerdown"' in fallback_src
+    for marker in (
+        'id="studio3d-missions"', 'data-mission-id="001-product-clarification"',
+        'data-mission-id="008-release-readiness"', 'id="studio3d-humans"',
+        "Human Approver · G2-security-review", 'id="studio3d-reset-view"', 'id="desk-inspector"',
+    ):
+        assert marker in rendered
+    for js_tok in (
+        "function openDeskInspector(", "function openRoomInspector(",
+        "function openMissionInspector(", "function applyLiveEvent(",
+        "function renderMirrorRows(", "approval.input_required",
+        "approval.recorded", 'addEventListener("wheel"', 'addEventListener("pointerdown"',
+    ):
+        assert js_tok in fallback_src
 
 
 def test_phase17_importmap_csrf_zero_tpose_and_vendor_route_jail(tmp_path: Path) -> None:
@@ -525,3 +539,272 @@ def test_wave_d_studio3d_strict_csp_and_fallback_route() -> None:
     assert fb_resp.status_code == 200
     assert fb_resp.content_type == "application/javascript; charset=utf-8"
     assert b"__rdkStudio3dBootFallback" in fb_resp.body
+    assert callable(build_studio3d_csp)
+    assert "'nonce-test123'" in build_studio3d_csp("test123")
+
+
+def test_pr23_projections_glb_placement_resilience_and_zero_innerhtml(tmp_path: Path) -> None:
+    proj = _sample_projection(connected=True)
+    proj["isolation_tier"] = "tier_1_local_microvm"
+    proj["evals"] = {
+        "available": True, "run_count": 2, "dataset_name": "core", "model": "gpt-test",
+        "pass_rate": 0.9, "p95_ms": 120, "cost_display": "unpriced",
+        "infra_error_trials": 0, "capability_error_trials": 1,
+    }
+    proj["redteam"] = {
+        "status": "gold_seal", "probe_records": 6, "blocking_findings": 0,
+        "gold_seal_present": True, "gold_seal_verified": True, "self_signed": True,
+        "probes_passed": ["policy_bypass", "mcp_security"],
+    }
+    proj["otel"] = {
+        "configured": True, "capture_content_enabled": False, "scalar_only_filter": True,
+        "content_leaves_host": False, "endpoint_valid": True, "last_seq": 10,
+        "spans_exported_total": 10, "supported_signals": ["traces", "metrics", "logs"],
+    }
+    proj["guard"] = {
+        "receipt_count": 1, "latest_verdict": "pass", "latest_commit_sha": "abc123def456",
+        "verified": True, "self_signed": True,
+        "ci_workflow_present": True, "ci_action_present": True,
+    }
+    proj["sandbox"] = {
+        "run_isolation_tier": "tier_1_local_microvm", "available_tiers": ["tier_0_worktree"],
+        "unavailable_count": 2, "downgraded_count": 0, "active_driver": "apple_container",
+    }
+    scene = build_scene_graph(proj)
+    assert scene["isolation_tier"] == "tier_1_local_microvm"
+    assert scene["evals"]["pass_rate"] == 0.9
+    assert scene["redteam"]["gold_seal_verified"] is True
+    assert scene["otel"]["scalar_only_filter"] is True
+    assert scene["guard"]["latest_verdict"] == "pass"
+    assert scene["sandbox"]["unavailable_count"] == 2
+    assert all(d["avatar"]["glb_slot"] == "worker" for d in scene["desks"])
+
+    rendered = render_studio3d_html(projection=proj)
+    assert "Isolation: tier_1_local_microvm" in rendered
+    assert "Eval: 90%" in rendered
+
+
+def test_client_glb_placement_resilience_zero_innerhtml_and_ro_enrichment(tmp_path: Path) -> None:
+    client_dir = PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client"
+    for js_file in sorted(client_dir.glob("*.js")):
+        assert "innerHTML" not in js_file.read_text(encoding="utf-8")
+
+    arch_src = (client_dir / "office-architecture.js").read_text(encoding="utf-8")
+    for tok in (
+        "strategyChairGroup", "hqDeskGroup", "STUDIO_ANCHORS.humanSeat", "unavailable_count",
+    ):
+        assert tok in arch_src
+
+    scene_src = (client_dir / "office-scene.js").read_text(encoding="utf-8")
+    for tok in (
+        "probeWebGL2", "webglcontextlost", "webglcontextrestored",
+        "prefers-reduced-motion", "deskStateToMode", "rebindHandles", "PMREMGenerator",
+    ):
+        assert tok in scene_src
+
+    boot_src = (client_dir / "boot.js").read_text(encoding="utf-8")
+    assert "ResizeObserver" in boot_src and "replaceCanvasFresh" in boot_src
+    assert "wireBootWatchdog" in (client_dir / "fallback.js").read_text(encoding="utf-8")
+
+    repo_root = PACKAGE_ROOT.parents[1]
+    if str(repo_root / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root / "src"))
+    from raildeck.surfaces.hub import HubServer
+    from raildeck.surfaces.hub.routes import HttpRequest
+    from raildeck.surfaces.hub.routes.studio3d import _enrich_projection
+
+    hub = HubServer(tmp_path)
+    try:
+        req = HttpRequest(method="GET", path="/studio3d", headers={}, body=b"", query={})
+        out = _enrich_projection(hub, req, {"run_id": "none", "desks": [], "pending_approvals": []})
+        assert not (tmp_path / ".raildeck" / "evals.sqlite3").exists()
+        for key in ("evals", "redteam", "otel", "guard", "sandbox", "runs"):
+            assert key in out
+    finally:
+        hub.close()
+
+
+def test_pr23_nested_normalized_result_and_eval_capability_counts(tmp_path: Path) -> None:
+    repo_root = PACKAGE_ROOT.parents[1]
+    if str(repo_root / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root / "src"))
+    import sqlite3
+
+    from raildeck.governance.secrets import SecretRedactor
+    from raildeck.kernel.evidence import EvidenceStore
+    from raildeck.surfaces.hub import HubServer
+    from raildeck.surfaces.hub.routes.studio3d import (
+        _project_evals,
+        _project_redteam,
+        _project_sandbox,
+    )
+
+    hub = HubServer(tmp_path)
+    try:
+        state_dir = tmp_path / ".raildeck"
+        # Seed minimal read-only evals.sqlite3 with passed=0, error_type=None (capability failure).
+        eval_db = state_dir / "evals.sqlite3"
+        conn = sqlite3.connect(eval_db)
+        conn.executescript(
+            "CREATE TABLE eval_runs (seq INTEGER PRIMARY KEY, eval_run_id TEXT, dataset_name TEXT, "
+            "model TEXT, prompt_version TEXT);"
+            "CREATE TABLE eval_cases (eval_run_id TEXT, passed INTEGER, duration_ms INTEGER, "
+            "cost_usd TEXT, error_type TEXT);"
+            "INSERT INTO eval_runs VALUES (1, 'er-1', 'ds', 'm1', 'v1');"
+            "INSERT INTO eval_cases VALUES ('er-1', 1, 50, NULL, NULL),"
+            "('er-1', 0, 80, NULL, NULL), ('er-1', 0, 90, NULL, 'infra:timeout');"
+        )
+        conn.commit()
+        conn.close()
+        ev_proj = _project_evals(hub, SecretRedactor())
+        assert ev_proj["available"] is True
+        assert ev_proj["capability_error_trials"] == 1
+        assert ev_proj["infra_error_trials"] == 1
+
+        # Seed nested normalized_result evidence envelopes for redteam & sandbox.
+        store = EvidenceStore(state_dir / "evidence", db=hub.db)
+        store.put_bytes(
+            json.dumps(
+                {
+                    "predicate_type": "raildeck.redteam.probe.v1",
+                    "normalized_result": {"passed": False, "probe": "mcp_security"},
+                }
+            ).encode("utf-8")
+        )
+        store.put_bytes(
+            json.dumps(
+                {
+                    "predicate_type": "raildeck.validation.v1",
+                    "normalized_result": {
+                        "driver_name": "apple_container",
+                        "downgraded": True,
+                        "verdict": "unavailable",
+                    },
+                }
+            ).encode("utf-8")
+        )
+        rt = _project_redteam(hub, "none", SecretRedactor())
+        assert rt["probe_records"] == 1
+        assert rt["blocking_findings"] == 1
+        assert rt["status"] == "blocked"
+
+        sb = _project_sandbox(hub, "none", "tier_1_local_microvm")
+        assert sb["active_driver"] == "apple_container"
+        assert sb["downgraded_count"] == 1
+        assert sb["unavailable_count"] == 1
+    finally:
+        hub.close()
+
+
+def test_phase4_architectural_diorama_hud_labels_lighting_and_default_run(tmp_path: Path) -> None:
+    """Verify Phase 4 diorama: 44px HUD, 8 HTML room plaques, 3-pt lighting, plinth, default run."""
+    renderer_path = PACKAGE_ROOT / "src" / "raildeck_studio3d" / "renderer.py"
+    assert len(renderer_path.read_text(encoding="utf-8").splitlines()) <= 400
+
+    rendered = render_studio3d_html(projection=_sample_projection(connected=True))
+    assert 'id="studio3d-html-labels"' in rendered
+    assert 'id="os-guardrails-btn"' in rendered
+    assert 'id="os-action-center-btn"' in rendered
+    assert 'id="s3d-help-btn"' in rendered
+    assert 'id="s3d-help-popover"' in rendered
+    assert "s3d-hud-kpis" not in rendered
+    assert "\u26bf" not in rendered
+    assert rendered.index('id="studio3d-kpi-bar"') < rendered.index("</header>")
+
+    client_dir = PACKAGE_ROOT / "src" / "raildeck_studio3d" / "client"
+    css_src = (client_dir / "studio3d.css").read_text(encoding="utf-8")
+    assert "@keyframes" not in css_src
+    assert "--s3d-top-offset: 62px;" in css_src
+    assert "height: 44px;" in css_src
+    assert ".s3d-room-label" in css_src and ".s3d-actor-label" in css_src
+
+    scene_src = (client_dir / "office-scene.js").read_text(encoding="utf-8")
+    for tok in (
+        "PCFShadowMap",
+        "environmentIntensity = 0.85",
+        "HemisphereLight(0xdbeafe, 0x1e293b, 1.05)",
+        "DirectionalLight(0xfff4e0, 2.05)",
+        "DirectionalLight(0x93c5fd, 0.85)",
+        "PerspectiveCamera(36,",
+        "[29.5, 24.5, 38.5]",
+        "[18.0, 0.5, 12.2]",
+        "cancelCameraLerp",
+        "translate3d(",
+        "setLabelsVisible",
+        "zeroTPoseVerified",
+        "Skills Library",
+        "Orchestrator HQ",
+        "Governance",
+        "Evidence Vault",
+        "Reception",
+        "Engineering Floor",
+        "Validator Lab",
+        "Handoff Dock",
+    ):
+        assert tok in scene_src, f"Missing Phase 4 token in office-scene.js: {tok}"
+
+    arch_src = (client_dir / "office-architecture.js").read_text(encoding="utf-8")
+    for tok in (
+        "0x090a0d",
+        "0x161922",
+        "0x1d222e",
+        "0x252b38",
+        "0x647084",
+        "0xf7f8fa",
+        "0xfafbfc",
+        "0xe5e9f0",
+        "glassOpacity: 0.14",
+        "buildRadialAoTexture",
+        "buildEngineeringFloorBays",
+        "plinthUpper",
+    ):
+        assert tok in arch_src, f"Missing Phase 4 token in office-architecture.js: {tok}"
+
+    hud_src = (client_dir / "hud-inspector.js").read_text(encoding="utf-8")
+    assert "studio3d-labels-toggle" in hud_src and "toggleLabels" in hud_src
+    boot_src = (client_dir / "boot.js").read_text(encoding="utf-8")
+    assert "e.key === 'l'" in boot_src and "studio3d-html-labels" in boot_src
+
+    repo_root = PACKAGE_ROOT.parents[1]
+    route_path = repo_root / "src" / "raildeck" / "surfaces" / "hub" / "routes" / "studio3d.py"
+    route_src = route_path.read_text(encoding="utf-8")
+    assert len(route_src.splitlines()) <= 596
+    assert "resolve_latest_run_id(hub.db)" in route_src
+
+    if str(repo_root / "src") not in sys.path:
+        sys.path.insert(0, str(repo_root / "src"))
+    from raildeck.contracts import AutonomyLevel, Run, TaskState
+    from raildeck.kernel.tasks import TaskStore
+    from raildeck.surfaces.hub import HubServer
+    from raildeck.surfaces.hub.routes.studio3d import _query_runs_list
+
+    hub = HubServer(tmp_path)
+    try:
+        tasks = TaskStore(hub.db, outbox=hub.stores.outbox)
+        tasks.create_run(
+            Run(
+                run_id="run-sdlc-real-01",
+                workspace_root=str(tmp_path),
+                spec_digest="a" * 64,
+                stage="07-code",
+                autonomy_level=AutonomyLevel.SUPERVISED_WRITES,
+                state=TaskState.RUNNING,
+            )
+        )
+        tasks.create_run(
+            Run(
+                run_id="redteam-shadow",
+                workspace_root=str(tmp_path),
+                spec_digest="b" * 64,
+                stage="redteam_shadow",
+                autonomy_level=AutonomyLevel.AUTO_PILOT,
+                state=TaskState.SUCCEEDED,
+            )
+        )
+        runs = _query_runs_list(hub)
+        assert runs[0]["run_id"] == "run-sdlc-real-01"
+        assert runs[0]["synthetic"] is False
+        assert runs[1]["run_id"] == "redteam-shadow"
+        assert runs[1]["synthetic"] is True
+    finally:
+        hub.close()

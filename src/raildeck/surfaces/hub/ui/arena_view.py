@@ -7,37 +7,95 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from raildeck.surfaces.hub.ui._chrome import ChromeConfig, render_chrome_page
+from raildeck.surfaces.hub.ui.badges import (
+    BADGES_CSS,
+    badge,
+    badge_class,
+    empty_state_card,
+    sandbox_tier_badge,
+)
 from raildeck.surfaces.hub.ui.vdom import Node, el
 
-_ARENA_EXTRA_CSS = "".join(
-    (
-        ".arena-grid{display:grid;gap:14px;margin-top:12px;",
-        "grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}",
-        ".contender-card{background:var(--c2);border:1px solid var(--b);border-radius:10px;",
-        "padding:14px;display:grid;gap:10px}",
-        ".contender-promoted{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok)}",
-        ".contender-rejected{border-color:var(--cr)}",
-        ".mut-wrap{display:grid;gap:5px}.mut-track{height:10px;border-radius:999px;",
-        "background:var(--s);overflow:hidden;border:1px solid var(--b)}",
-        ".mut-fill{height:100%;transition:width .25s}.mut-pass{background:var(--ok)}",
-        ".mut-fail{background:var(--cr)}",
-        ".file-tags{display:flex;flex-wrap:wrap;gap:6px}",
+_ARENA_EXTRA_CSS = (
+    BADGES_CSS
+    + "".join(
+        (
+            ".arena-grid{display:grid;gap:14px;margin-top:12px;",
+            "grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}",
+            ".contender-card{background:var(--c2);border:1px solid var(--b);",
+            "border-radius:var(--r-md);padding:14px;display:grid;gap:10px}",
+            ".contender-promoted{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok)}",
+            ".contender-rejected{border-color:var(--cr)}",
+            ".mut-wrap{display:grid;gap:5px}.mut-track{position:relative;height:12px;",
+            "border-radius:var(--r-sm);background:var(--s);border:1px solid var(--b)}",
+            ".mut-fill{height:100%;border-radius:var(--r-xs);transition:width .25s}",
+            ".mut-pass{background:var(--ok)}.mut-fail{background:var(--cr)}",
+            ".mut-threshold{position:absolute;top:-3px;bottom:-3px;width:2px;",
+            "background:var(--f-hi);box-shadow:0 0 0 1px var(--bg);pointer-events:none;z-index:2}",
+            ".file-tags{display:flex;flex-wrap:wrap;gap:6px}",
+        )
     )
 )
 
 
 def _status_badge(status: str) -> tuple[str, str]:
     if status == "promoted":
-        return "pill pill-ok", "PROMOTED WINNER"
+        return badge_class("ok"), "PROMOTED WINNER"
     if status == "rejected_mutation":
-        return "pill pill-critical", "REJECTED: HOLLOW TESTS"
+        return badge_class("critical"), "REJECTED: HOLLOW TESTS"
     if status == "rejected_tests":
-        return "pill pill-critical", "REJECTED: TESTS FAILED"
+        return badge_class("critical"), "REJECTED: TESTS FAILED"
     if status == "rejected_policy":
-        return "pill pill-critical", "REJECTED: POLICY"
+        return badge_class("critical"), "REJECTED: POLICY"
     if status == "passed_unpromoted":
-        return "pill pill-tier", "ELIGIBLE (RUNNER-UP)"
-    return "pill pill-warn", status.upper()
+        return badge_class("info"), "ELIGIBLE (RUNNER-UP)"
+    return badge_class("warn"), status.upper()
+
+
+def _verdict_pill(verdict_raw: str, sandbox: Mapping[str, Any]) -> Node:
+    verdict = verdict_raw.strip().upper() or "UNAVAILABLE"
+    if verdict == "PASS":
+        return badge("tests: PASS", "ok", attrs={"data-test-verdict": "pass"})
+    if verdict == "UNAVAILABLE" or bool(sandbox.get("is_infra_failure")):
+        return badge(
+            "tests: UNAVAILABLE (FAIL-CLOSED INFRA)",
+            "warn",
+            attrs={"data-test-verdict": "unavailable", "data-infra-failure": "true"},
+        )
+    return badge(f"tests: {verdict}", "critical", attrs={"data-test-verdict": verdict.lower()})
+
+
+def _sandbox_pills(sandbox: Mapping[str, Any]) -> list[Node]:
+    if not sandbox:
+        return []
+    eff = str(sandbox.get("effective_tier") or sandbox.get("isolation_tier") or "").strip()
+    req = str(sandbox.get("requested_tier") or "").strip()
+    driver = str(sandbox.get("driver_name") or "").strip()
+    downgraded = bool(sandbox.get("downgraded", False))
+    pills: list[Node] = []
+    if downgraded and req and eff:
+        pills.append(
+            badge(f"Downgraded: {req} -> {eff}", "warn", attrs={"data-downgraded": "true"})
+        )
+    elif eff or driver:
+        pills.append(
+            sandbox_tier_badge(eff or "tier_0_worktree", driver=driver, downgraded=downgraded)
+        )
+    raw_lims = sandbox.get("limitations")
+    lims: list[str] = (
+        [str(x) for x in raw_lims]
+        if isinstance(raw_lims, Sequence) and not isinstance(raw_lims, (str, bytes))
+        else []
+    )
+    if "tier_0_worktree_sandbox_not_container" in lims:
+        pills.append(
+            badge(
+                "Worktree OS Sandbox — Not Container-Isolated",
+                "neutral",
+                attrs={"class_": "t-xs"},
+            )
+        )
+    return pills
 
 
 def _render_mutation_bar(mutation: Mapping[str, Any]) -> Node:
@@ -53,7 +111,9 @@ def _render_mutation_bar(mutation: Mapping[str, Any]) -> Node:
     return el(
         "div",
         {"class_": "mut-wrap", "data-mutation-passed": "true" if passed else "false"},
-        el("div", {"class_": "panel-head"}, el("span", {"class_": "mono"}, label)),
+        el("div", {"class_": "panel-head"},
+           el("span", {"class_": "mono t-num"}, label),
+           el("span", {"class_": "muted mono t-xs t-num"}, f"Gate {req_pct:.0f}%")),
         el(
             "div",
             {
@@ -65,6 +125,13 @@ def _render_mutation_bar(mutation: Mapping[str, Any]) -> Node:
                 "aria-label": label,
             },
             el("div", {"class_": fill_cls, "style": f"width:{pct:.1f}%"}),
+            el("span", {
+                "class_": "mut-threshold",
+                "data-threshold-pct": f"{req_pct:.1f}",
+                "style": f"left:{req_pct:.1f}%",
+                "title": f"Mutation kill gate threshold: {req_pct:.0f}%",
+                "aria-hidden": "true",
+            }),
         ),
     )
 
@@ -74,17 +141,18 @@ def _render_contender_card(contender: Mapping[str, Any]) -> Node:
     label = str(contender.get("label") or cid)
     model = str(contender.get("model") or "default")
     status = str(contender.get("status") or "failed")
-    verdict = str(contender.get("test_verdict") or "unavailable").upper()
+    verdict = str(contender.get("test_verdict") or "unavailable")
     diff_loc = int(contender.get("diff_loc", 0) or 0)
     diff_sha = str(contender.get("diff_sha256") or "")[:16]
     reason = str(contender.get("rejection_reason") or "")
     mut = contender.get("mutation")
     mut_map: Mapping[str, Any] = mut if isinstance(mut, Mapping) else {}
+    raw_sb = contender.get("sandbox")
+    sb_map: Mapping[str, Any] = raw_sb if isinstance(raw_sb, Mapping) else {}
     changed = contender.get("changed_files")
     files = [str(f) for f in changed] if isinstance(changed, Sequence) else []
 
     badge_cls, badge_txt = _status_badge(status)
-    verdict_cls = "pill pill-ok" if verdict == "PASS" else "pill pill-critical"
     card_cls = (
         "contender-card contender-promoted"
         if status == "promoted"
@@ -108,8 +176,9 @@ def _render_contender_card(contender: Mapping[str, Any]) -> Node:
             {"class_": "pill-row"},
             el("span", {"class_": "pill mono"}, cid),
             el("span", {"class_": "pill pill-tier"}, f"model: {model}"),
-            el("span", {"class_": verdict_cls}, f"tests: {verdict}"),
-            el("span", {"class_": "pill mono"}, f"diff: {diff_loc} LOC"),
+            _verdict_pill(verdict, sb_map),
+            *_sandbox_pills(sb_map),
+            el("span", {"class_": "pill mono t-num"}, f"diff: {diff_loc} LOC"),
         ),
         _render_mutation_bar(mut_map),
         reason_node,
@@ -119,7 +188,7 @@ def _render_contender_card(contender: Mapping[str, Any]) -> Node:
             el("dt", None, "Diff SHA-256"),
             el("dd", {"class_": "mono"}, diff_sha or "none"),
             el("dt", None, "Summary"),
-            el("dd", None, str(contender.get("summary") or "")),
+            el("dd", None, str(contender.get("summary") or sb_map.get("summary") or "")),
         ),
         el("div", {"class_": "file-tags"}, *file_pills) if file_pills else None,
     )
@@ -138,17 +207,17 @@ def _render_race_section(race: Mapping[str, Any]) -> Node:
         else []
     )
     winner_pill = (
-        el("span", {"class_": "pill pill-ok"}, f"Winner: {winner_id}")
+        badge(f"Winner: {winner_id}", "ok")
         if winner_id
-        else el("span", {"class_": "pill pill-critical"}, "No Winner (All Rejected)")
+        else badge("No Winner (All Rejected)", "critical")
     )
     receipt_node: Node | None = None
     if digest:
-        badge = "Verified DSSE Receipt" if verified else "Unverified Receipt"
+        lbl = "Verified DSSE Receipt" if verified else "Unverified Receipt"
         receipt_node = el(
             "a",
             {"href": "/api/attestations", "class_": "btn btn-ok"},
-            f"{badge} ({digest[:12]})",
+            f"{lbl} ({digest[:12]})",
         )
     cards = [_render_contender_card(c) for c in contenders]
     return el(
@@ -181,11 +250,11 @@ def render_arena_html(
         sections
         if sections
         else [
-            el(
-                "section",
-                {"class_": "panel"},
-                el("h2", None, "Speculative Parallel Arenas"),
-                el("p", {"class_": "muted"}, "No arena races recorded yet. Run `rdk race demo`."),
+            empty_state_card(
+                "No speculative arena races recorded yet",
+                "Run parallel contenders in isolated sandboxes with mutation kill-score gating.",
+                "rdk race demo",
+                id_="arena-empty-state",
             )
         ]
     )
@@ -196,7 +265,7 @@ def render_arena_html(
             "div",
             {"class_": "pill-row"},
             el("strong", None, "Speculative Arena Split-Screen"),
-            el("span", {"class_": "pill pill-tier"}, f"{len(races)} races"),
+            el("span", {"class_": "pill badge-neutral"}, f"{len(races)} races"),
         ),
         el("a", {"href": "/api/arena", "class_": "btn btn-ghost"}, "Arena JSON"),
     )
