@@ -670,20 +670,14 @@ async def test_phase4_e2e_upgraded_web_ui_studio3d_and_cli_cold_start(tmp_path: 
         )
         read_hdrs, _ = await _login_and_unlock(hub)
 
-        nav_links = (
-            'href="/"',
-            'href="/studio3d"',
-            'href="/timeline"',
-            'href="/arena"',
-            'href="/pip"',
-        )
+        nav_paths = ("/", "/studio3d", "/timeline", "/arena", "/pip")
         deck_resp = await hub.handle_http_request(
             HttpRequest("GET", "/", read_hdrs, query={"run_id": ["run-ux-p4"]})
         )
         assert deck_resp.status_code == 200
         deck_html = deck_resp.body.decode("utf-8")
-        for href in nav_links:
-            assert href in deck_html
+        for path in nav_paths:
+            assert f'href="{path}"' in deck_html or f'href="{path}?run_id=run-ux-p4"' in deck_html
         assert 'id="theme-toggle"' in deck_html
         assert deck_html.index('id="semantic-studio"') < deck_html.index("<svg")
         assert '<script>alert("xss")</script>' not in deck_html
@@ -693,8 +687,8 @@ async def test_phase4_e2e_upgraded_web_ui_studio3d_and_cli_cold_start(tmp_path: 
         )
         assert s3d_resp.status_code == 200
         s3d_html = s3d_resp.body.decode("utf-8")
-        for href in nav_links:
-            assert href in s3d_html
+        for path in nav_paths:
+            assert f'href="{path}"' in s3d_html or f'href="{path}?run_id=run-ux-p4"' in s3d_html
         assert 'id="studio3d-theme-toggle"' in s3d_html
         assert 'id="desk-inspector"' in s3d_html
         assert 'data-camera-mode="top-down"' in s3d_html
