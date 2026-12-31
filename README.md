@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="#policy-in-action">Policy in action</a> ·
+  <a href="#teams-and-industry-pilots">Teams &amp; pilots</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#studio-hub">Studio Hub</a> ·
   <a href="#the-15-stage-contract-pipeline">15-stage pipeline</a> ·
@@ -33,20 +34,27 @@
   <img alt="Raildeck PolicyBroker brownfield billing policy decisions" src="docs/assets/policy-decisions-demo.svg" width="100%" />
 </p>
 
+---
+
+## Teams and industry pilots
+
+<p align="center">
+  <img alt="Raildeck SDLC team value across Engineering/DevEx, Platform &amp; AppSec, Release/Audit/GRC, and Legacy Modernization/SRE" src="docs/assets/sdlc-teams-value.svg" width="100%" />
+</p>
+
+<p align="center">
+  <img alt="Raildeck illustrative industry pilot patterns across FinServ, Healthcare IT, B2B SaaS, Retail, and Enterprise Legacy IT — not compliance certifications" src="docs/assets/industry-pilots.svg" width="100%" />
+</p>
+
 <details>
-<summary><strong>Examples, walkthroughs &amp; industry pilot designs</strong></summary>
+<summary><strong>Examples, walkthroughs &amp; CI verification</strong></summary>
 
 - **Brownfield PR:** [walkthrough](examples/brownfield-feature-pr/README.md) · [policy assertions](examples/brownfield-feature-pr/verify_example.py#L41-L95)
 - **Greenfield API:** [walkthrough](examples/greenfield-fastapi-api/README.md) · [verification script](examples/greenfield-fastapi-api/verify_example.py)
-- **Legacy strangler:** [invoice migration example](examples/legacy-migration-strangler/README.md) · [CI workflow](.github/workflows/ci.yml)
+- **Legacy strangler:** [invoice migration example](examples/legacy-migration-strangler/README.md) · [run workflow examples](docs/assets/workflows/README.md)
+- **CI gates:** [CI workflow](.github/workflows/ci.yml) (cross-platform matrix, 11/11 static Iron-Law gates, SPDX check, `< 1100 KiB` core wheel budget)
 
-| Industry (illustrative pilots, not compliance claims) | First bounded change | Practical control |
-| :--- | :--- | :--- |
-| **Financial services** | Non-prod fee calculation | Scope to pricing + tests; digest-bound approval |
-| **Healthcare software** | Synthetic API contract update | Exclude patient-data paths (not HIPAA certification) |
-| **SaaS** | Narrow billing / entitlement PR | Single repo first; bounded peer ceiling for multi-repo |
-| **Retail &amp; commerce** | Promotion rule update | Exclude payment/account paths; human approval on exceptions |
-| **Legacy enterprise IT** | Feature-flagged invoice slice | Parity checks behind flag; existing release approval |
+Policy samples evaluate proposed edits; client enforcement depends on which actions reach a hook. Industry patterns above are illustrative pilot designs, not customer deployments or compliance certifications.
 
 </details>
 
@@ -69,11 +77,21 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/assets/studio/command-deck.mp4"><img src="docs/assets/preview/command-deck.gif" alt="Command Deck 2D Hub preview" width="100%" /></a><br/>
+      <a href="docs/assets/studio/command-deck.mp4">
+        <picture>
+          <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/preview/command-deck.png" />
+          <img src="docs/assets/preview/command-deck.gif" alt="Command Deck 2D Hub preview" width="100%" />
+        </picture>
+      </a><br/>
       <strong>Command Deck (2D · Core · Beta)</strong> — Runs, approvals, timeline, spend &amp; audit
     </td>
     <td width="50%" align="center">
-      <a href="docs/assets/studio/studio-3d.mp4"><img src="docs/assets/preview/studio-3d.gif" alt="Studio 3D virtual office preview" width="100%" /></a><br/>
+      <a href="docs/assets/studio/studio-3d.mp4">
+        <picture>
+          <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/preview/studio-3d.png" />
+          <img src="docs/assets/preview/studio-3d.gif" alt="Studio 3D virtual office preview" width="100%" />
+        </picture>
+      </a><br/>
       <strong>Studio 3D (Optional · Experimental)</strong> — Spatial desks, gates &amp; Evidence Vault
     </td>
   </tr>
@@ -81,13 +99,14 @@
 
 <p align="center">
   <a href="docs/assets/studio/README.md">Walkthrough notes</a> ·
+  <a href="docs/assets/gallery.html">Local playback gallery</a> ·
   <a href="docs/assets/preview/examples.gif">Workflow checks preview</a> ·
   <a href="src/raildeck/surfaces/hub/ui/_chrome.py">Hub UI source</a> ·
   <a href="src/raildeck/surfaces/hub/routes/studio3d.py">Studio projection</a>
 </p>
 
 <details>
-<summary><strong id="try-it-with-a-disposable-run">Try it with a disposable run &amp; inspect Hub routes</strong></summary>
+<summary><strong id="try-it-with-a-disposable-run">Try it with a disposable run, Hub routes &amp; live vs. illustrative notes</strong></summary>
 
 ```bash
 rdk init . --skip-setup
@@ -95,7 +114,7 @@ rdk run start --objective "Review billing discounts and regression tests" --expr
 rdk deck --workspace .
 ```
 
-Open the single-use loopback launch URL (bare pages fail closed with HTTP 401). Optional Studio 3D:
+Open the single-use loopback launch URL — **keep the single-use URL private** (bare pages fail closed with HTTP 401). A dry run is simulated execution, not a production approval or release. For local playback controls after cloning, open [docs/assets/gallery.html](docs/assets/gallery.html) in your browser. Optional Studio 3D:
 
 ```bash
 pip install "git+https://github.com/richard-devbot/RailDeck.git#subdirectory=packages/studio3d"
@@ -103,7 +122,8 @@ rdk deck --workspace .
 ```
 
 - **Routes:** `/` Overview · `/agents` Agents · `/inbox` Approvals &amp; Alerts · `/workspace` &amp; `/timeline` · `/audit` Evidence &amp; Audit · `/spend` Telemetry · `/studio3d` Spatial View (`Cmd+K` also links `/arena`, `/pip`).
-- Neither view is a separate executor or security boundary; Studio 3D is *experimental* (excluded from security claims). Bring licensed GLBs via `rdk studio3d assets import /path/to/glbs`.
+- **Live vs. Illustrative:** Persisted task/outbox activity, review gates, recorded attempts, execution time, token counts, cost status, and evidence indicators are live; Studio freezes visual activity on disconnect ([disconnect handler](packages/studio3d/src/raildeck_studio3d/client/boot.js)). Rooms, avatars, movements, and procedural assets are illustrative (no GLBs required; bring licensed GLBs via `rdk studio3d assets import /path/to/glbs`).
+- **Auth &amp; Boundaries:** Read access does not authorize steering or approvals; privileged actions go through authenticated Hub endpoints. Neither view is a separate executor or security boundary; Command Deck is *beta* and Studio 3D is *experimental* (excluded from security claims, not required to evaluate core controls).
 
 </details>
 
@@ -155,12 +175,20 @@ Canonical graph: [sdlc15_dag.json](src/raildeck/profiles/sdlc15_dag.json) · [st
 5 strictly unidirectional Python layers (`verify_boundaries.py`), deterministic **glob-based deny rules** (not a Cedar policy engine), and an interactive codebase walkthrough on [DeepWiki](https://deepwiki.com/richard-devbot/RailDeck).
 
 <details>
-<summary><strong>Source map &amp; client adapter matrix</strong></summary>
+<summary><strong>Source map, adapters &amp; execution paths</strong></summary>
 
 - **Contracts &amp; DAG:** [workflow.py](src/raildeck/contracts/workflow.py) · [dag_scheduler.py](src/raildeck/runtime/dag_scheduler.py)
 - **Governance &amp; Evidence:** [governance.py](src/raildeck/contracts/governance.py) · [broker.py](src/raildeck/governance/broker.py) · [approvals.py](src/raildeck/kernel/approvals.py) · [replay_verifier.py](src/raildeck/runtime/replay_verifier.py)
 - **Federation (A2A):** [rpc.py](src/raildeck/surfaces/a2a/rpc.py) · [coordinator.py](src/raildeck/runtime/federation/coordinator.py)
-- **Adapters &amp; Setup:** [QUICKSTART-HARNESSES.md](docs/QUICKSTART-HARNESSES.md) · [CLIENT-ENFORCEMENT-MATRIX.md](docs/CLIENT-ENFORCEMENT-MATRIX.md) · [adapters.py](src/raildeck/surfaces/hooks/adapters.py) · [manifests.py](src/raildeck/surfaces/hooks/manifests.py)
+- **Adapters &amp; Setup:** [QUICKSTART-HARNESSES.md](docs/QUICKSTART-HARNESSES.md) · [CLIENT-ENFORCEMENT-MATRIX.md](docs/CLIENT-ENFORCEMENT-MATRIX.md) · [adapters.py](src/raildeck/surfaces/hooks/adapters.py) · [manifests.py](src/raildeck/surfaces/hooks/manifests.py) · [external_harness.py](src/raildeck/runtime/executors/external_harness.py)
+
+| Path | What it does | What it does not imply |
+| :--- | :--- | :--- |
+| Native hooks: Antigravity, Claude Code, Codex, Cursor, Gemini CLI | Normalize host lifecycle events and translate policy decisions back to each client. | Not identical event coverage or blocking behavior across clients. |
+| OpenCode hook adapter | Has a parser and response formatter in the hook registry. | Not listed in the same setup-manifest registry as the five clients above. |
+| Generic MCP / shell | Connects through stdio or Streamable HTTP to RailDeck's hot/cold tools and resources. | Does not automatically intercept a client's native actions. |
+| External harness executor | Dispatches a task through an inbox and waits for a matching submission; brokered actions are checked and tasks can suspend for input. | Not a universal unattended launcher for external coding agents. |
+| LLM / dry-run executors | Run with a configured model transport or simulate the flow deterministically. | Dry-run output is not a live-model benchmark or proof of a working deployment. |
 
 </details>
 
@@ -171,6 +199,8 @@ Canonical graph: [sdlc15_dag.json](src/raildeck/profiles/sdlc15_dag.json) · [st
 <p align="center">
   <img alt="Raildeck 4-step quickstart journey" src="docs/assets/quickstart-journey.svg" width="100%" />
 </p>
+
+> **Safety note:** Use a disposable workspace for the first run; dry-run simulates work while still writing local `.raildeck/` workflow state. Review [docs/QUICKSTART-HARNESSES.md](docs/QUICKSTART-HARNESSES.md) before applying hooks.
 
 ```bash
 # 1. Install from GitHub (Python 3.12+; PyPI pending — append @<commit> to pin)
@@ -222,11 +252,21 @@ Subsystems marked **Experimental** lack live end-to-end tests against their targ
 `rdk-hook` is a policy decision gate — for untrusted repositories, **Tier-2 container/sandbox isolation** is the hard security boundary.
 
 <details>
-<summary><strong>Operator commands, enterprise pilot checklist, optional packages &amp; development</strong></summary>
+<summary><strong>Operator walkthrough, enterprise 4-step pilot, optional packages &amp; development</strong></summary>
 
-- **Operator cheat-sheet:** `rdk doctor --deep` · `rdk run status` · `rdk roles` · `rdk packs list` · `rdk skill --help` · `rdk attest export` / `verify` · `rdk eval run` · `rdk redteam run --format sarif` · `rdk otel watch`.
-- **Enterprise pilot:** Start with one team, one repo, one agent, one bounded change — see [ENTERPRISE-READINESS.md](docs/ENTERPRISE-READINESS.md) or [open an issue](https://github.com/richard-devbot/RailDeck/issues).
-- **Optional packages:** `raildeck[packs]` (`#subdirectory=packages/packs`) · `raildeck[studio3d]` (`#subdirectory=packages/studio3d`) · `raildeck[otel]` (`rdk otel`).
+- **Operator walkthrough:**
+  - *Confirm wiring:* `rdk setup --client <name> --dry-run` → apply to one client → `rdk doctor --deep` in a disposable repo.
+  - *Inspect &amp; manage:* `rdk run status` · `rdk deck --workspace .` (keep launch URL private) · `rdk roles` · `rdk packs list` · `rdk skill --help` (review SHA-256 digest before approving).
+  - *Verify &amp; gate:* `rdk attest export` / `verify` · `rdk guard check` ([`.github/workflows/raildeck-pr-gate.yml`](.github/workflows/raildeck-pr-gate.yml)) · `rdk eval run`/`compare`/`history` · `rdk redteam run --format sarif` · `rdk otel watch`.
+- **Enterprise 4-step pilot** (*one team, one repo, one agent, one repeatable change* — see [ENTERPRISE-READINESS.md](docs/ENTERPRISE-READINESS.md) or [open an issue](https://github.com/richard-devbot/RailDeck/issues)):
+  1. Agree on allowed actions, paths, and the approval boundary.
+  2. Observe one allowed action, one blocked action, and one human approval on the actual client.
+  3. Have an independent reviewer verify the run evidence and identify what was approved.
+  4. Compare reviewer effort and adoption friction with the existing process before expanding.
+- **Optional packages:**
+  - **`raildeck[packs]`** (`#subdirectory=packages/packs`): Domain playbooks and compliance catalogs — starting points, not proof of certification.
+  - **`raildeck[studio3d]`** (`#subdirectory=packages/studio3d`): Optional WebGL2 office renderer + local GLB loader — not required for governance, review, or evidence verification.
+  - **`raildeck[otel]`** (`rdk otel`): Optional content-filtered OTLP export — evaluate data handling before enabling.
 - **Development &amp; Iron Laws:** [AGENTS.md](AGENTS.md) · [LICENSES.json](LICENSES.json) · `/bin/sh ./install.sh --dry-run`
 
 ```bash

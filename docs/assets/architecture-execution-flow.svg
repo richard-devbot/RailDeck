@@ -247,17 +247,17 @@
   <text x="767" y="252" text-anchor="middle" fill="#166534" font-size="12" font-weight="800" letter-spacing="0.4" class="sans">GOVERNED EXECUTION</text>
 
   <!-- Scoped Workspace -->
-  <g transform="translate(688, 278)">
-    <rect width="158" height="44" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <rect x="13" y="19" width="14" height="11" rx="2" stroke="#16A34A" stroke-width="1.7" fill="none"/>
-    <path d="M16 19 V15.5 A4 4 0 0 1 24 15.5 V19" stroke="#16A34A" stroke-width="1.7" fill="none"/>
-    <text x="38" y="26.5" fill="#0F172A" font-size="11.8" font-weight="700" class="sans">Scoped Workspace</text>
+  <g transform="translate(688, 274)">
+    <rect width="158" height="40" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <rect x="13" y="17" width="14" height="11" rx="2" stroke="#16A34A" stroke-width="1.7" fill="none"/>
+    <path d="M16 17 V13.5 A4 4 0 0 1 24 13.5 V17" stroke="#16A34A" stroke-width="1.7" fill="none"/>
+    <text x="38" y="24.5" fill="#0F172A" font-size="11.8" font-weight="700" class="sans">Scoped Workspace</text>
   </g>
   <!-- Tier-2 Container / Sandbox with Docker Whale Logo -->
-  <g transform="translate(688, 330)">
-    <rect width="158" height="62" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+  <g transform="translate(688, 322)">
+    <rect width="158" height="72" rx="9" fill="#F8FAFC" stroke="#FCD34D" stroke-width="1.3"/>
     <!-- Official-style Docker Blue Whale -->
-    <g transform="translate(8, 17)" fill="#2496ED">
+    <g transform="translate(8, 12)" fill="#2496ED">
       <rect x="6" y="4" width="3.5" height="3.2" rx="0.5"/>
       <rect x="10.5" y="4" width="3.5" height="3.2" rx="0.5"/>
       <rect x="15" y="4" width="3.5" height="3.2" rx="0.5"/>
@@ -269,14 +269,15 @@
     </g>
     <text x="45" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">Tier-2 Container</text>
     <text x="45" y="36" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">/ Sandbox</text>
-    <text x="45" y="51" fill="#475569" font-size="10" font-weight="600" class="mono">Hard Boundary</text>
+    <rect x="8" y="46" width="142" height="18" rx="9" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+    <text x="79" y="58" text-anchor="middle" fill="#92400E" font-size="8.6" font-weight="700" class="mono">Opt-in · Experimental</text>
   </g>
   <!-- Secret Redactor -->
-  <g transform="translate(688, 400)">
-    <rect width="158" height="44" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <path d="M12 22 C14.5 17 24.5 17 27 22 C24.5 27 14.5 27 12 22 Z" stroke="#0F172A" stroke-width="1.6" fill="none"/>
-    <line x1="13" y1="15" x2="26" y2="29" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
-    <text x="38" y="26.5" fill="#0F172A" font-size="11.8" font-weight="700" class="sans">Secret Redactor</text>
+  <g transform="translate(688, 402)">
+    <rect width="158" height="42" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <path d="M12 21 C14.5 16 24.5 16 27 21 C24.5 26 14.5 26 12 21 Z" stroke="#0F172A" stroke-width="1.6" fill="none"/>
+    <line x1="13" y1="14" x2="26" y2="28" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="38" y="25.5" fill="#0F172A" font-size="11.8" font-weight="700" class="sans">Secret Redactor</text>
   </g>
 
   <!-- ==================== STAGE 5: VALIDATION VERDICT ==================== -->
@@ -434,9 +435,10 @@
   </circle>
 
   <!-- ==================== BOTTOM FOOTER STRIP ==================== -->
-  <rect x="36" y="616" width="1216" height="40" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
-  <circle cx="240" cy="636" r="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
-  <text x="240" y="640" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="800" class="sans">i</text>
-  <text x="652" y="640.5" text-anchor="middle" fill="#334155" font-size="12.5" font-weight="600" class="sans">Policy decision gate (rdk-hook) ≠ OS containment · Use Tier-2 container/sandbox isolation for untrusted repos</text>
+  <rect x="36" y="610" width="1216" height="52" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+  <circle cx="212" cy="636" r="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
+  <text x="212" y="640" text-anchor="middle" fill="#0F172A" font-size="11" font-weight="800" class="sans">i</text>
+  <text x="656" y="631" text-anchor="middle" fill="#0F172A" font-size="11.8" font-weight="700" class="sans">Policy decision gate (rdk-hook) ≠ OS containment · Use container/VM isolation for untrusted repos</text>
+  <text x="656" y="650" text-anchor="middle" fill="#475569" font-size="11.4" font-weight="600" class="sans">Enforcement depends on client surface &amp; routed hooks · Generic MCP is advisory; Cursor pre-write is partial.</text>
   </g>
 </svg>

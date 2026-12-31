@@ -262,9 +262,12 @@
   <path d="M166 266 V298" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
   <path d="M166 356 V388" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
 
+  <!-- 02-requirements -> 04-planning -->
+  <path d="M280 329 H308 V138 H358" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
+
   <!-- 03-documentation -> BOTH 04-planning AND 04-planning.approve -->
-  <path d="M280 419 H320 V149 H358" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
-  <path d="M320 419 V557 H358" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
+  <path d="M280 419 H324 V158 H358" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
+  <path d="M324 419 V557 H358" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
 
   <!-- Phase 2: 04-planning -> 06-architecture -> fan-out to 12/13/14.initial -->
   <path d="M482 176 V208" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
@@ -272,13 +275,18 @@
   <path d="M354 312 H384" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)"/>
   <path d="M354 366 H384" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)"/>
 
-  <!-- Fan-in of ALL THREE *.initial -> down into top of 04-planning.approve [G2] -->
-  <path d="M602 312 H616 V474 H482 V510" stroke="#D97706" stroke-width="1.9" marker-end="url(#p-amber)" class="pipe-flow"/>
-  <path d="M602 366 H616" stroke="#D97706" stroke-width="1.9"/>
-  <path d="M602 420 H616" stroke="#D97706" stroke-width="1.9"/>
+  <!-- Direct plan & design inputs: 04-planning & 06-architecture -> 04-planning.approve [G2] -->
+  <path d="M602 149 H621 V486 H528 V510" stroke="#475569" stroke-width="1.8" marker-end="url(#p-arr)" class="pipe-flow"/>
+  <path d="M602 239 H621" stroke="#475569" stroke-width="1.8"/>
 
-  <!-- ONLY G2 exits to Phase 3 (05-jira) -->
+  <!-- Fan-in of ALL THREE *.initial -> down into top of 04-planning.approve [G2] -->
+  <path d="M602 312 H611 V470 H472 V510" stroke="#D97706" stroke-width="1.9" marker-end="url(#p-amber)" class="pipe-flow"/>
+  <path d="M602 366 H611" stroke="#D97706" stroke-width="1.9"/>
+  <path d="M602 420 H611" stroke="#D97706" stroke-width="1.9"/>
+
+  <!-- G2 exits to BOTH 05-jira AND 07-code -->
   <path d="M602 557 H648 V149 H686" stroke="#D97706" stroke-width="2.1" marker-end="url(#p-amber)" class="pipe-flow"/>
+  <path d="M648 239 H686" stroke="#D97706" stroke-width="2.1" marker-end="url(#p-amber)"/>
 
   <!-- Phase 3 chain: 05-jira -> 07-code -> 08-testing -> amber fan-out to 12/13/14.final -->
   <path d="M810 176 V208" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
@@ -287,10 +295,13 @@
   <path d="M682 414 H712" stroke="#D97706" stroke-width="1.9" marker-end="url(#p-amber)"/>
   <path d="M682 468 H712" stroke="#D97706" stroke-width="1.9" marker-end="url(#p-amber)"/>
 
+  <!-- Direct 08-testing -> 09-deployment [G3] -->
+  <path d="M930 329 H964 V148 H1014" stroke="#475569" stroke-width="1.9" marker-end="url(#p-arr)" class="pipe-flow"/>
+
   <!-- Amber fan-in of ALL THREE *.final -> up to 09-deployment [G3] -->
-  <path d="M930 522 H976 V165 H1014" stroke="#D97706" stroke-width="2.1" marker-end="url(#p-amber)" class="pipe-flow"/>
-  <path d="M930 468 H976" stroke="#D97706" stroke-width="2.1"/>
-  <path d="M930 414 H976" stroke="#D97706" stroke-width="2.1"/>
+  <path d="M930 522 H980 V176 H1014" stroke="#D97706" stroke-width="2.1" marker-end="url(#p-amber)" class="pipe-flow"/>
+  <path d="M930 468 H980" stroke="#D97706" stroke-width="2.1"/>
+  <path d="M930 414 H980" stroke="#D97706" stroke-width="2.1"/>
 
   <!-- Phase 4 chain -->
   <path d="M1124 208 V246" stroke="#16A34A" stroke-width="2" marker-end="url(#p-arr)" class="pipe-flow"/>
@@ -298,21 +309,22 @@
 
   <!-- Moving signal pulses along key inter-phase highways -->
   <circle r="4" fill="#0284C7">
-    <animateMotion dur="3.2s" repeatCount="indefinite" path="M280 419 H320 V149 H360"/>
+    <animateMotion dur="3.2s" repeatCount="indefinite" path="M280 419 H324 V158 H360"/>
   </circle>
   <circle r="4" fill="#D97706">
     <animateMotion dur="3.6s" repeatCount="indefinite" begin="0.8s" path="M602 557 H648 V149 H688"/>
   </circle>
   <circle r="4" fill="#16A34A">
-    <animateMotion dur="3.4s" repeatCount="indefinite" begin="1.6s" path="M930 522 H976 V165 H1016"/>
+    <animateMotion dur="3.4s" repeatCount="indefinite" begin="1.6s" path="M930 522 H980 V176 H1016"/>
   </circle>
 
   <!-- ==================== EXPRESS MODE BAR ==================== -->
-  <rect x="32" y="646" width="1216" height="44" rx="11" fill="#FDF2F3" stroke="#F0BCC0" stroke-width="1.4"/>
-  <circle cx="54" cy="668" r="4.5" fill="#C04048">
+  <rect x="32" y="640" width="1216" height="54" rx="11" fill="#FDF2F3" stroke="#F0BCC0" stroke-width="1.4"/>
+  <circle cx="52" cy="657" r="4.5" fill="#C04048">
     <animate attributeName="opacity" values="1;0.3;1" dur="1.6s" repeatCount="indefinite"/>
   </circle>
-  <text x="68" y="672.5" fill="#982028" font-size="11.4" font-weight="800" class="mono">EXPRESS MODE (7-TASK):</text>
-  <text x="242" y="672.5" fill="#0F172A" font-size="11.0" font-weight="700" class="mono">00-environment [G0] → 02-requirements [G1] → 04-planning [G2] → 07-code [G-action] → 08-testing → 09-deployment [G3] → 10-summary</text>
+  <text x="66" y="661" fill="#982028" font-size="11.2" font-weight="800" class="mono">EXPRESS MODE (7-TASK):</text>
+  <text x="234" y="661" fill="#0F172A" font-size="10.8" font-weight="700" class="mono">00-environment [G0] → 02-requirements [G1] → 04-planning [G2] → 07-code [G-action] → 08-testing → 09-deployment [G3] → 10-summary</text>
+  <text x="66" y="681" fill="#982028" font-size="10.5" font-weight="700" class="sans">Caveat: Express mode skips 01-transcript, 03-documentation, 05-jira, 06-architecture, 11-feedback-loop, and 12–14 assurance passes <tspan font-weight="800" class="mono">(omitted assurance stages did not pass)</tspan>.</text>
   </g>
 </svg>

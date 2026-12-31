@@ -159,29 +159,29 @@
   <text x="234" y="250" fill="#4338CA" font-size="12.5" font-weight="600" class="mono">(runtime/)</text>
 
   <g transform="translate(110, 266)">
-    <rect width="144" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+    <rect width="122" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
     <circle cx="15" cy="19" r="3" stroke="#4F46E5" stroke-width="1.6"/>
     <circle cx="26" cy="29" r="3" stroke="#4F46E5" stroke-width="1.6"/>
     <path d="M18 19 H26 V26" stroke="#4F46E5" stroke-width="1.5"/>
     <text x="36" y="22" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Async DAG</text>
     <text x="36" y="37" fill="#475569" font-size="10.5" font-weight="600" class="sans">Scheduler</text>
   </g>
-  <g transform="translate(262, 266)">
-    <rect width="186" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
-    <circle cx="19" cy="24" r="8" stroke="#4F46E5" stroke-width="1.7" fill="#EEF2FF"/>
-    <path d="M15.5 24 L18 26.5 L23 21.5" stroke="#4F46E5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="34" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">Governed Worker &amp;</text>
-    <text x="34" y="37" fill="#475569" font-size="10.3" font-weight="600" class="sans">Fail-Dominant Validator</text>
+  <g transform="translate(240, 266)">
+    <rect width="172" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+    <circle cx="18" cy="24" r="8" stroke="#4F46E5" stroke-width="1.7" fill="#EEF2FF"/>
+    <path d="M14.5 24 L17 26.5 L22 21.5" stroke="#4F46E5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="33" y="21" fill="#0F172A" font-size="11.0" font-weight="700" class="sans">Governed Worker &amp;</text>
+    <text x="33" y="37" fill="#475569" font-size="10.0" font-weight="600" class="sans">Fail-Dominant Validator</text>
   </g>
-  <g transform="translate(456, 266)">
-    <rect width="174" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+  <g transform="translate(420, 266)">
+    <rect width="168" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
     <path d="M12 19 L20 15 L28 19 L20 23 Z M12 24 L20 28 L28 24 M12 29 L20 33 L28 29" stroke="#4F46E5" stroke-width="1.5" stroke-linejoin="round"/>
-    <text x="35" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">ContextCompiler</text>
-    <text x="34" y="37" fill="#475569" font-size="9.0" font-weight="600" class="mono">32 KiB · #483 Isolation</text>
+    <text x="34" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">ContextCompiler</text>
+    <text x="34" y="37" fill="#475569" font-size="8.8" font-weight="600" class="mono">32 KiB · #483 Isolation</text>
   </g>
-  <!-- SandboxRouter with Docker Whale Logo -->
-  <g transform="translate(638, 266)">
-    <rect width="182" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+  <!-- SandboxRouter (Experimental) & Speculative Arenas (Beta) with Docker Whale Logo -->
+  <g transform="translate(596, 266)">
+    <rect width="236" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
     <g transform="translate(7, 13) scale(0.88)" fill="#2496ED">
       <rect x="6" y="4" width="3.5" height="3.2" rx="0.5"/>
       <rect x="10.5" y="4" width="3.5" height="3.2" rx="0.5"/>
@@ -191,15 +191,19 @@
       <path d="M2 9.5 H24 C25.5 9.5 27 8.5 27.6 7.2 C28.8 8.5 29 10.6 28 12 C29.5 12 30.5 12.6 30.8 13.4 C29.5 14.5 27.8 14.8 26.4 14.6 C24.8 19 20 21.5 14 21.5 C7 21.5 2.2 18 2 11.5 Z"/>
       <circle cx="21" cy="14" r="1.1" fill="#FFFFFF"/>
     </g>
-    <text x="38" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">SandboxRouter &amp;</text>
-    <text x="38" y="37" fill="#475569" font-size="10.3" font-weight="600" class="sans">Speculative Arenas</text>
+    <text x="38" y="20" fill="#0F172A" font-size="10.8" font-weight="700" class="sans">SandboxRouter</text>
+    <rect x="140" y="8" width="88" height="16" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+    <text x="184" y="19" text-anchor="middle" fill="#92400E" font-size="8.5" font-weight="700" class="mono">Experimental</text>
+    <text x="38" y="38" fill="#475569" font-size="10.0" font-weight="600" class="sans">Speculative Arenas</text>
+    <rect x="140" y="27" width="40" height="15" rx="7.5" fill="#EEF2FF" stroke="#818CF8" stroke-width="1"/>
+    <text x="160" y="37.5" text-anchor="middle" fill="#3730A3" font-size="8.4" font-weight="700" class="mono">Beta</text>
   </g>
-  <g transform="translate(828, 266)">
-    <rect width="150" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
+  <g transform="translate(840, 266)">
+    <rect width="138" height="48" rx="9" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/>
     <path d="M12 29 A8 8 0 0 1 28 29" stroke="#4F46E5" stroke-width="1.8" stroke-linecap="round"/>
     <line x1="20" y1="29" x2="24" y2="21" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
-    <text x="35" y="21" fill="#0F172A" font-size="11.2" font-weight="700" class="sans">Evals, Red-Team</text>
-    <text x="35" y="37" fill="#475569" font-size="10.5" font-weight="600" class="mono">&amp; OTLP</text>
+    <text x="34" y="21" fill="#0F172A" font-size="10.8" font-weight="700" class="sans">Evals, Red-Team</text>
+    <text x="34" y="37" fill="#475569" font-size="10.3" font-weight="600" class="mono">&amp; OTLP</text>
   </g>
 
   <path d="M544 324 V336" stroke="#64748B" stroke-width="2" marker-end="url(#down-arr)"/>
@@ -326,46 +330,54 @@
   <text x="1141" y="156" text-anchor="middle" fill="#64748B" font-size="11.5" font-weight="600" class="sans">Outside core wheel</text>
 
   <!-- raildeck[packs] -->
-  <g filter="url(#l-shadow)" transform="translate(1048, 178)">
-    <rect width="186" height="142" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
-    <g transform="translate(79, 18)">
+  <g filter="url(#l-shadow)" transform="translate(1048, 172)">
+    <rect width="186" height="152" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+    <g transform="translate(79, 12)">
       <path d="M14 2 L28 9 L14 16 L0 9 Z M0 15 L14 22 L28 15 M0 21 L14 28 L28 21" stroke="#0284C7" stroke-width="2" stroke-linejoin="round" fill="none"/>
     </g>
-    <text x="93" y="72" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[packs]</text>
-    <text x="93" y="94" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">SHA-256 verified domain</text>
-    <text x="93" y="110" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">playbooks &amp; compliance</text>
-    <text x="93" y="126" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">reference catalogs</text>
+    <text x="93" y="60" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[packs]</text>
+    <text x="93" y="79" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">SHA-256 verified domain</text>
+    <text x="93" y="94" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">playbooks &amp; compliance</text>
+    <text x="93" y="109" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">reference catalogs</text>
+    <line x1="14" y1="120" x2="172" y2="120" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="93" y="138" text-anchor="middle" fill="#92400E" font-size="9.5" font-weight="700" class="sans">Guidance only · not certification</text>
   </g>
 
   <!-- raildeck[studio3d] -->
-  <g filter="url(#l-shadow)" transform="translate(1048, 340)">
-    <rect width="186" height="148" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <g filter="url(#l-shadow)" transform="translate(1048, 336)">
+    <rect width="186" height="156" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
     <!-- 3D wireframe cube -->
-    <g transform="translate(78, 16)" stroke="#7C3AED" stroke-width="1.9" stroke-linejoin="round" fill="none">
+    <g transform="translate(78, 12)" stroke="#7C3AED" stroke-width="1.9" stroke-linejoin="round" fill="none">
       <polygon points="15,1 29,8.5 29,23.5 15,31 1,23.5 1,8.5"/>
       <line x1="15" y1="16" x2="15" y2="31"/><line x1="15" y1="16" x2="29" y2="8.5"/><line x1="15" y1="16" x2="1" y2="8.5"/>
     </g>
-    <text x="93" y="72" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[studio3d]</text>
-    <text x="93" y="94" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">Optional WebGL2 office</text>
-    <text x="93" y="110" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">view &amp; local GLB loader</text>
-    <rect x="46" y="119" width="94" height="19" rx="9.5" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
-    <text x="93" y="132" text-anchor="middle" fill="#92400E" font-size="9.5" font-weight="700" class="mono">Experimental</text>
+    <text x="93" y="62" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[studio3d]</text>
+    <text x="93" y="81" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">Optional WebGL2 office</text>
+    <text x="93" y="96" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">view &amp; local GLB loader</text>
+    <rect x="46" y="105" width="94" height="19" rx="9.5" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+    <text x="93" y="118" text-anchor="middle" fill="#92400E" font-size="9.5" font-weight="700" class="mono">Experimental</text>
+    <text x="93" y="142" text-anchor="middle" fill="#64748B" font-size="9.5" font-weight="700" class="sans">Not required for governance</text>
   </g>
 
   <!-- raildeck[otel] with OpenTelemetry Telescope Mark -->
-  <g filter="url(#l-shadow)" transform="translate(1048, 508)">
-    <rect width="186" height="148" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <g filter="url(#l-shadow)" transform="translate(1048, 504)">
+    <rect width="186" height="162" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
     <!-- OpenTelemetry Telescope Icon -->
-    <g transform="translate(76, 15)">
+    <g transform="translate(76, 12)">
       <path d="M18 3 L30 15 L25 20 L13 8 Z" fill="#F5A800"/>
       <path d="M11 10 L22 21 L16 26 L6 16 Z" fill="#425CC7"/>
       <circle cx="8" cy="24" r="5" fill="#F5A800"/>
       <circle cx="8" cy="24" r="2.2" fill="#FFFFFF"/>
     </g>
-    <text x="93" y="72" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[otel]</text>
-    <text x="93" y="94" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">Content-filtered OTLP</text>
-    <text x="93" y="110" text-anchor="middle" fill="#475569" font-size="11" font-weight="500" class="sans">traces, metrics &amp; logs</text>
-    <text x="93" y="128" text-anchor="middle" fill="#0369A1" font-size="10" font-weight="700" class="mono">GenAI SemConv</text>
+    <text x="93" y="62" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="800" class="mono">raildeck[otel]</text>
+    <text x="93" y="80" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">Content-filtered OTLP</text>
+    <text x="93" y="95" text-anchor="middle" fill="#475569" font-size="10.8" font-weight="500" class="sans">traces, metrics &amp; logs</text>
+    <text x="93" y="112" text-anchor="middle" fill="#0369A1" font-size="10" font-weight="700" class="mono">GenAI SemConv</text>
+    <line x1="14" y1="122" x2="172" y2="122" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="93" y="138" text-anchor="middle" fill="#64748B" font-size="9.3" font-weight="700" class="sans">
+      <tspan x="93" dy="0">Evaluate data handling ·</tspan>
+      <tspan x="93" dy="13">core rdk otel is stdlib</tspan>
+    </text>
   </g>
 
   <!-- Subtle animated dotted connections from Optional Packages -> Core L5 / L4 -->
