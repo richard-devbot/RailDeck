@@ -176,7 +176,7 @@
     </filter>
 
     <clipPath id="rd-banner-clip"><rect x="4" y="4" width="1072" height="348" rx="22"/></clipPath>
-    <clipPath id="pill-clip"><rect x="0" y="0" width="238" height="32" rx="10"/></clipPath>
+    <clipPath id="pill-clip"><rect x="0" y="0" width="264" height="32" rx="10"/></clipPath>
     <clipPath id="cinema-viewport"><rect x="28" y="144" width="1024" height="138" rx="14"/></clipPath>
 
     <!-- ==================== REUSABLE 15-STAGE CONSIST + CRIMSON LOCOMOTIVE ==================== -->
@@ -420,9 +420,8 @@
               <circle cx="0" cy="0" r="1.9" fill="#C82832"/>
             </g>
           </g>
-        <rect x="26.0" y="-11.5" width="38" height="15.5" rx="7.7" fill="url(#gate-gold)" stroke="#FFFFFF" stroke-width="1.2"/>
-        <line x1="31.0" y1="-9" x2="59.0" y2="-9" stroke="#FEF9C3" stroke-opacity="0.75" stroke-width="1" stroke-linecap="round"/>
-        <text x="45.0" y="-1" text-anchor="middle" fill="#FFFFFF" font-size="8.2" font-weight="800" class="mono">G2</text>
+        <rect x="30" y="0.8" width="30" height="4" rx="1.5" fill="url(#iron-dark)"/>
+        <line x1="34" y1="2.2" x2="56" y2="2.2" stroke="#94A3B8" stroke-opacity="0.6" stroke-width="0.8"/>
         </g>
       </g>
       <path d="M988 46 Q995.0 52 1002 46" stroke="#1E293B" stroke-width="1.4" fill="none"/>
@@ -1249,7 +1248,7 @@
   <text x="163" y="124" fill="#475569" font-size="13.2" font-weight="500" class="sans">Give coding agents guardrails and a flight recorder.</text>
 
   <!-- Live Equalizer rdk Pill -->
-  <g transform="translate(716, 40)">
+  <g transform="translate(690, 40)">
     <rect width="88" height="32" rx="10" fill="#FDF2F3" stroke="#F0BCC0" stroke-width="1.4"/>
     <rect x="13" y="10" width="2.8" height="12" rx="1.4" fill="#982028" class="eq1"/>
     <rect x="18" y="10" width="2.8" height="12" rx="1.4" fill="#D05058" class="eq2"/>
@@ -1258,12 +1257,12 @@
   </g>
 
   <!-- Dark Brand Pill with Glossy Periodic Sheen Sweep -->
-  <g transform="translate(814, 40)">
-    <rect width="238" height="32" rx="10" fill="#0F172A"/>
+  <g transform="translate(788, 40)">
+    <rect width="264" height="32" rx="10" fill="#0F172A"/>
     <g clip-path="url(#pill-clip)">
       <polygon points="0,0 52,0 32,32 -20,32" fill="url(#badge-sheen)" class="sheen-sweep"/>
     </g>
-    <text x="119" y="20.5" text-anchor="middle" fill="#F8FAFC" font-size="11" font-weight="700" letter-spacing="1.4" class="mono">AGENT-OS · AUTO-SDLC</text>
+    <text x="132" y="20.5" text-anchor="middle" fill="#F8FAFC" font-size="10.6" font-weight="700" letter-spacing="1.1" class="mono">AGENT-OS · AUTO-SDLC · <tspan fill="#FBBF24">BETA</tspan></text>
   </g>
   <text x="1050" y="104" text-anchor="end" fill="#982028" font-size="10.5" font-weight="700" letter-spacing="0.9" class="mono">15 STAGES · G0–G4 GATES · ED25519 DSSE</text>
 
@@ -1568,59 +1567,60 @@
     <rect x="1002" y="144" width="50" height="138" fill="url(#fade-right)"/>
 
     <!-- Cinema HUD Pill -->
-    <rect x="40" y="152" width="166" height="19" rx="9.5" fill="#FFFFFF" fill-opacity="0.92" stroke="#FECACA" stroke-width="1"/>
+    <rect x="40" y="152" width="176" height="19" rx="9.5" fill="#FFFFFF" fill-opacity="0.92" stroke="#FECACA" stroke-width="1"/>
     <circle cx="51" cy="161.5" r="3" fill="#C82832">
       <animate attributeName="opacity" values="1;0.2;1" dur="1.4s" repeatCount="indefinite"/>
     </circle>
-    <text x="60" y="164.8" fill="#9F1D26" font-size="8.8" font-weight="800" class="mono">15-STAGE SDLC CONSIST</text>
+    <text x="60" y="164.8" fill="#9F1D26" font-size="8.4" font-weight="800" class="mono">15 STAGES · IDs ≠ RUN ORDER</text>
   </g>
 
   <!-- ==================== BOTTOM SUPPORTED AGENTS STRIP WITH LIVE GOVERNANCE WAVE ==================== -->
-  <text x="36" y="321" fill="#9F1D26" font-size="10.5" font-weight="800" letter-spacing="1" class="mono">GOVERNS</text>
+  <text x="36" y="321" fill="#9F1D26" font-size="10.5" font-weight="800" letter-spacing="1" class="mono">CLIENTS</text>
 
-  <g transform="translate(116, 299)">
-    <rect width="128" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <path d="M19 10 L26 25 H22.6 L21.1 21.5 H16.9 L15.4 25 H12 L19 10 Z M19 15.3 L17.7 18.8 H20.3 Z" fill="url(#h-agy)"/>
-    <text x="35" y="22.5" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Antigravity</text>
-    <circle cx="115" cy="18" r="2.6" fill="#16A34A" class="ag-1"/>
+  <g transform="translate(112, 299)">
+    <rect width="120" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <path d="M18 10 L25 25 H21.6 L20.1 21.5 H15.9 L14.4 25 H11 L18 10 Z M18 15.3 L16.7 18.8 H19.3 Z" fill="url(#h-agy)"/>
+    <text x="33" y="22.5" fill="#0F172A" font-size="11.3" font-weight="700" class="sans">Antigravity</text>
+    <circle cx="108" cy="18" r="2.6" fill="#16A34A" class="ag-1"/>
   </g>
-  <g transform="translate(254, 299)">
-    <rect width="134" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <g transform="translate(19, 18)" stroke="#D97757" stroke-width="1.9" stroke-linecap="round">
+  <g transform="translate(240, 299)">
+    <rect width="126" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <g transform="translate(18, 18)" stroke="#D97757" stroke-width="1.9" stroke-linecap="round">
       <line x1="0" y1="-6.5" x2="0" y2="6.5"/><line x1="-6.5" y1="0" x2="6.5" y2="0"/>
       <line x1="-4.6" y1="-4.6" x2="4.6" y2="4.6"/><line x1="-4.6" y1="4.6" x2="4.6" y2="-4.6"/>
     </g>
-    <text x="35" y="22.5" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Claude Code</text>
-    <circle cx="121" cy="18" r="2.6" fill="#16A34A" class="ag-2"/>
+    <text x="33" y="22.5" fill="#0F172A" font-size="11.3" font-weight="700" class="sans">Claude Code</text>
+    <circle cx="114" cy="18" r="2.6" fill="#16A34A" class="ag-2"/>
   </g>
-  <g transform="translate(398, 299)">
-    <rect width="100" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <g transform="translate(19, 18)" stroke="#0F172A" stroke-width="1.4" fill="none">
+  <g transform="translate(374, 299)">
+    <rect width="94" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <g transform="translate(18, 18)" stroke="#0F172A" stroke-width="1.4" fill="none">
       <circle cx="0" cy="-3.4" r="3.4"/><circle cx="3" cy="1.8" r="3.4"/><circle cx="-3" cy="1.8" r="3.4"/>
     </g>
-    <text x="35" y="22.5" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Codex</text>
-    <circle cx="87" cy="18" r="2.6" fill="#16A34A" class="ag-3"/>
+    <text x="33" y="22.5" fill="#0F172A" font-size="11.3" font-weight="700" class="sans">Codex</text>
+    <circle cx="82" cy="18" r="2.6" fill="#16A34A" class="ag-3"/>
   </g>
-  <g transform="translate(508, 299)">
-    <rect width="104" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <g transform="translate(11, 9)">
+  <g transform="translate(476, 299)">
+    <rect width="122" height="36" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+    <g transform="translate(10, 9)">
       <polygon points="8,1 15,5 15,13 8,17 1,13 1,5" fill="#0F172A"/>
       <polygon points="5,5.5 12,9 8.5,10.5 7.5,14" fill="#FFFFFF"/>
     </g>
-    <text x="35" y="22.5" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Cursor</text>
-    <circle cx="91" cy="18" r="2.6" fill="#16A34A" class="ag-4"/>
+    <text x="32" y="17.5" fill="#0F172A" font-size="11.0" font-weight="700" class="sans">Cursor</text>
+    <text x="32" y="29" fill="#92400E" font-size="7.6" font-weight="700" class="mono">partial hooks</text>
+    <circle cx="110" cy="18" r="2.6" fill="#D97706" class="ag-4"/>
   </g>
-  <g transform="translate(622, 299)">
-    <rect width="128" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <path d="M19 10 C19.7 14.5 22.3 17.3 27 18 C22.3 18.7 19.7 21.5 19 26 C18.3 21.5 15.7 18.7 11 18 C15.7 17.3 18.3 14.5 19 10 Z" fill="url(#h-gem)"/>
-    <text x="35" y="22.5" fill="#0F172A" font-size="11.5" font-weight="700" class="sans">Gemini CLI</text>
-    <circle cx="115" cy="18" r="2.6" fill="#16A34A" class="ag-5"/>
+  <g transform="translate(606, 299)">
+    <rect width="120" height="36" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <path d="M18 10 C18.7 14.5 21.3 17.3 26 18 C21.3 18.7 18.7 21.5 18 26 C17.3 21.5 14.7 18.7 10 18 C14.7 17.3 17.3 14.5 18 10 Z" fill="url(#h-gem)"/>
+    <text x="33" y="22.5" fill="#0F172A" font-size="11.3" font-weight="700" class="sans">Gemini CLI</text>
+    <circle cx="108" cy="18" r="2.6" fill="#16A34A" class="ag-5"/>
   </g>
-  <g transform="translate(760, 299)">
-    <rect width="292" height="36" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
-    <rect x="12" y="11" width="16" height="14" rx="3" fill="#0F172A"/>
-    <path d="M15.5 15.5 L18 18 L15.5 20.5 M20.5 20.5 H24.5" stroke="#F06464" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="38" y="22.5" fill="#9F1D26" font-size="11.2" font-weight="700" class="mono">sh / Generic MCP · 5 hot / 24 cold</text>
-    <circle cx="279" cy="18" r="2.6" fill="#C82832" class="ag-6"/>
+  <g transform="translate(734, 299)">
+    <rect width="318" height="36" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.2"/>
+    <rect x="11" y="11" width="16" height="14" rx="3" fill="#0F172A"/>
+    <path d="M14.5 15.5 L17 18 L14.5 20.5 M19.5 20.5 H23.5" stroke="#F06464" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="35" y="22.5" fill="#9F1D26" font-size="10.4" font-weight="700" class="mono">Generic MCP (advisory) · 5 hot/24 cold</text>
+    <circle cx="305" cy="18" r="2.6" fill="#C82832" class="ag-6"/>
   </g>
 </svg>

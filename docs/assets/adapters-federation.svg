@@ -26,13 +26,13 @@
     <marker id="af-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="#16A34A"/>
     </marker>
-    <style>
+    <style><![CDATA[
       .sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif; }
       .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
       .af-flow { stroke-dasharray: 5 5; animation: afMove 1.6s linear infinite; }
       @keyframes afMove { to { stroke-dashoffset: -20; } }
       @media (prefers-reduced-motion: reduce) { .af-flow { animation: none; } }
-    </style>
+    ]]></style>
   </defs>
 
   <rect x="2" y="2" width="1276" height="364" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
@@ -45,88 +45,93 @@
   <text x="94" y="58" fill="#0F172A" font-size="21.5" font-weight="800" letter-spacing="-0.4" class="sans">Hot/Cold MCP, Adoption Modes &amp; A2A Federation</text>
   <text x="94" y="76" fill="#475569" font-size="12.5" font-weight="500" class="sans">95.10% upfront schema reduction, read-only brownfield adoption, and bounded peer delegation</text>
   <line x1="32" y1="92" x2="1248" y2="92" stroke="#E2E8F0" stroke-width="1.2"/>
-  <g transform="translate(0, 44)">
+  <g transform="translate(0, 42)">
 
   <!-- PANEL 1: Hot/Cold MCP 95.10% Upfront Byte Cut -->
   <g filter="url(#af-shadow)" transform="translate(34, 60)">
-    <rect width="388" height="240" rx="14" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8"/>
-    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V44 H0 Z" fill="#F0F9FF"/>
-    <text x="194" y="27" text-anchor="middle" fill="#0369A1" font-size="12.5" font-weight="800" class="sans">HOT / COLD MCP — 95.10% BYTE CUT</text>
+    <rect width="388" height="250" rx="14" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8"/>
+    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V42 H0 Z" fill="#F0F9FF"/>
+    <text x="194" y="26" text-anchor="middle" fill="#0369A1" font-size="12.5" font-weight="800" class="sans">HOT / COLD MCP — 95.10% BYTE CUT</text>
 
-    <text x="20" y="72" fill="#475569" font-size="11" font-weight="700" class="sans">Traditional eager MCP schema (29 tools)</text>
-    <rect x="20" y="80" width="348" height="22" rx="6" fill="#FEE2E2" stroke="#FCA5A5" stroke-width="1"/>
-    <rect x="20" y="80" width="348" height="22" rx="6" fill="#EF4444" opacity="0.22"/>
-    <text x="358" y="95" text-anchor="end" fill="#991B1B" font-size="10.5" font-weight="800" class="mono">100% upfront tokens</text>
+    <text x="20" y="66" fill="#475569" font-size="11" font-weight="700" class="sans">Traditional eager MCP schema (29 tools)</text>
+    <rect x="20" y="74" width="348" height="22" rx="6" fill="#FEE2E2" stroke="#FCA5A5" stroke-width="1"/>
+    <rect x="20" y="74" width="348" height="22" rx="6" fill="#EF4444" opacity="0.22"/>
+    <text x="358" y="89" text-anchor="end" fill="#991B1B" font-size="10.2" font-weight="800" class="mono">100% upfront schema bytes</text>
 
-    <text x="20" y="128" fill="#0F172A" font-size="11" font-weight="700" class="sans">RailDeck Hot/Cold (5 hot + 24 on-demand)</text>
-    <rect x="20" y="136" width="348" height="22" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
-    <rect x="20" y="136" width="22" height="22" rx="6" fill="#16A34A">
+    <text x="20" y="118" fill="#0F172A" font-size="11" font-weight="700" class="sans">RailDeck Hot/Cold (5 hot + 24 on-demand)</text>
+    <rect x="20" y="126" width="348" height="22" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+    <rect x="20" y="126" width="22" height="22" rx="6" fill="#16A34A">
       <animate attributeName="opacity" values="1;0.65;1" dur="2.2s" repeatCount="indefinite"/>
     </rect>
-    <text x="52" y="151" fill="#166534" font-size="11" font-weight="800" class="mono">4.90% upfront · 32 KiB ContextCompiler</text>
+    <text x="52" y="141" fill="#166534" font-size="10.8" font-weight="800" class="mono">4.90% upfront · 32 KiB ContextCompiler</text>
 
-    <rect x="20" y="176" width="348" height="46" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <text x="32" y="196" fill="#0F172A" font-size="11.2" font-weight="700" class="mono">#483 Validator Rubric Isolation</text>
-    <text x="32" y="213" fill="#475569" font-size="10.5" font-weight="500" class="sans">Builder sessions never see grading rubrics · Stdio &amp; HTTP</text>
+    <text x="20" y="168" fill="#64748B" font-size="10.1" font-weight="600" class="sans">Note: Cursor &amp; Gemini CLI use the static full MCP catalog</text>
+
+    <rect x="20" y="182" width="348" height="50" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="32" y="203" fill="#0F172A" font-size="11.2" font-weight="700" class="mono">#483 Validator Rubric Isolation</text>
+    <text x="32" y="220" fill="#475569" font-size="10.5" font-weight="500" class="sans">Builder sessions never see grading rubrics · Stdio &amp; HTTP</text>
   </g>
 
   <!-- PANEL 2: Greenfield / Brownfield / Legacy -->
   <g filter="url(#af-shadow)" transform="translate(446, 60)">
-    <rect width="388" height="240" rx="14" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.8"/>
-    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V44 H0 Z" fill="#EEF2FF"/>
-    <text x="194" y="27" text-anchor="middle" fill="#4338CA" font-size="12.5" font-weight="800" class="sans">GREENFIELD · BROWNFIELD · LEGACY</text>
+    <rect width="388" height="250" rx="14" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.8"/>
+    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V42 H0 Z" fill="#EEF2FF"/>
+    <text x="194" y="26" text-anchor="middle" fill="#4338CA" font-size="12.5" font-weight="800" class="sans">GREENFIELD · BROWNFIELD · LEGACY</text>
 
-    <g transform="translate(18, 58)">
-      <rect width="352" height="50" rx="10" fill="#ECFDF5" stroke="#86EFAC" stroke-width="1.2"/>
-      <text x="14" y="21" fill="#166534" font-size="12" font-weight="800" class="sans">Greenfield</text>
-      <text x="14" y="39" fill="#334155" font-size="10.5" font-weight="500" class="sans">Explicit DAG dependencies, gates &amp; signed attestations</text>
+    <g transform="translate(18, 52)">
+      <rect width="352" height="58" rx="10" fill="#ECFDF5" stroke="#86EFAC" stroke-width="1.2"/>
+      <text x="14" y="19" fill="#166534" font-size="11.8" font-weight="800" class="sans">Greenfield</text>
+      <text x="14" y="35" fill="#334155" font-size="10.2" font-weight="500" class="sans">Explicit DAG dependencies, gates &amp; signed attestations</text>
+      <text x="14" y="50" fill="#15803D" font-size="9.5" font-weight="700" class="mono">Scope: governed dry-run sample</text>
     </g>
     <g transform="translate(18, 118)">
-      <rect width="352" height="50" rx="10" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1.2"/>
-      <text x="14" y="21" fill="#0369A1" font-size="12" font-weight="800" class="sans">Brownfield (rdk adopt .)</text>
-      <text x="14" y="39" fill="#334155" font-size="10.5" font-weight="500" class="sans">Read-only stack/CI scan + bounded path scope per PR</text>
+      <rect width="352" height="58" rx="10" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1.2"/>
+      <text x="14" y="19" fill="#0369A1" font-size="11.8" font-weight="800" class="sans">Brownfield (rdk adopt .)</text>
+      <text x="14" y="35" fill="#334155" font-size="10.2" font-weight="500" class="sans">Stack/CI scan + bounded path scope per PR</text>
+      <text x="14" y="50" fill="#0369A1" font-size="9.5" font-weight="700" class="mono">Scope: read-only scan; review commands</text>
     </g>
-    <g transform="translate(18, 178)">
-      <rect width="352" height="50" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
-      <text x="14" y="21" fill="#92400E" font-size="12" font-weight="800" class="sans">Legacy Strangler &amp; .rstack --shadow</text>
-      <text x="14" y="39" fill="#334155" font-size="10.5" font-weight="500" class="sans">Feature-flagged slice parity + quiescent history import</text>
+    <g transform="translate(18, 184)">
+      <rect width="352" height="58" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+      <text x="14" y="19" fill="#92400E" font-size="11.8" font-weight="800" class="sans">Legacy Strangler &amp; .rstack --shadow</text>
+      <text x="14" y="35" fill="#334155" font-size="10.2" font-weight="500" class="sans">Feature-flagged slice parity + shadow history import</text>
+      <text x="14" y="50" fill="#B45309" font-size="9.5" font-weight="700" class="mono">Scope: quiescent history; no code migration</text>
     </g>
   </g>
 
   <!-- PANEL 3: P2P & A2A Federation -->
   <g filter="url(#af-shadow)" transform="translate(858, 60)">
-    <rect width="388" height="240" rx="14" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.8"/>
-    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V44 H0 Z" fill="#ECFDF5"/>
-    <text x="194" y="27" text-anchor="middle" fill="#166534" font-size="12.5" font-weight="800" class="sans">P2P &amp; A2A FEDERATION (BETA)</text>
+    <rect width="388" height="250" rx="14" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.8"/>
+    <path d="M0 14 Q0 0 14 0 H374 Q388 0 388 14 V42 H0 Z" fill="#ECFDF5"/>
+    <text x="194" y="26" text-anchor="middle" fill="#166534" font-size="12.5" font-weight="800" class="sans">P2P &amp; A2A FEDERATION (BETA)</text>
 
     <!-- Parent Hub -->
-    <rect x="20" y="74" width="122" height="86" rx="11" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/>
-    <text x="81" y="100" text-anchor="middle" fill="#0F172A" font-size="11.8" font-weight="800" class="sans">Parent Hub</text>
-    <text x="81" y="118" text-anchor="middle" fill="#0369A1" font-size="10" font-weight="700" class="mono">Coordinator</text>
-    <text x="81" y="140" text-anchor="middle" fill="#475569" font-size="9.5" font-weight="600" class="mono">R8 ceiling ≤</text>
+    <rect x="20" y="78" width="122" height="86" rx="11" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/>
+    <text x="81" y="104" text-anchor="middle" fill="#0F172A" font-size="11.8" font-weight="800" class="sans">Parent Hub</text>
+    <text x="81" y="122" text-anchor="middle" fill="#0369A1" font-size="10" font-weight="700" class="mono">Coordinator</text>
+    <text x="81" y="144" text-anchor="middle" fill="#475569" font-size="9.5" font-weight="600" class="mono">R8 ceiling ≤</text>
 
     <!-- Child Peer -->
-    <rect x="246" y="74" width="122" height="86" rx="11" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.6"/>
-    <text x="307" y="100" text-anchor="middle" fill="#0369A1" font-size="11.8" font-weight="800" class="sans">Registered Peer</text>
-    <text x="307" y="118" text-anchor="middle" fill="#0F172A" font-size="10" font-weight="700" class="mono">JSON-RPC 2.0</text>
-    <text x="307" y="140" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="700" class="mono">Ed25519 key</text>
+    <rect x="246" y="78" width="122" height="86" rx="11" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.6"/>
+    <text x="307" y="104" text-anchor="middle" fill="#0369A1" font-size="11.8" font-weight="800" class="sans">Registered Peer</text>
+    <text x="307" y="122" text-anchor="middle" fill="#0F172A" font-size="10" font-weight="700" class="mono">JSON-RPC 2.0</text>
+    <text x="307" y="144" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="700" class="mono">Ed25519 key</text>
 
     <!-- Top arrow: Bounded delegation -->
-    <path d="M142 98 H242" stroke="#0284C7" stroke-width="2" marker-end="url(#af-arr)" class="af-flow"/>
-    <circle r="3.5" fill="#0284C7"><animateMotion dur="2s" repeatCount="indefinite" path="M142 98 H244"/></circle>
-    <text x="194" y="90" text-anchor="middle" fill="#0369A1" font-size="9.5" font-weight="800" class="mono">Bounded Task</text>
+    <path d="M142 102 H242" stroke="#0284C7" stroke-width="2" marker-end="url(#af-arr)" class="af-flow"/>
+    <circle r="3.5" fill="#0284C7"><animateMotion dur="2s" repeatCount="indefinite" path="M142 102 H244"/></circle>
+    <text x="194" y="94" text-anchor="middle" fill="#0369A1" font-size="9.5" font-weight="800" class="mono">Bounded Task</text>
 
     <!-- Bottom arrow: Signed child DSSE -->
-    <path d="M246 138 H146" stroke="#16A34A" stroke-width="2" marker-end="url(#af-green)" class="af-flow"/>
+    <path d="M246 142 H146" stroke="#16A34A" stroke-width="2" marker-end="url(#af-green)" class="af-flow"/>
     <circle r="3.5" fill="#16A34A" opacity="0">
       <set attributeName="opacity" to="1" begin="1s"/>
-      <animateMotion dur="2s" repeatCount="indefinite" begin="1s" path="M246 138 H144"/>
+      <animateMotion dur="2s" repeatCount="indefinite" begin="1s" path="M246 142 H144"/>
     </circle>
-    <text x="194" y="155" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="800" class="mono">Signed DSSE</text>
+    <text x="194" y="159" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="800" class="mono">Signed DSSE</text>
 
-    <rect x="20" y="178" width="348" height="44" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
-    <text x="194" y="197" text-anchor="middle" fill="#334155" font-size="10.5" font-weight="700" class="sans">Child never inherits broader authority (R8)</text>
-    <text x="194" y="213" text-anchor="middle" fill="#64748B" font-size="10" font-weight="500" class="sans">Loopback E2E verified · Multi-host TLS pending</text>
+    <rect x="20" y="182" width="348" height="50" rx="9" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="194" y="203" text-anchor="middle" fill="#334155" font-size="10.5" font-weight="700" class="sans">Child never inherits broader authority (R8)</text>
+    <text x="194" y="220" text-anchor="middle" fill="#64748B" font-size="10" font-weight="500" class="sans">Loopback E2E verified · Multi-host TLS pending</text>
   </g>
   </g>
 </svg>
