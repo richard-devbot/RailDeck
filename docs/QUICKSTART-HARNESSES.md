@@ -346,6 +346,15 @@ Built-in views (zero Node build required):
 - **Command Palette (`Cmd+K`) Deep Views:** Time-Travel (`/timeline`), Arena (`/arena`), Live PiP (`/pip`)
 - **Optional Spatial View:** Studio 3D (`/studio3d`) when `raildeck[studio3d]` is installed
 
+### Embed the Deck in another local page (opt-in)
+
+By default every Hub page forbids framing (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). To show the Deck and Studio 3D inside another app on this machine, such as `sh`'s Home, name that app's exact origin:
+
+```bash
+rdk deck --frame-ancestor http://127.0.0.1:8700 --frame-ancestor http://localhost:8700
+```
+
+Hub pages then send `frame-ancestors 'self' <origins>` and no `X-Frame-Options`. Only exact loopback origins are accepted (`127.0.0.1`, `[::1]`, `localhost`, with a port and no path); anything else is refused. Framing relaxes the Deck's clickjacking protection for those origins, so name only apps you run yourself. Approvals still require a principal to sign in.
 ### Install `raildeck[studio3d]`
 
 ```bash

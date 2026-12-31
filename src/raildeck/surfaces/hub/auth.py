@@ -104,6 +104,26 @@ def is_loopback_origin(
     return True
 
 
+def parse_frame_ancestor(origin: str) -> str:
+    """Return `origin` as an exact loopback `http(s)://host[:port]` origin or raise ValueError."""
+    # Framing relaxes the Hub's clickjacking protection, so only exact loopback origins pass.
+    parsed = urlparse(origin.lower())
+    try:
+        port = parsed.port
+    except ValueError:
+        port = 0
+    host = parsed.hostname or ""
+    canonical = f"{parsed.scheme}://{f'[{host}]' if ':' in host else host}"
+    canonical += "" if port is None else f":{port}"
+    loopback = parsed.scheme in {"http", "https"} and host in _LOOPBACK_HOSTS and port != 0
+    if not loopback or canonical != origin.lower():
+        raise ValueError(
+            f"{origin!r} is not an exact loopback origin: expected http(s)://host[:port] "
+            "with host 127.0.0.1, [::1] or localhost and no path"
+        )
+    return canonical
+
+
 def check_loopback_request(headers: Mapping[str, str]) -> tuple[int, str] | None:
     """Enforce Tier 3 Host allowlist (421) and exact host+port loopback Origin policy (403)."""
     norm = {k.lower(): v for k, v in headers.items()}
