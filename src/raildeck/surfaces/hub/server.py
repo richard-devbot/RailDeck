@@ -8,9 +8,10 @@ import importlib
 import importlib.util
 import inspect
 import os
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, Unpack
 
 import raildeck.kernel.approvals as k_appr
 import raildeck.surfaces.hub._http_io as http_io
@@ -31,6 +32,7 @@ from raildeck.surfaces.hub.routes import (
     html_response,
     json_response,
     text_response,
+    with_frame_ancestors,
 )
 
 _STEER_ERRORS = (
@@ -107,6 +109,7 @@ class HubServer:
         self._outbox_poll_interval: float = 1.0
         self._read_timeout_seconds: float = http_io.HTTP_READ_TIMEOUT_SECONDS
         self._published_seqs: set[int] = set()
+        self.frame_ancestors: tuple[str, ...] = ()
         self.notification_pump: Any | None = http_io.build_env_notification_pump(
             self.db, self.stores.outbox
         )
@@ -135,6 +138,10 @@ class HubServer:
     def issue_launch_code(self) -> str:
         """Issue a single-use CLI launch code for Tier 1 login."""
         return self.auth.issue_launch_code()
+
+    def allow_frame_ancestors(self, origins: Iterable[str]) -> None:
+        """Let these exact loopback origins frame Hub pages (none by default)."""
+        self.frame_ancestors = tuple(hub_auth.parse_frame_ancestor(o) for o in origins)
 
     def close(self) -> None:
         if self._owns_db:
@@ -181,7 +188,10 @@ class HubServer:
             request.method, request.path, request.headers, request.body, request.query, path_params
         )
         res = entry.handler(self, bound)
-        return await res if inspect.isawaitable(res) else res
+        out = await res if inspect.isawaitable(res) else res
+        if not self.frame_ancestors:
+            return out
+        return replace(out, headers=with_frame_ancestors(out.headers, self.frame_ancestors))
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -408,13 +418,25 @@ def _route_approvals_decide(hub: HubServer, req: HttpRequest) -> HttpResponse:
         return json_response({"error": str(exc)}, status=400)
 
 
+class HubLaunchOptions(TypedDict, total=False):
+    """Optional keywords accepted by `run_hub_server`."""
+
+    db_path: Path | None
+    frame_ancestors: Sequence[str]
+
+
 def run_hub_server(
-    workspace_root: Path, *, host: str = "127.0.0.1", port: int = 8770, db_path: Path | None = None
+    workspace_root: Path,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8770,
+    **options: Unpack[HubLaunchOptions],
 ) -> int:
     """Run the Raildeck Visual Office Hub on loopback and print the one-time launch URL."""
 
     async def _serve() -> None:
-        hub = HubServer(workspace_root, db_path=db_path)
+        hub = HubServer(workspace_root, db_path=options.get("db_path"))
+        hub.allow_frame_ancestors(options.get("frame_ancestors", ()))
         code = hub.issue_launch_code()
         async with await hub.start_tcp_server(host=host, port=port) as running:
             print(f"Raildeck Command Deck: {running.base_url}/auth/launch?code={code}", flush=True)

@@ -25,6 +25,19 @@ STRICT_HTML_SECURITY_HEADERS: dict[str, str] = {
     "Cache-Control": "no-store",
 }
 
+
+def with_frame_ancestors(headers: dict[str, str], origins: tuple[str, ...]) -> dict[str, str]:
+    """Return HTML security headers that let only 'self' and `origins` frame the response."""
+    if "Content-Security-Policy" not in headers and "X-Frame-Options" not in headers:
+        return headers
+    # X-Frame-Options cannot name an origin; CSP frame-ancestors alone governs framing.
+    out = {k: v for k, v in headers.items() if k != "X-Frame-Options"}
+    allow = " ".join(("frame-ancestors 'self'", *origins))
+    parts = [p.strip() for p in out.get("Content-Security-Policy", "").split(";") if p.strip()]
+    kept = [allow if p.startswith("frame-ancestors") else p for p in parts]
+    out["Content-Security-Policy"] = "; ".join(kept if allow in kept else [*kept, allow])
+    return out
+
 _STATUS_TEXT: dict[int, str] = {
     200: "OK",
     201: "Created",

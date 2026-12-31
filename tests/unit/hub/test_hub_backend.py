@@ -801,15 +801,17 @@ def test_rdk_deck_cli_help_cold_start_and_lazy_dispatch(
             *,
             host: str = "127.0.0.1",
             port: int = 8770,
-            db_path: Path | None = None,
+            **options: Any,
         ) -> int:
-            captured["args"] = (workspace_root, host, port, db_path)
+            captured["args"] = (workspace_root, host, port, options)
             return 0
 
     monkeypatch.setitem(sys.modules, "raildeck.surfaces.hub.server", _FakeHubMod)  # type: ignore[arg-type]
     rc = cli_main(["deck", "--host", "127.0.0.1", "--port", "8790", "--workspace", str(tmp_path)])
     assert rc == 0
-    assert captured["args"] == (tmp_path.resolve(), "127.0.0.1", 8790, None)
+    assert captured["args"] == (
+        tmp_path.resolve(), "127.0.0.1", 8790, {"db_path": None, "frame_ancestors": ()}
+    )
 
 
 def test_event_hub_filtering_and_non_loopback_bind_rejected(tmp_path: Path) -> None:

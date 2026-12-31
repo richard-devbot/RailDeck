@@ -8,6 +8,15 @@ from pathlib import Path
 from typing import Any
 
 
+def _frame_ancestor(value: str) -> str:
+    # Lazy import: the Hub module loads only when the flag is actually given (Law 2).
+    auth_mod = importlib.import_module("raildeck.surfaces.hub.auth")
+    try:
+        return str(auth_mod.parse_frame_ancestor(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _handle_deck(args: argparse.Namespace) -> int:
     # Lazy dynamic import preserves Law 2 CLI startup isolation (<150 ms).
     hub_mod = importlib.import_module("raildeck.surfaces.hub.server")
@@ -18,6 +27,7 @@ def _handle_deck(args: argparse.Namespace) -> int:
             host=args.host,
             port=args.port,
             db_path=args.db_path,
+            frame_ancestors=tuple(args.frame_ancestors or ()),
         )
     )
 
@@ -52,5 +62,18 @@ def register(subparsers: Any) -> None:
         type=Path,
         default=None,
         help="Optional SQLite kernel database path.",
+    )
+    parser.add_argument(
+        "--frame-ancestor",
+        dest="frame_ancestors",
+        action="append",
+        type=_frame_ancestor,
+        default=None,
+        metavar="ORIGIN",
+        help=(
+            "Allow this exact loopback origin (http(s)://host[:port] on 127.0.0.1, [::1] or "
+            "localhost) to embed the Deck and Studio 3D in an iframe; repeatable. Sets CSP "
+            "frame-ancestors 'self' ORIGIN... and drops X-Frame-Options (default: no framing)."
+        ),
     )
     parser.set_defaults(handler=_handle_deck)
